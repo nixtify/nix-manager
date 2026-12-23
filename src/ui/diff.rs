@@ -32,16 +32,18 @@ fn look(kind: Kind) -> (&'static str, &'static str, &'static str) {
     }
 }
 
-/// "+2 −4 ~31", for places with little room. Several of them below each other line up.
-pub fn counts(changes: &Changes) -> gtk::Box {
+/// "+2 −4 ~31", for places with little room. In a table, several of them below each other line up.
+pub fn counts(changes: &Changes, is_table: bool) -> gtk::Box {
     let row = line(8.0);
     row.set_valign(Align::Center);
     for kind in [Kind::Added, Kind::Removed, Kind::Updated] {
         let (sign, name, class) = look(kind);
         let count = changes.count(kind);
         let number = label(&format!("{sign}{count}"), &["mono", if count > 0 { class } else { "quiet" }]);
-        number.set_width_chars(4);
-        number.set_xalign(1.0);
+        if is_table {
+            number.set_width_chars(4);
+            number.set_xalign(1.0);
+        }
         number.set_ellipsize(pango::EllipsizeMode::None);
         number.set_tooltip_text(Some(name));
         row.append(&number);

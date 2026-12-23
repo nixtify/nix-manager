@@ -360,7 +360,7 @@ fn changed(app: &Rc<App>, one: &Generation, before: Option<&Generation>) -> gtk:
         Some(Difference::Known(changes)) if changes.list.is_empty() => {
             short("Only settings", "All packages are the same")
         }
-        Some(Difference::Known(changes)) => diff::counts(changes).upcast(),
+        Some(Difference::Known(changes)) => diff::counts(changes, !super::narrow()).upcast(),
     }
 }
 

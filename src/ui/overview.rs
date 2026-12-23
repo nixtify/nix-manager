@@ -604,7 +604,7 @@ fn updates(app: &Rc<App>, first: Need) -> gtk::Button {
         } else if prepared.changes.list.iter().all(|change| change.kind == Kind::Rebuilt) {
             plain("The same packages, with other settings")
         } else {
-            ends(&diff::counts(&prepared.changes), &data(&words::growth(prepared.changes.growth)))
+            ends(&diff::counts(&prepared.changes, false), &data(&words::growth(prepared.changes.growth)))
         };
         let rest = if prepared.is_same { "" } else { "to switch" };
         return say(large, rest, detail, &foot, Box::new(go(Page::Activity)));
@@ -637,7 +637,7 @@ fn updates(app: &Rc<App>, first: Need) -> gtk::Button {
                 Some(preview) => {
                     let size = preview.exact.as_ref().filter(|exact| exact.download > 0);
                     let size = size.map(|exact| format!("{} to load", words::size(exact.download)));
-                    ends(&diff::counts(&preview.changes), &data(&size.unwrap_or_default()))
+                    ends(&diff::counts(&preview.changes, false), &data(&size.unwrap_or_default()))
                 }
                 None => plain("The packages are not known yet"),
             };
