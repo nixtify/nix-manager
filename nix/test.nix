@@ -15,6 +15,8 @@ pkgs.testers.runNixOSTest {
         alice.isNormalUser = true;
         bob.isNormalUser = true;
       };
+      # The disk of the test has no place for one.
+      boot.loader.grub.enable = false;
       # Stands for the password, which nobody can type here.
       security.polkit.extraConfig = ''
         polkit.addRule(function (action, subject) {
@@ -73,12 +75,13 @@ pkgs.testers.runNixOSTest {
           machine.wait_until_succeeds("test -e /etc/other")
 
       with subtest("Remove generations"):
-          # 1 is what the computer started with, 3 is next, and 2 is the same system as 3.
-          refused("clean 1", "is in use")
-          refused("clean 2 3", "is in use")
+          # 3 becomes the same system as 1, which the computer started with.
+          machine.succeed(ask(f"activate {first} switch"))
+          refused("clean 3", "is in use")
+          refused("clean 1 3", "is in use")
           refused("clean 7", "There is no generation 7")
-          print(machine.succeed(ask("clean 2")))
+          machine.succeed(ask("clean 1 2"))
           left = machine.succeed("ls /nix/var/nix/profiles | grep system-").split()
-          assert left == ["system-1-link", "system-3-link"], left
+          assert left == ["system-3-link"], left
     '';
 }
