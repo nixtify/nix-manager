@@ -1,0 +1,390 @@
+//! Building blocks that the pages share.
+
+use gtk::{Align, Orientation, gdk, glib, gsk, pango, prelude::*};
+
+/// Line drawings on a 24 by 24 grid. They take the color of the text around them.
+fn icon_path(name: &str) -> &'static str {
+    match name {
+        "alert" => "M12 4l9 16h-18z M12 10v4 M12 17h0.1",
+        "box" => "M4 8l8 -4l8 4v8l-8 4l-8 -4z M4 8l8 4l8 -4 M12 12v8",
+        "branch" => {
+            "M7 7v10 M7 14c0 -3 10 -1 10 -5 M5 5a2 2 0 1 0 4 0a2 2 0 1 0 -4 0 \
+             M5 19a2 2 0 1 0 4 0a2 2 0 1 0 -4 0 M15 7a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"
+        }
+        "check" => "M5 13l4 4l10 -10",
+        "chevron" => "M6 9l6 6l6 -6",
+        "clock" => "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0 -18 M12 7v5l3 2",
+        "close" => "M6 6l12 12 M18 6l-12 12",
+        "compare" => "M4 8h13 M14 5l3 3l-3 3 M20 16h-13 M10 13l-3 3l3 3",
+        "copy" => "M8 8h12v12h-12z M16 8v-4h-12v12h4",
+        "cpu" => "M7 7h10v10h-10z M10 3v4 M14 3v4 M10 17v4 M14 17v4 M3 10h4 M3 14h4 M17 10h4 M17 14h4",
+        "delete" => "M4 7h16 M9 7v-3h6v3 M6 7l1 13h10l1 -13 M10 11v5 M14 11v5",
+        "download" => "M12 4v11 M7 10l5 5l5 -5 M5 20h14",
+        "drive" => "M3 14h18v4a1 1 0 0 1 -1 1h-16a1 1 0 0 1 -1 -1z M3 14l3 -9h12l3 9 M17 16.5h0.5",
+        "folder" => "M3 6a1 1 0 0 1 1 -1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1 -1 1h-16a1 1 0 0 1 -1 -1z",
+        "flake" => {
+            "M12 3v18 M4.2 7.5l15.6 9 M4.2 16.5l15.6 -9 M9.5 4.5l2.5 2.5l2.5 -2.5 M9.5 19.5l2.5 -2.5l2.5 2.5 \
+             M4.4 11l3.4 -0.9l-0.9 -3.4 M17.1 17.3l-0.9 -3.4l3.4 -0.9 M4.4 13l3.4 0.9l-0.9 3.4 M17.1 6.7l-0.9 3.4l3.4 0.9"
+        }
+        "home" => "M4 11l8 -7l8 7 M6 10v10h12v-10",
+        "info" => "M12 11v5 M12 8h0.1 M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0 -18",
+        "layers" => "M12 4l9 5l-9 5l-9 -5z M3 14l9 5l9 -5",
+        "link" => "M9 15l6 -6 M11 7l2 -2a4 4 0 0 1 6 6l-2 2 M13 17l-2 2a4 4 0 0 1 -6 -6l2 -2",
+        "lock" => "M6 11h12v9h-12z M8 11v-3a4 4 0 0 1 8 0v3",
+        "minus" => "M5 12h14",
+        "monitor" => "M3 5h18v11h-18z M12 16v4 M8 20h8",
+        "next" => "M9 5l7 7l-7 7",
+        "play" => "M7 5l12 7l-12 7z",
+        "plus" => "M12 5v14 M5 12h14",
+        "power" => "M12 4v8 M7 7a7 7 0 1 0 10 0",
+        "refresh" => "M20 11a8 8 0 0 0 -14 -4l-2 2 M4 5v4h4 M4 13a8 8 0 0 0 14 4l2 -2 M20 19v-4h-4",
+        "restore" => "M4 12a8 8 0 1 0 3 -6l-3 3 M4 4v5h5",
+        "search" => "M4 10a6 6 0 1 0 12 0a6 6 0 1 0 -12 0 M14.5 14.5l5.5 5.5",
+        "settings" => {
+            "M4 7h9 M17 7h3 M13 7a2 2 0 1 0 4 0a2 2 0 1 0 -4 0 M4 17h3 M11 17h9 M7 17a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"
+        }
+        "sparkles" => {
+            "M10 5l1.8 5.2l5.2 1.8l-5.2 1.8l-1.8 5.2l-1.8 -5.2l-5.2 -1.8l5.2 -1.8z M18 3v4 M16 5h4 M18 17v4 M16 19h4"
+        }
+        "stop" => "M7 7h10v10h-10z",
+        "switches" => {
+            "M8 5h8a3.5 3.5 0 0 1 0 7h-8a3.5 3.5 0 0 1 0 -7z M8 8.5h0.1 M8 15h8a3 3 0 0 1 0 6h-8a3 3 0 0 1 0 -6z M16 18h0.1"
+        }
+        "up" => "M12 20v-14 M6 11l6 -6l6 6",
+        _ => "M12 11v5 M12 8h0.1",
+    }
+}
+
+pub fn icon(name: &str) -> gtk::DrawingArea {
+    let area = gtk::DrawingArea::builder().valign(Align::Center).halign(Align::Center).build();
+    let path = gsk::Path::parse(icon_path(name)).expect("icon paths are valid");
+    resize_icon(&area, crate::ui::scale());
+    area.set_draw_func(move |area, context, width, height| {
+        let side = f64::from(width.min(height));
+        context.translate((f64::from(width) - side) / 2.0, (f64::from(height) - side) / 2.0);
+        context.scale(side / 24.0, side / 24.0);
+        let color = area.color();
+        context.set_source_rgba(
+            color.red().into(),
+            color.green().into(),
+            color.blue().into(),
+            color.alpha().into(),
+        );
+        context.set_line_width(1.8);
+        context.set_line_cap(gtk::cairo::LineCap::Round);
+        context.set_line_join(gtk::cairo::LineJoin::Round);
+        path.to_cairo(context);
+        let _ = context.stroke();
+    });
+    area
+}
+
+fn resize_icon(area: &gtk::DrawingArea, scale: f32) {
+    let size = (18.0 * scale).round() as i32;
+    area.set_content_width(size);
+    area.set_content_height(size);
+}
+
+/// A length in the current interface size, for things that are drawn.
+pub fn pxf(value: f32) -> f32 {
+    value * crate::ui::scale()
+}
+
+/// Spacing in the current interface size.
+pub fn px(value: f32) -> i32 {
+    (value * crate::ui::scale()).round() as i32
+}
+
+pub fn column(spacing: f32) -> gtk::Box {
+    gtk::Box::new(Orientation::Vertical, px(spacing))
+}
+
+pub fn line(spacing: f32) -> gtk::Box {
+    gtk::Box::new(Orientation::Horizontal, px(spacing))
+}
+
+pub fn label(text: &str, classes: &[&str]) -> gtk::Label {
+    gtk::Label::builder()
+        .label(text)
+        .xalign(0.0)
+        .css_classes(classes)
+        .ellipsize(pango::EllipsizeMode::End)
+        .build()
+}
+
+pub fn paragraph(text: &str, classes: &[&str]) -> gtk::Label {
+    gtk::Label::builder()
+        .label(text)
+        .xalign(0.0)
+        .css_classes(classes)
+        .wrap(true)
+        .wrap_mode(pango::WrapMode::WordChar)
+        .natural_wrap_mode(gtk::NaturalWrapMode::None)
+        .build()
+}
+
+pub fn button(symbol: &str, text: &str, classes: &[&str], action: impl Fn() + 'static) -> gtk::Button {
+    let content = line(8.0);
+    content.set_halign(Align::Center);
+    content.append(&icon(symbol));
+    content.append(&gtk::Label::new(Some(text)));
+    let button = gtk::Button::builder().child(&content).css_classes(classes).valign(Align::Center).build();
+    button.connect_clicked(move |_| action());
+    button
+}
+
+pub fn text_button(text: &str, classes: &[&str], action: impl Fn() + 'static) -> gtk::Button {
+    let button = gtk::Button::builder().label(text).css_classes(classes).valign(Align::Center).build();
+    button.connect_clicked(move |_| action());
+    button
+}
+
+pub fn icon_button(symbol: &str, tooltip: &str, action: impl Fn() + 'static) -> gtk::Button {
+    let button = gtk::Button::builder()
+        .child(&icon(symbol))
+        .tooltip_text(tooltip)
+        .css_classes(["ghost", "icon"])
+        .valign(Align::Center)
+        .build();
+    button.update_property(&[gtk::accessible::Property::Label(tooltip)]);
+    button.connect_clicked(move |_| action());
+    button
+}
+
+pub fn card(spacing: f32) -> gtk::Box {
+    let card = column(spacing);
+    card.add_css_class("card");
+    card
+}
+
+/// A setting: what it is on the left, the control on the right. Without enough room the control goes below.
+pub fn setting(title: &str, description: &str, control: &impl IsA<gtk::Widget>) -> gtk::Box {
+    let row = line(16.0);
+    row.add_css_class("setting");
+    let words = column(2.0);
+    words.set_hexpand(true);
+    words.set_valign(Align::Center);
+    words.append(&paragraph(title, &[]));
+    if !description.is_empty() {
+        words.append(&paragraph(description, &["caption"]));
+    }
+    row.append(&words);
+    control.set_valign(Align::Center);
+    row.append(control);
+    set_narrow(row.upcast_ref(), crate::ui::narrow());
+    row
+}
+
+/// Adapts everything inside a page to the room there is.
+pub fn set_narrow(widget: &gtk::Widget, narrow: bool) {
+    if widget.has_css_class("sides")
+        && let Some(sides) = widget.downcast_ref::<gtk::Box>()
+    {
+        sides.set_orientation(if narrow { Orientation::Vertical } else { Orientation::Horizontal });
+    }
+    // A switch is small enough to stay where it is.
+    if widget.has_css_class("setting")
+        && let Some(row) = widget.downcast_ref::<gtk::Box>()
+        && let Some(control) = row.last_child()
+        && !control.is::<gtk::Switch>()
+    {
+        row.set_orientation(if narrow { Orientation::Vertical } else { Orientation::Horizontal });
+        row.set_spacing(px(if narrow { 8.0 } else { 16.0 }));
+        control.set_halign(if narrow { Align::Start } else { Align::Fill });
+        return;
+    }
+    let mut child = widget.first_child();
+    while let Some(current) = child {
+        set_narrow(&current, narrow);
+        child = current.next_sibling();
+    }
+}
+
+/// A titled card whose rows are divided by lines.
+pub struct Section(gtk::Box);
+
+impl Section {
+    pub fn new(page: &gtk::Box, title: &str) -> Self {
+        let section = column(8.0);
+        section.append(&label(title, &["section"]));
+        let card = card(0.0);
+        section.append(&card);
+        page.append(&section);
+        Self(card)
+    }
+
+    pub fn add(&self, row: &impl IsA<gtk::Widget>) {
+        if self.0.first_child().is_some() {
+            self.0.append(&separator());
+        }
+        self.0.append(row);
+    }
+}
+
+pub fn toggle(active: bool, changed: impl Fn(bool) + 'static) -> gtk::Switch {
+    let switch = gtk::Switch::builder().active(active).valign(Align::Center).build();
+    switch.connect_active_notify(move |switch| changed(switch.is_active()));
+    switch
+}
+
+/// A row of buttons of which exactly one is chosen.
+pub fn segments(options: &[&str], chosen: usize, changed: impl Fn(usize) + Clone + 'static) -> gtk::Box {
+    let group = gtk::Box::builder().css_classes(["segments"]).valign(Align::Center).build();
+    let mut first: Option<gtk::ToggleButton> = None;
+    for (index, text) in options.iter().enumerate() {
+        let button = gtk::ToggleButton::builder().label(*text).active(index == chosen).build();
+        button.set_group(first.as_ref());
+        let changed = changed.clone();
+        button.connect_toggled(move |button| {
+            if button.is_active() {
+                changed(index);
+            }
+        });
+        first.get_or_insert_with(|| button.clone());
+        group.append(&button);
+    }
+    group
+}
+
+pub fn choice(options: &[&str], chosen: usize, changed: impl Fn(usize) + 'static) -> gtk::DropDown {
+    let list = gtk::DropDown::from_strings(options);
+    list.set_selected(chosen as u32);
+    list.set_valign(Align::Center);
+    list.connect_selected_notify(move |list| changed(list.selected() as usize));
+    list
+}
+
+pub fn separator() -> gtk::Separator {
+    gtk::Separator::new(Orientation::Horizontal)
+}
+
+pub fn scrolled(child: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
+    gtk::ScrolledWindow::builder()
+        .child(child)
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .vexpand(true)
+        .build()
+}
+
+pub fn clear(container: &gtk::Box) {
+    // GTK would otherwise look for the next focus among widgets that are on their way out.
+    if let Some(root) = container.root()
+        && root.focus().is_some_and(|focus| focus.is_ancestor(container))
+    {
+        root.set_focus(gtk::Widget::NONE);
+    }
+    while let Some(child) = container.first_child() {
+        container.remove(&child);
+    }
+}
+
+pub fn copy_text(text: &str) {
+    if let Some(display) = gdk::Display::default() {
+        display.clipboard().set_text(text);
+    }
+}
+
+pub fn badge(text: &str, kind: &str) -> gtk::Label {
+    let badge = label(text, &["badge", kind]);
+    badge.set_valign(Align::Center);
+    badge.set_ellipsize(pango::EllipsizeMode::None);
+    badge
+}
+
+/// The usual row of a list: a symbol, a name with something quieter below it, and whatever belongs to the right.
+pub fn row(symbol: &str, name: &str, detail: &str) -> gtk::Box {
+    let row = line(12.0);
+    row.add_css_class("line");
+    if !symbol.is_empty() {
+        row.append(&icon(symbol));
+    }
+    let words = column(2.0);
+    words.set_hexpand(true);
+    words.set_valign(Align::Center);
+    words.append(&label(name, &[]));
+    if !detail.is_empty() {
+        words.append(&label(detail, &["caption"]));
+    }
+    row.append(&words);
+    row
+}
+
+/// Something that turns while the program waits.
+pub fn spinner() -> gtk::Spinner {
+    gtk::Spinner::builder().spinning(true).valign(Align::Center).build()
+}
+
+/// A page without anything to show says why, and what to do about it.
+pub fn empty(symbol: &str, title: &str, text: &str) -> gtk::Box {
+    let words = column(6.0);
+    words.add_css_class("empty");
+    let sign = icon(symbol);
+    let size = px(34.0);
+    sign.set_content_width(size);
+    sign.set_content_height(size);
+    words.append(&sign);
+    for (text, classes) in [(title, "heading"), (text, "dim")] {
+        let label = paragraph(text, &[classes]);
+        label.set_xalign(0.5);
+        label.set_justify(gtk::Justification::Center);
+        words.append(&label);
+    }
+    words
+}
+
+/// Children side by side, or below each other where there is no room for that.
+pub fn sides(spacing: f32) -> gtk::Box {
+    let sides = line(spacing);
+    sides.add_css_class("sides");
+    sides.set_homogeneous(true);
+    set_narrow(sides.upcast_ref(), crate::ui::narrow());
+    sides
+}
+
+/// Small things in a row that goes on in the next line where there is no room.
+pub fn chips(count: usize) -> gtk::FlowBox {
+    gtk::FlowBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .column_spacing(px(8.0) as u32)
+        .row_spacing(px(8.0) as u32)
+        .max_children_per_line(count.max(1) as u32)
+        .halign(Align::Start)
+        .build()
+}
+
+/// Large parts below each other, or in two columns where there is room. Each goes where there is less so far.
+pub fn columns(parts: Vec<(usize, gtk::Widget)>) -> gtk::Box {
+    let whole = line(20.0);
+    whole.set_homogeneous(true);
+    let count = if crate::ui::wide() { 2 } else { 1 };
+    let mut sides: Vec<(usize, gtk::Box)> = (0..count).map(|_| (0, column(18.0))).collect();
+    for (size, part) in parts {
+        if let Some(side) = sides.iter_mut().min_by_key(|(size, _)| *size) {
+            side.0 += size;
+            side.1.append(&part);
+        }
+    }
+    for (_, side) in sides {
+        side.set_valign(Align::Start);
+        whole.append(&side);
+    }
+    whole
+}
+
+/// Text that a screen reader says and a pointer shows, for something that has no words of its own.
+pub fn describe(widget: &impl IsA<gtk::Widget>, text: &str) {
+    widget.set_tooltip_text(Some(text));
+    widget.upcast_ref::<gtk::Widget>().update_property(&[gtk::accessible::Property::Label(text)]);
+}
+
+/// Runs blocking work on another thread and continues here with its result.
+pub fn background<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+    then: impl FnOnce(T) + 'static,
+) {
+    glib::spawn_future_local(async move {
+        if let Ok(result) = gtk::gio::spawn_blocking(work).await {
+            then(result);
+        }
+    });
+}

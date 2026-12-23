@@ -1,0 +1,449 @@
+//! The interface: one process that keeps working while its window is closed.
+
+mod activity;
+mod crystal;
+mod data;
+mod drawings;
+mod generations;
+mod jobs;
+mod overview;
+mod programs;
+mod settings;
+mod sheets;
+mod storage;
+mod style;
+mod system;
+mod updates;
+mod widgets;
+mod window;
+mod words;
+
+use std::{
+    cell::{Cell, OnceCell, RefCell},
+    collections::{BTreeMap, BTreeSet},
+    process::ExitCode,
+    rc::Rc,
+    time::Duration,
+};
+
+use gtk::{gdk, gio, glib, prelude::*};
+use signal_hook::{
+    consts::{SIGINT, SIGTERM},
+    iterator::Signals,
+};
+
+use crate::{
+    ID, NAME,
+    config::{Settings, Ui},
+    engine::{explain::Problem, preview::Preview, switches::Values},
+    theme::{self, Palette, Theme},
+    util::Cancel,
+};
+use data::{Data, Slow};
+
+/// Smallest size of the window at 100%. Large monitors get a larger one, see `window_size`.
+const SIZE: (f32, f32) = (980.0, 640.0);
+
+thread_local! {
+    static SCALE: Cell<f32> = const { Cell::new(1.0) };
+    static NARROW: Cell<bool> = const { Cell::new(false) };
+    static WIDE: Cell<bool> = const { Cell::new(false) };
+    static LOOK: RefCell<Option<Rc<Look>>> = const { RefCell::new(None) };
+}
+
+/// The interface size that widgets are being built for.
+pub fn scale() -> f32 {
+    SCALE.get()
+}
+
+/// Whether pages have too little room for a setting and its control side by side.
+pub fn narrow() -> bool {
+    NARROW.get()
+}
+
+/// Whether lists have room for one more column than usual.
+pub fn wide() -> bool {
+    WIDE.get()
+}
+
+/// What drawings need to know, because the style sheet does not reach them.
+pub struct Look {
+    pub palette: Palette,
+    /// 0 is square, 1 is round.
+    pub corners: f32,
+    pub animations: bool,
+}
+
+pub fn look() -> Rc<Look> {
+    LOOK.with_borrow(|look| look.clone().expect("the style is applied before the first window"))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+    Overview,
+    Updates,
+    Generations,
+    Storage,
+    Programs,
+    System,
+    Settings,
+    /// Only there while something is going on, or waits for an answer.
+    Activity,
+}
+
+impl Page {
+    pub const ALL: [Self; 8] = [
+        Self::Overview,
+        Self::Updates,
+        Self::Generations,
+        Self::Storage,
+        Self::Programs,
+        Self::System,
+        Self::Settings,
+        Self::Activity,
+    ];
+
+    fn named(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|page| page.name().eq_ignore_ascii_case(word))
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Overview => "Overview",
+            Self::Updates => "Updates",
+            Self::Generations => "Generations",
+            Self::Storage => "Storage",
+            Self::Programs => "Programs",
+            Self::System => "System",
+            Self::Settings => "Settings",
+            Self::Activity => "Activity",
+        }
+    }
+
+    fn symbol(self) -> &'static str {
+        match self {
+            Self::Overview => "home",
+            Self::Updates => "refresh",
+            Self::Generations => "layers",
+            Self::Storage => "drive",
+            Self::Programs => "box",
+            Self::System => "switches",
+            Self::Settings => "settings",
+            Self::Activity => "flake",
+        }
+    }
+
+    /// Writes the whole page anew from the data. Pages never keep a state of their own.
+    fn fill(self) -> fn(&Rc<App>, &gtk::Box) {
+        match self {
+            Self::Overview => overview::fill,
+            Self::Updates => updates::fill,
+            Self::Generations => generations::fill,
+            Self::Storage => storage::fill,
+            Self::Programs => programs::fill,
+            Self::System => system::fill,
+            Self::Settings => settings::fill,
+            Self::Activity => activity::fill,
+        }
+    }
+}
+
+/// What the last job or action had to say.
+#[derive(Clone)]
+pub struct Notice {
+    pub text: String,
+    pub bad: bool,
+}
+
+/// What somebody has chosen and not used yet. It stays while the window is closed for a moment.
+#[derive(Default)]
+struct Choices {
+    /// Sources that the next update leaves out.
+    left_out: BTreeSet<String>,
+    /// Generations to delete.
+    marked: BTreeSet<u32>,
+    /// The generation whose changes are shown, with these changes once they are known.
+    opened: Option<u32>,
+    /// Switches that are not in the file yet.
+    draft: Values,
+    /// What is typed into the search for programs.
+    query: String,
+    shows_all: bool,
+}
+
+/// Work that goes on by itself and shows in one place only.
+#[derive(Default)]
+struct Busy {
+    checking: Cell<bool>,
+    weighing: Cell<bool>,
+    loading: Cell<bool>,
+    /// The search for the exact list of packages.
+    ahead: RefCell<Option<Cancel>>,
+    /// Why it found nothing.
+    problem: RefCell<Option<Problem>>,
+}
+
+pub struct App {
+    gtk: gtk::Application,
+    provider: gtk::CssProvider,
+    settings: RefCell<Settings>,
+    theme: RefCell<Theme>,
+    data: RefCell<Data>,
+    slow: RefCell<Slow>,
+    preview: RefCell<Option<Preview>>,
+    choices: RefCell<Choices>,
+    busy: Busy,
+    differences: RefCell<BTreeMap<u32, generations::Difference>>,
+    job: RefCell<Option<jobs::Job>>,
+    /// The end of the last large job, until somebody has seen it.
+    finished: RefCell<Option<jobs::Finished>>,
+    again: RefCell<Option<jobs::Again>>,
+    notice: RefCell<Option<Notice>>,
+    view: RefCell<Option<window::View>>,
+    activity: RefCell<Option<activity::Parts>>,
+    search: OnceCell<programs::Search>,
+    page: Cell<Page>,
+    monitors: RefCell<Vec<gio::FileMonitor>>,
+    reload_pending: Cell<bool>,
+    quitting: Cell<bool>,
+}
+
+pub fn run() -> ExitCode {
+    // Here and not in the program that already runs, so that the answer reaches the right terminal.
+    match std::env::args().nth(1).as_deref() {
+        Some("--version") => {
+            println!("{NAME} {}", env!("CARGO_PKG_VERSION"));
+            return ExitCode::SUCCESS;
+        }
+        Some(word) if Page::named(word).is_none() => {
+            let pages = Page::ALL.map(|page| page.name().to_lowercase()).join(", ");
+            eprintln!("{NAME}: there is no page “{word}”. Pages: {pages}");
+            return ExitCode::FAILURE;
+        }
+        _ => {}
+    }
+    let application = gtk::Application::builder()
+        .application_id(ID)
+        .flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE)
+        .build();
+    let app: Rc<RefCell<Option<Rc<App>>>> = Rc::default();
+    application.connect_startup(glib::clone!(
+        #[strong]
+        app,
+        move |application| {
+            app.replace(Some(App::new(application)));
+        }
+    ));
+    application.connect_command_line(move |_, line| {
+        let page = line.arguments().get(1).and_then(|word| Page::named(&word.to_string_lossy()));
+        if let Some(app) = &*app.borrow() {
+            if let Some(page) = page {
+                app.page.set(page);
+            }
+            app.show();
+            app.go(app.page.get());
+        }
+        glib::ExitCode::SUCCESS
+    });
+    application.run().into()
+}
+
+/// GTK reserves room for letters as they are without hinting, but draws them hinted, which can make them a pixel
+/// taller. That pixel is cut off, or stays behind when the text changes. Without hinting both are the same.
+fn whole_letters(settings: &gtk::Settings) {
+    settings.set_gtk_xft_antialias(1);
+    settings.set_gtk_xft_hinting(0);
+    settings.set_gtk_xft_hintstyle(Some("hintnone"));
+    settings.set_gtk_hint_font_metrics(false);
+    // GTK 4.16 and later ignore the settings above unless told otherwise.
+    choose(settings, "gtk-font-rendering", "manual");
+}
+
+/// Sets a setting that only newer versions of GTK have. Says whether this one has it.
+fn choose(settings: &gtk::Settings, name: &str, choice: &str) -> bool {
+    let value = settings
+        .find_property(name)
+        .and_then(|property| glib::EnumClass::with_type(property.value_type())?.to_value_by_nick(choice));
+    if let Some(value) = &value {
+        settings.set_property_from_value(name, value);
+    }
+    value.is_some()
+}
+
+impl App {
+    fn new(application: &gtk::Application) -> Rc<Self> {
+        let (settings, problem) = match Settings::load() {
+            Ok(settings) => (settings, None),
+            Err(error) => (Settings::default(), Some(format!("{error:#}. Using the defaults for now"))),
+        };
+        let theme = Theme::load(&settings.ui, desktop_is_light());
+        let app = Rc::new(Self {
+            gtk: application.clone(),
+            provider: gtk::CssProvider::new(),
+            settings: RefCell::new(settings),
+            theme: RefCell::new(theme),
+            data: RefCell::default(),
+            slow: RefCell::default(),
+            preview: RefCell::default(),
+            choices: RefCell::default(),
+            busy: Busy::default(),
+            differences: RefCell::default(),
+            job: RefCell::default(),
+            finished: RefCell::default(),
+            again: RefCell::default(),
+            notice: RefCell::new(problem.map(|text| Notice { text, bad: true })),
+            view: RefCell::default(),
+            activity: RefCell::default(),
+            search: OnceCell::new(),
+            page: Cell::new(Page::ALL[0]),
+            monitors: RefCell::default(),
+            reload_pending: Cell::new(false),
+            quitting: Cell::new(false),
+        });
+        if let Some(settings) = gtk::Settings::default() {
+            // A fixed base, so that desktop themes cannot fight with the style sheet.
+            settings.set_gtk_theme_name(Some("Default"));
+            whole_letters(&settings);
+        }
+        if let Some(display) = gdk::Display::default() {
+            // Above the user's gtk.css, which Noctalia fills with rules for other programs.
+            let priority = gtk::STYLE_PROVIDER_PRIORITY_USER + 1;
+            gtk::style_context_add_provider_for_display(&display, &app.provider, priority);
+        }
+        app.apply_style();
+        app.watch_theme();
+        app.quit_on_signals();
+        app.load(true);
+        app
+    }
+
+    fn quit_on_signals(self: &Rc<Self>) {
+        let Ok(mut signals) = Signals::new([SIGINT, SIGTERM]) else { return };
+        let (sender, receiver) = async_channel::unbounded();
+        std::thread::spawn(move || signals.forever().all(|signal| sender.send_blocking(signal).is_ok()));
+        let app = Rc::clone(self);
+        glib::spawn_future_local(async move {
+            while receiver.recv().await.is_ok() {
+                app.quit();
+            }
+        });
+    }
+
+    /// Ends the program, after the current job has cleaned up behind itself.
+    fn quit(&self) {
+        self.quitting.set(true);
+        self.stop_looking_ahead();
+        match &*self.job.borrow() {
+            Some(job) => job.cancel.cancel(),
+            None => self.gtk.quit(),
+        }
+    }
+
+    // Look
+
+    fn set_scale(&self, scale: f32) {
+        SCALE.set(scale);
+        self.apply_style();
+    }
+
+    fn apply_style(&self) {
+        let theme = self.theme.borrow();
+        let look =
+            Look { palette: theme.palette.clone(), corners: theme.corners, animations: theme.animations };
+        LOOK.set(Some(Rc::new(look)));
+        self.provider.load_from_string(&style::sheet(&theme, scale()));
+        if let Some(settings) = gtk::Settings::default() {
+            // Dialogs that GTK brings along choose their own colors. New versions have a better name for it.
+            let scheme = if theme.palette.is_dark() { "dark" } else { "light" };
+            if !choose(&settings, "gtk-interface-color-scheme", scheme) {
+                settings.set_gtk_application_prefer_dark_theme(theme.palette.is_dark());
+            }
+        }
+    }
+
+    fn watch_theme(self: &Rc<Self>) {
+        let mut monitors = self.monitors.borrow_mut();
+        for directory in theme::watched() {
+            let file = gio::File::for_path(directory);
+            let Ok(monitor) = file.monitor_directory(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE)
+            else {
+                continue;
+            };
+            let app = Rc::clone(self);
+            monitor.connect_changed(move |_, _, _, _| {
+                // Several files change at once, and each of them more than once.
+                if !app.reload_pending.replace(true) {
+                    let app = Rc::clone(&app);
+                    glib::timeout_add_local_once(Duration::from_millis(150), move || {
+                        app.reload_pending.set(false);
+                        app.reload_theme();
+                    });
+                }
+            });
+            monitors.push(monitor);
+        }
+    }
+
+    fn reload_theme(self: &Rc<Self>) {
+        let theme = Theme::load(&self.settings.borrow().ui, desktop_is_light());
+        if *self.theme.borrow() == theme {
+            return;
+        }
+        let resized = self.theme.replace(theme).scale != self.theme.borrow().scale;
+        self.apply_style();
+        if resized {
+            self.rebuild();
+        } else {
+            // Drawings take their colors when they are drawn.
+            self.refresh();
+        }
+    }
+
+    // Settings
+
+    /// Changes a setting and saves it at once. There is no "Apply" button.
+    fn change(self: &Rc<Self>, change: impl FnOnce(&mut Settings)) {
+        let before = self.settings.borrow().ui.clone();
+        change(&mut self.settings.borrow_mut());
+        let result = self.settings.borrow().save();
+        if let Err(error) = result {
+            self.tell(format!("{error:#}"), true);
+        }
+        let after = self.settings.borrow().ui.clone();
+        if before != after {
+            self.look_changed(&before, &after);
+        }
+    }
+
+    fn look_changed(self: &Rc<Self>, before: &Ui, after: &Ui) {
+        *self.theme.borrow_mut() = Theme::load(after, desktop_is_light());
+        self.apply_style();
+        if before.window != after.window || before.scale != after.scale || before.size != after.size {
+            self.rebuild();
+        }
+    }
+
+    /// Says something in the line at the bottom. It stays until something new happens or somebody hides it.
+    fn tell(self: &Rc<Self>, text: impl Into<String>, bad: bool) {
+        self.notice.replace(Some(Notice { text: text.into(), bad }));
+        self.update_status();
+    }
+
+    /// Takes the last message away.
+    fn hush(&self) {
+        self.notice.replace(None);
+        self.update_status();
+    }
+}
+
+/// Only GNOME-like desktops have a meaningful light setting. Elsewhere it is just the default.
+fn desktop_is_light() -> bool {
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default().to_lowercase();
+    let known = ["gnome", "unity", "ubuntu", "pantheon", "budgie"].iter().any(|name| desktop.contains(name));
+    let schema = "org.gnome.desktop.interface";
+    known
+        && gio::SettingsSchemaSource::default()
+            .and_then(|source| source.lookup(schema, true))
+            .is_some_and(|found| found.has_key("color-scheme"))
+        && gio::Settings::new(schema).string("color-scheme") != "prefer-dark"
+}

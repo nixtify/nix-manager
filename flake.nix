@@ -1,0 +1,56 @@
+{
+  description = "Updates, generations and storage of NixOS at a glance";
+
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+
+  outputs =
+    { self, nixpkgs }:
+    let
+      inherit (nixpkgs) lib;
+      eachSystem =
+        build:
+        lib.genAttrs [ "x86_64-linux" "aarch64-linux" ] (system: build nixpkgs.legacyPackages.${system});
+    in
+    {
+      packages = eachSystem (pkgs: rec {
+        nix-manager = pkgs.callPackage ./nix/package.nix { };
+        default = nix-manager;
+      });
+
+      overlays.default = final: _: {
+        nix-manager = final.callPackage ./nix/package.nix { };
+      };
+
+      nixosModules.default = import ./nix/nixos.nix self;
+      homeModules.default = import ./nix/home-manager.nix self;
+
+      checks = eachSystem (pkgs: {
+        package = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
+        nixos =
+          (lib.nixosSystem {
+            modules = [
+              self.nixosModules.default
+              {
+                nixpkgs.pkgs = pkgs;
+                boot.isContainer = true;
+                system.stateVersion = lib.trivial.release;
+                programs.nix-manager.enable = true;
+              }
+            ];
+          }).config.system.path;
+      });
+
+      devShells = eachSystem (pkgs: {
+        default = pkgs.mkShell {
+          inputsFrom = [ self.packages.${pkgs.stdenv.hostPlatform.system}.default ];
+          packages = with pkgs; [
+            clippy
+            rustfmt
+            rust-analyzer
+          ];
+        };
+      });
+
+      formatter = eachSystem (pkgs: pkgs.nixfmt-tree);
+    };
+}

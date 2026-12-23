@@ -1,0 +1,45 @@
+[package]
+name = "nix-manager"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+description = "Updates, generations and storage of NixOS at a glance"
+license = "MIT"
+repository = "https://github.com/nixtify/nix-manager"
+
+[[bin]]
+name = "nix-manager"
+path = "src/main.rs"
+
+# The only part that runs with administrator rights. It has no interface and knows a handful of words.
+[[bin]]
+name = "nix-manager-helper"
+path = "src/helper.rs"
+
+[dependencies]
+anyhow = "1"
+async-channel = "2"
+brotli = { version = "8", default-features = false, features = ["std"] }
+gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
+gtk4-layer-shell = "0.9"
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+signal-hook = "0.4.6"
+toml = "1"
+
+[profile.dev.package."*"]
+opt-level = 1
+
+[profile.dev.package.brotli]
+opt-level = 3
+
+[profile.dev.package.brotli-decompressor]
+opt-level = 3
+
+[profile.dev.package.serde_json]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+strip = true

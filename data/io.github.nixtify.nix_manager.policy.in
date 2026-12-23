@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD polkit Policy Configuration 1.0//EN"
+  "https://www.freedesktop.org/software/polkit/policyconfig-1.dtd">
+<!-- Polkit asks for the password, not Nix Manager. Each kind of change is an action of its own. -->
+<policyconfig>
+  <vendor>Nix Manager</vendor>
+  <vendor_url>https://github.com/nixtify/nix-manager</vendor_url>
+  <icon_name>io.github.nixtify.nix_manager</icon_name>
+
+  <action id="io.github.nixtify.nix-manager.activate">
+    <description>Switch to a new system</description>
+    <message>The new system needs your password to take over</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">@helper@</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">activate</annotate>
+  </action>
+
+  <action id="io.github.nixtify.nix-manager.generation">
+    <description>Go to another generation of the system</description>
+    <message>Going to another generation needs your password</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">@helper@</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">generation</annotate>
+  </action>
+
+  <action id="io.github.nixtify.nix-manager.clean">
+    <description>Remove old generations of the system</description>
+    <message>Removing old generations needs your password</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">@helper@</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">clean</annotate>
+  </action>
+
+  <action id="io.github.nixtify.nix-manager.splash">
+    <description>Change the boot splash</description>
+    <message>Changing the boot splash needs your password</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">@helper@</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">splash</annotate>
+  </action>
+</policyconfig>

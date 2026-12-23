@@ -1,0 +1,119 @@
+//! What the pages show. All of it is read on another thread and then put in place at once.
+
+use std::{collections::BTreeMap, sync::Arc};
+
+use crate::{
+    config::Settings,
+    engine::{
+        check::{Check, State},
+        generations::{self, Generation},
+        index::{self, Index},
+        lock::{self, Input},
+        place::{self, Place},
+        prepare::{self, Prepared},
+        profiles::{self, Entry, Version},
+        pull::Remote,
+        storage::{self, Disk, Usage},
+        store::Packages,
+        switches::{self, Catalog, Values},
+    },
+};
+
+#[derive(Clone, Default)]
+pub struct Data {
+    pub is_loaded: bool,
+    pub place: Option<Place>,
+    pub generations: Vec<Generation>,
+    pub inputs: Vec<Input>,
+    pub check: Check,
+    pub catalog: Option<Catalog>,
+    /// What the file with the switches says.
+    pub switches: Values,
+    pub remote: Option<Remote>,
+    pub disk: Option<Disk>,
+    pub usage: Usage,
+    pub programs: Vec<Entry>,
+    pub program_news: BTreeMap<String, Option<String>>,
+    pub history: Vec<Version>,
+    pub prepared: Option<Prepared>,
+    /// Whether the configuration is still the one that `prepared` was built from.
+    pub is_current: bool,
+    pub needs_restart: bool,
+    pub unknown_files: Vec<String>,
+}
+
+impl Data {
+    /// Everything that can be read in a moment, and nothing from the network.
+    pub fn load(settings: &Settings) -> Self {
+        prepare::clean_up();
+        let place = Place::find(&settings.configuration.folder, &settings.configuration.host);
+        let inputs = place.as_ref().and_then(|place| lock::read(&place.lock()).ok()).unwrap_or_default();
+        let check = Check::recall();
+        let programs = profiles::read();
+        let prepared = Prepared::recall();
+        let of_git = place.as_ref().filter(|place| place.is_git());
+        Self {
+            is_loaded: true,
+            generations: generations::system(),
+            catalog: Catalog::read(),
+            switches: place.as_ref().and_then(|place| switches::read(place).ok()).unwrap_or_default(),
+            remote: of_git.and_then(Remote::read),
+            unknown_files: of_git.map(Place::unknown_files).unwrap_or_default(),
+            disk: storage::disk(),
+            usage: place::recall(&place::cache("usage.json")).unwrap_or_default(),
+            program_news: profiles::news(&programs, &check),
+            history: profiles::history(),
+            is_current: prepared.as_ref().is_some_and(Prepared::is_current),
+            needs_restart: generations::needs_restart(generations::RUNNING),
+            prepared,
+            programs,
+            inputs,
+            check,
+            place,
+        }
+    }
+
+    pub fn running(&self) -> Option<&Generation> {
+        self.generations.iter().find(|one| one.is_running)
+    }
+
+    pub fn state(&self, input: &Input) -> State {
+        self.check.state(&input.origin, &input.revision)
+    }
+
+    /// Sources with something new, each with its new revision.
+    pub fn news(&self) -> Vec<(String, String)> {
+        self.check.news(&self.inputs)
+    }
+
+    /// The lists of packages that are worth having: one for the system and one for the programs.
+    pub fn channels(&self, source: &str) -> Vec<String> {
+        let programs = lock::Origin::from_url(source);
+        let origins = self.inputs.iter().map(|input| &input.origin).chain([&programs]);
+        let mut channels: Vec<String> = origins
+            .filter(|origin| origin.is_nixpkgs())
+            .filter_map(|origin| origin.branch().filter(|branch| index::is_channel(branch)))
+            .map(str::to_string)
+            .collect();
+        channels.sort();
+        channels.dedup();
+        channels
+    }
+
+    /// Switches in the file that the running system does not have yet.
+    pub fn pending(&self) -> usize {
+        let Some(catalog) = &self.catalog else { return 0 };
+        self.switches
+            .iter()
+            .filter(|(key, value)| catalog.current.get(*key).is_some_and(|now| now != *value))
+            .count()
+    }
+}
+
+/// Parts that take longer to find out, and stay valid while the system is the same.
+#[derive(Default)]
+pub struct Slow {
+    pub installed: Option<Arc<Packages>>,
+    pub store: Option<Arc<storage::Store>>,
+    pub index: Option<Arc<Index>>,
+}

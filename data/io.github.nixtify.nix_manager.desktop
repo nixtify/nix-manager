@@ -1,0 +1,20 @@
+[Desktop Entry]
+Type=Application
+Name=Nix Manager
+Comment=Updates, generations and storage of NixOS at a glance
+Exec=nix-manager
+Icon=io.github.nixtify.nix_manager
+Terminal=false
+Categories=System;Settings;PackageManager;
+Keywords=nix;nixos;update;upgrade;packages;generations;rebuild;flake;storage;
+Actions=updates;programs;
+StartupNotify=true
+StartupWMClass=io.github.nixtify.nix_manager
+
+[Desktop Action updates]
+Name=Updates
+Exec=nix-manager updates
+
+[Desktop Action programs]
+Name=Programs
+Exec=nix-manager programs

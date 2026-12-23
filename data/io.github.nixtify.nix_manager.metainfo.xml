@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.nixtify.nix_manager</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Nix Manager</name>
+  <summary>Updates, generations and storage of NixOS at a glance</summary>
+  <description>
+    <p>Shows how your NixOS is doing and keeps it up to date, without a terminal.</p>
+    <ul>
+      <li>See which packages an update brings before you take it</li>
+      <li>Build a new system, look at what changes, then switch</li>
+      <li>Go back to an older generation, or remove the ones you do not need</li>
+      <li>See what takes how much room and clean up</li>
+      <li>Search all of Nixpkgs and install programs just for you</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.nixtify.nix_manager.desktop</launchable>
+  <url type="homepage">https://github.com/nixtify/nix-manager</url>
+  <url type="bugtracker">https://github.com/nixtify/nix-manager/issues</url>
+  <developer id="io.github.nixtify">
+    <name>nixtify</name>
+  </developer>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-23"/>
+  </releases>
+</component>

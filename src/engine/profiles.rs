@@ -1,0 +1,334 @@
+//! Programs that a user installed on their own with `nix profile`, next to those of the system.
+
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+use anyhow::{Context, Result};
+use serde::Deserialize;
+
+use super::{
+    check::{Check, State},
+    generations,
+    index::{self, Index},
+    live::Live,
+    lock::{self, Origin},
+    nixlog::{self, Reader},
+    run, store,
+};
+use crate::{paths, util::Cancel};
+
+pub const STEPS: [(&str, &str); 2] = [("Look up", "search"), ("Download and build", "download")];
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Entry {
+    pub name: String,
+    /// What it is in its source, such as `legacyPackages.x86_64-linux.hello`.
+    pub attribute: String,
+    pub version: String,
+    pub origin: Origin,
+    pub source: String,
+    pub revision: String,
+    pub paths: Vec<String>,
+}
+
+impl Entry {
+    /// The part of the attribute that people type.
+    pub fn short(&self) -> &str {
+        let mut parts = self.attribute.splitn(3, '.');
+        match (parts.next(), parts.next(), parts.next()) {
+            (Some("legacyPackages" | "packages"), Some(_), Some(rest)) => rest,
+            _ => &self.attribute,
+        }
+    }
+}
+
+/// One of the states a profile was in.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Version {
+    pub number: u32,
+    pub created: i64,
+    pub is_current: bool,
+    /// What was different to the one before, such as "Added mpv".
+    pub changes: Vec<String>,
+}
+
+#[derive(Default, Deserialize)]
+struct Manifest {
+    #[serde(default)]
+    version: u32,
+    #[serde(default)]
+    elements: Elements,
+}
+
+/// Older versions of Nix wrote a list without names.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Elements {
+    Named(BTreeMap<String, Element>),
+    Plain(Vec<Element>),
+}
+
+impl Default for Elements {
+    fn default() -> Self {
+        Self::Plain(Vec::new())
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Element {
+    attr_path: Option<String>,
+    original_url: Option<String>,
+    url: Option<String>,
+    store_paths: Vec<String>,
+}
+
+/// The link that stands for the profile of this user.
+fn link() -> PathBuf {
+    let usual = paths::state_home().join("nix/profiles/profile");
+    let short = paths::home().join(".nix-profile");
+    match fs::read_link(&short) {
+        Ok(target) if target.is_absolute() => target,
+        _ if usual.is_symlink() => usual,
+        _ => short,
+    }
+}
+
+fn read_manifest(profile: &Path) -> Option<Vec<Entry>> {
+    let manifest: Manifest = serde_json::from_slice(&fs::read(profile.join("manifest.json")).ok()?).ok()?;
+    let elements: Vec<(String, Element)> = match manifest.elements {
+        Elements::Named(elements) => elements.into_iter().collect(),
+        Elements::Plain(elements) => {
+            // Version 1 and 2 have no names, and Nix makes them up from the attribute.
+            let _ = manifest.version;
+            elements
+                .into_iter()
+                .map(|element| {
+                    let name = element.attr_path.as_deref().and_then(|path| path.rsplit('.').next());
+                    let from_path = || element.store_paths.first().map(|path| store::split_name(path).0);
+                    (name.or_else(from_path).unwrap_or("unknown").to_string(), element)
+                })
+                .collect()
+        }
+    };
+    let entry = |(name, element): (String, Element)| {
+        let source = element.original_url.unwrap_or_default();
+        let revision = element.url.unwrap_or_default();
+        let revision = revision
+            .split(['/', '?', '&', '=', '#'])
+            .find(|part| lock::is_revision(part))
+            .unwrap_or_default()
+            .to_string();
+        Entry {
+            version: element
+                .store_paths
+                .iter()
+                .map(|path| store::split_name(path).1)
+                .find(|version| !version.is_empty())
+                .unwrap_or_default()
+                .into(),
+            attribute: element.attr_path.unwrap_or_default(),
+            origin: Origin::from_url(&source),
+            paths: element.store_paths,
+            name,
+            source,
+            revision,
+        }
+    };
+    Some(elements.into_iter().map(entry).collect())
+}
+
+/// What is installed. Only reads one file.
+pub fn read() -> Vec<Entry> {
+    read_manifest(&link()).unwrap_or_default()
+}
+
+/// The states this profile was in, newest first.
+pub fn history() -> Vec<Version> {
+    let link = link();
+    let (Some(folder), Some(name)) = (link.parent(), link.file_name()) else { return Vec::new() };
+    let current = store::target(&link);
+    let links = generations::links(folder, &name.to_string_lossy());
+    let states: Vec<BTreeMap<String, String>> = links
+        .iter()
+        .take(31)
+        .map(|(_, _, link)| {
+            let entries = read_manifest(link).unwrap_or_default();
+            entries.into_iter().map(|entry| (entry.name, entry.version)).collect()
+        })
+        .collect();
+    let empty = BTreeMap::new();
+    links
+        .iter()
+        .take(30)
+        .enumerate()
+        .map(|(at, (number, created, link))| Version {
+            number: *number,
+            created: *created,
+            is_current: store::target(link) == current,
+            changes: differences(states.get(at + 1).unwrap_or(&empty), &states[at]),
+        })
+        .collect()
+}
+
+fn differences(before: &BTreeMap<String, String>, after: &BTreeMap<String, String>) -> Vec<String> {
+    let mut found = Vec::new();
+    for (name, version) in after {
+        match before.get(name) {
+            None => found.push(format!("Added {name}")),
+            Some(old) if old != version => found.push(format!("{name} {old} → {version}")),
+            _ => {}
+        }
+    }
+    found.extend(
+        before.keys().filter(|name| !after.contains_key(*name)).map(|name| format!("Removed {name}")),
+    );
+    found
+}
+
+/// Which programs have something new, each with the version that comes, if that is known.
+pub fn news(entries: &[Entry], check: &Check) -> BTreeMap<String, Option<String>> {
+    let mut news = BTreeMap::new();
+    for entry in entries {
+        let State::New(_) = check.state(&entry.origin, &entry.revision) else { continue };
+        let channel =
+            entry.origin.branch().filter(|branch| entry.origin.is_nixpkgs() && index::is_channel(branch));
+        let Some(index) = channel.and_then(Index::recall) else {
+            news.insert(entry.name.clone(), None);
+            continue;
+        };
+        match index.get(entry.short()) {
+            // The source has moved on, but not this program. A version with a suffix is a part of the same one.
+            Some(new)
+                if new.version == entry.version
+                    || entry.version.starts_with(&format!("{}-", new.version)) => {}
+            Some(new) if !new.version.is_empty() => {
+                news.insert(entry.name.clone(), Some(new.version.to_string()));
+            }
+            _ => {
+                news.insert(entry.name.clone(), None);
+            }
+        }
+    }
+    news
+}
+
+fn change(mut command: Command, live: &Live, cancel: &Cancel) -> Result<()> {
+    command.arg("--profile").arg(link_or_new()?);
+    let mut reader = Reader::new(live);
+    nixlog::follow(command, cancel, &mut reader).map(drop)
+}
+
+/// Nix makes the profile when it is needed first, but not the folder around it.
+fn link_or_new() -> Result<PathBuf> {
+    let link = link();
+    let link = if link.is_symlink() || link.ends_with("profile") {
+        link
+    } else {
+        paths::state_home().join("nix/profiles/profile")
+    };
+    fs::create_dir_all(link.parent().context("The profile has no folder")?)?;
+    Ok(link)
+}
+
+/// Installs a package. `source` is a flake, such as `github:NixOS/nixpkgs/nixos-unstable`.
+pub fn add(source: &str, attribute: &str, allows_unfree: bool, live: &Live, cancel: &Cancel) -> Result<()> {
+    live.step("Look up", format!("Looking up {attribute}"));
+    let mut command = run::nix(&["profile", "add"]);
+    if allows_unfree {
+        command.env("NIXPKGS_ALLOW_UNFREE", "1").arg("--impure");
+    }
+    let quoted: Vec<String> = attribute.split('.').map(quote).collect();
+    command.arg(format!("{source}#{}", quoted.join(".")));
+    step_when_loading(live);
+    change(command, live, cancel)
+}
+
+/// Names such as `7zz` must be quoted.
+fn quote(name: &str) -> String {
+    let is_plain = name.starts_with(|letter: char| letter.is_ascii_alphabetic() || letter == '_')
+        && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_-'".contains(&byte));
+    if is_plain { name.into() } else { format!("\"{name}\"") }
+}
+
+pub fn remove(name: &str, live: &Live, cancel: &Cancel) -> Result<()> {
+    live.step("Look up", format!("Removing {name}"));
+    change(run::nix(&["profile", "remove", name]), live, cancel)
+}
+
+/// Brings programs to their newest version. Programs that are not free need to be allowed again each time.
+pub fn upgrade(names: &[String], allows_unfree: bool, live: &Live, cancel: &Cancel) -> Result<()> {
+    live.step("Look up", "Asking for new versions");
+    let mut command = run::nix(&["profile", "upgrade", "--refresh", "--no-write-lock-file"]);
+    if allows_unfree {
+        command.env("NIXPKGS_ALLOW_UNFREE", "1").arg("--impure");
+    }
+    command.args(names);
+    step_when_loading(live);
+    change(command, live, cancel)
+}
+
+/// Goes back to an earlier state of the profile.
+pub fn go_back(number: u32, live: &Live, cancel: &Cancel) -> Result<()> {
+    live.step("Look up", format!("Going back to version {number}"));
+    change(run::nix(&["profile", "rollback", "--to", &number.to_string()]), live, cancel)
+}
+
+/// The second step begins with the first tile. Nix does not say when it is done with looking up.
+fn step_when_loading(live: &Live) {
+    let live = live.clone();
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            let (has_items, is_over) = {
+                let state = live.lock();
+                (!state.items.is_empty(), state.active_step().is_none_or(|step| step.name != "Look up"))
+            };
+            if is_over {
+                return;
+            }
+            if has_items {
+                live.step("Download and build", "Downloading");
+                return;
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_profile_and_its_past() {
+        let folder = std::env::temp_dir().join(format!("nix-manager-profile-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let revision = "2".repeat(40);
+        let text = format!(
+            r#"{{"elements":{{"hello":{{"attrPath":"legacyPackages.x86_64-linux.hello","originalUrl":"github:NixOS/nixpkgs/nixos-unstable","storePaths":["/nix/store/s8pga4pj15p7yhx2ksgcy12rif9xqbrc-hello-2.12.3"],"url":"github:NixOS/nixpkgs/{revision}?narHash=sha256-x%3D"}}}},"version":3}}"#
+        );
+        fs::write(folder.join("manifest.json"), text).unwrap();
+        let entries = read_manifest(&folder).unwrap();
+        assert_eq!((entries[0].name.as_str(), entries[0].version.as_str()), ("hello", "2.12.3"));
+        assert_eq!((entries[0].short(), entries[0].revision.as_str()), ("hello", revision.as_str()));
+        assert!(entries[0].origin.is_nixpkgs());
+
+        let old = r#"{"elements":[{"attrPath":"packages.x86_64-linux.tool","storePaths":[]}],"version":2}"#;
+        fs::write(folder.join("manifest.json"), old).unwrap();
+        assert_eq!(read_manifest(&folder).unwrap()[0].name, "tool");
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn what_changed() {
+        let state =
+            |list: &[(&str, &str)]| list.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+        let (old, new) = (state(&[("a", "1"), ("b", "1")]), state(&[("a", "2"), ("c", "1")]));
+        assert_eq!(differences(&old, &new), ["a 1 → 2", "Added c", "Removed b"]);
+        assert_eq!((quote("7zz"), quote("mpv")), ("\"7zz\"".into(), "mpv".into()));
+    }
+}

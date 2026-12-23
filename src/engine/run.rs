@@ -1,0 +1,240 @@
+//! Starts other programs. Arguments are always a list, never a line for a shell.
+
+use std::{
+    io::{BufRead, BufReader, Read, Write},
+    os::unix::process::CommandExt,
+    process::{Child, Command, Stdio},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+use anyhow::{Context, Result, bail};
+
+use crate::util::Cancel;
+
+/// A Nix command that works the same whatever the user's own settings say.
+pub fn nix(arguments: &[&str]) -> Command {
+    let mut command = Command::new("nix");
+    command.args(["--extra-experimental-features", "nix-command flakes"]).args(arguments);
+    clean(&mut command);
+    command
+}
+
+pub fn git(repository: &std::path::Path, arguments: &[&str]) -> Command {
+    let mut command = Command::new("git");
+    command.arg("-C").arg(repository).args(arguments);
+    clean(&mut command);
+    command
+}
+
+/// Texts of other programs are read by this one, so they must not depend on the language. Nothing may ask on a terminal.
+pub fn clean(command: &mut Command) {
+    command
+        .env("LC_ALL", "C.UTF-8")
+        .env("NO_COLOR", "1")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .stdin(Stdio::null());
+}
+
+/// Runs a short command and returns what it prints. If it fails, the error is what it had to say about that.
+pub fn read(mut command: Command) -> Result<String> {
+    let name = command.get_program().to_string_lossy().into_owned();
+    let output = command.output().with_context(|| format!("Cannot start {name}"))?;
+    if !output.status.success() {
+        bail!("{}", last_words(&String::from_utf8_lossy(&output.stderr), &name));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// Like `read`, with something to read for the program as well.
+pub fn read_with(mut command: Command, input: &str) -> Result<String> {
+    if input.is_empty() {
+        return read(command);
+    }
+    let name = command.get_program().to_string_lossy().into_owned();
+    command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = command.spawn().with_context(|| format!("Cannot start {name}"))?;
+    let mut pipe = child.stdin.take();
+    let output = thread::scope(|scope| {
+        // On a thread of its own, because both sides would wait for each other with a lot of text.
+        scope.spawn(move || pipe.as_mut().map(|pipe| pipe.write_all(input.as_bytes())));
+        child.wait_with_output()
+    })?;
+    if !output.status.success() {
+        bail!("{}", last_words(&String::from_utf8_lossy(&output.stderr), &name));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// Like `read`, but gives up after a while. For everything that talks to the network.
+pub fn read_within(mut command: Command, limit: Duration) -> Result<String> {
+    let name = command.get_program().to_string_lossy().into_owned();
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .spawn()
+        .with_context(|| format!("Cannot start {name}"))?;
+    let collect = |pipe: Option<Box<dyn Read + Send>>| {
+        thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut bytes);
+            }
+            String::from_utf8_lossy(&bytes).into_owned()
+        })
+    };
+    let out = collect(child.stdout.take().map(|pipe| Box::new(pipe) as _));
+    let err = collect(child.stderr.take().map(|pipe| Box::new(pipe) as _));
+    let start = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if start.elapsed() > limit {
+            signal(&child, libc::SIGKILL);
+            let _ = child.wait();
+            bail!("No answer after {} seconds", limit.as_secs());
+        }
+        thread::sleep(Duration::from_millis(15));
+    };
+    let (out, err) = (out.join().unwrap_or_default(), err.join().unwrap_or_default());
+    if !status.success() {
+        bail!("{}", last_words(&err, &name));
+    }
+    Ok(out)
+}
+
+/// What a long command left behind.
+pub struct Outcome {
+    pub code: Option<i32>,
+    pub stdout: String,
+}
+
+impl Outcome {
+    pub fn is_ok(&self) -> bool {
+        self.code == Some(0)
+    }
+}
+
+/// Runs a long command and passes on every line of its error output, which is where progress goes. "Stop" ends it
+/// together with everything it started.
+pub fn follow(mut command: Command, cancel: &Cancel, mut line: impl FnMut(&str)) -> Result<Outcome> {
+    cancel.check()?;
+    let name = command.get_program().to_string_lossy().into_owned();
+    // SAFETY: `prctl` is allowed between fork and exec. It only asks to be told when this program ends.
+    unsafe {
+        command.pre_exec(|| {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGINT);
+            Ok(())
+        });
+    }
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .spawn()
+        .with_context(|| format!("Cannot start {name}"))?;
+    let stdout = child.stdout.take().context("no output")?;
+    let stderr = child.stderr.take().context("no output")?;
+    let printed = thread::spawn(move || {
+        let mut text = String::new();
+        let _ = BufReader::new(stdout).read_to_string(&mut text);
+        text
+    });
+    let ended = Arc::new(AtomicBool::new(false));
+    let guard = {
+        let (ended, cancel, pid) = (Arc::clone(&ended), cancel.clone(), child.id() as i32);
+        thread::spawn(move || {
+            let mut asked: Option<Instant> = None;
+            while !ended.load(Ordering::Relaxed) {
+                match asked {
+                    None if cancel.is_cancelled() => {
+                        send(pid, libc::SIGINT);
+                        asked = Some(Instant::now());
+                    }
+                    // Most programs clean up when they are asked to stop. Some never do.
+                    Some(since) if since.elapsed() > Duration::from_secs(8) => send(pid, libc::SIGKILL),
+                    _ => {}
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+        })
+    };
+    let mut reader = BufReader::with_capacity(1 << 16, stderr);
+    let mut bytes = Vec::new();
+    while reader.read_until(b'\n', &mut bytes).unwrap_or(0) > 0 {
+        line(String::from_utf8_lossy(&bytes).trim_end_matches(['\n', '\r']));
+        bytes.clear();
+    }
+    let status = child.wait();
+    ended.store(true, Ordering::Relaxed);
+    let _ = guard.join();
+    let stdout = printed.join().unwrap_or_default();
+    cancel.check()?;
+    Ok(Outcome { code: status?.code(), stdout })
+}
+
+fn signal(child: &Child, number: i32) {
+    send(child.id() as i32, number);
+}
+
+/// Reaches the whole group that belongs to the process.
+fn send(pid: i32, number: i32) {
+    // SAFETY: `kill` only takes numbers. The group exists for as long as its leader has not been waited for.
+    unsafe {
+        libc::kill(-pid, number);
+    }
+}
+
+/// The line that says what went wrong, which is usually one of the last ones.
+fn last_words(text: &str, name: &str) -> String {
+    let lines: Vec<&str> = text.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
+    lines
+        .iter()
+        .rev()
+        .find(|line| line.starts_with("error:") || line.starts_with("fatal:"))
+        .or(lines.last())
+        .map(|line| line.trim_start_matches("error:").trim_start_matches("fatal:").trim().to_string())
+        .filter(|line| !line.is_empty())
+        .unwrap_or_else(|| format!("{name} did not work"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shell(script: &str) -> Command {
+        let mut command = Command::new("sh");
+        command.args(["-c", script]);
+        command
+    }
+
+    #[test]
+    fn errors_are_what_the_program_said() {
+        let error = read(shell("echo working >&2; echo 'error: no such thing' >&2; exit 1")).unwrap_err();
+        assert_eq!(error.to_string(), "no such thing");
+        assert_eq!(read(shell("exit 1")).unwrap_err().to_string(), "sh did not work");
+    }
+
+    #[test]
+    fn slow_programs_are_given_up() {
+        let start = Instant::now();
+        assert!(read_within(shell("sleep 20"), Duration::from_millis(100)).is_err());
+        assert!(start.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn stopping_reaches_what_was_started() {
+        let cancel = Cancel::default();
+        let start = Instant::now();
+        let result = follow(shell("echo ready >&2; sleep 20 | cat"), &cancel, |_| cancel.cancel());
+        assert!(result.is_err());
+        assert!(start.elapsed() < Duration::from_secs(5));
+    }
+}

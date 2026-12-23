@@ -1,0 +1,711 @@
+//! Everything that takes time: reading the system, looking for updates, and the jobs that change something.
+
+use std::{
+    collections::BTreeMap,
+    panic::{AssertUnwindSafe, catch_unwind},
+    rc::Rc,
+    sync::Arc,
+    time::Duration,
+};
+
+use anyhow::Result;
+use gtk::{gio, glib, prelude::*};
+
+use super::{App, Notice, Page, activity, data::Data, widgets::background, words};
+use crate::{
+    engine::{
+        check::Check,
+        explain::Problem,
+        generations,
+        index::Index,
+        live::Live,
+        lock::Origin,
+        place,
+        prepare::{self, Order, Prepared},
+        preview::{self, Preview},
+        profiles, pull,
+        root::{self, Done},
+        storage::{self, Store},
+        switches::Values,
+    },
+    util::Cancel,
+};
+
+/// Starts a job once more, after it did not work.
+pub type Again = Rc<dyn Fn(&Rc<App>)>;
+type Steps = [(&'static str, &'static str)];
+
+/// How often the picture of a job is brought up to date.
+const BEAT: Duration = Duration::from_millis(80);
+
+/// A job in progress. The window may come and go while it exists.
+pub struct Job {
+    pub title: String,
+    pub cancel: Cancel,
+    pub live: Live,
+    /// Keeps the program alive without a window.
+    _hold: gio::ApplicationHoldGuard,
+}
+
+/// The end of a job that has something to say about it.
+pub struct Finished {
+    pub title: String,
+    pub result: Result<String, Problem>,
+    pub live: Live,
+}
+
+impl App {
+    pub(super) fn is_working(&self) -> bool {
+        self.job.borrow().is_some()
+    }
+
+    /// Runs something slow on another thread. It goes on without a window. A large job has a page of its own, a small
+    /// one only the line at the bottom. `then` puts the result in place and says in a few words what it is.
+    fn start<T: Send + 'static>(
+        self: &Rc<Self>,
+        title: &str,
+        steps: &Steps,
+        is_large: bool,
+        work: impl FnOnce(&Live, &Cancel) -> Result<T> + Send + 'static,
+        then: impl FnOnce(&Rc<Self>, T) -> String + 'static,
+    ) {
+        if self.is_working() {
+            return;
+        }
+        self.stop_looking_ahead();
+        let (cancel, live) = (Cancel::default(), Live::new(steps));
+        self.notice.replace(None);
+        self.finished.replace(None);
+        self.job.replace(Some(Job {
+            title: title.into(),
+            cancel: cancel.clone(),
+            live: live.clone(),
+            _hold: self.gtk.hold(),
+        }));
+        if is_large {
+            self.go(Page::Activity);
+        } else {
+            self.refresh();
+        }
+        let app = Rc::downgrade(self);
+        glib::timeout_add_local(BEAT, move || {
+            let Some(app) = app.upgrade().filter(|app| app.is_working()) else {
+                return glib::ControlFlow::Break;
+            };
+            app.update_status();
+            activity::update(&app);
+            glib::ControlFlow::Continue
+        });
+        let (sender, receiver) = async_channel::bounded(1);
+        {
+            let live = live.clone();
+            std::thread::spawn(move || {
+                // A bug in a job must not leave the window waiting forever.
+                let result = catch_unwind(AssertUnwindSafe(|| work(&live, &cancel))).unwrap_or_else(|_| {
+                    Err(anyhow::anyhow!("This should not have happened. Please report it"))
+                });
+                live.finish(result.is_ok());
+                let _ = sender.send_blocking(result);
+            });
+        }
+        let app = Rc::clone(self);
+        glib::spawn_future_local(async move {
+            let Ok(result) = receiver.recv().await else { return };
+            activity::update(&app);
+            let Some(job) = app.job.take() else { return };
+            app.finish(job, is_large, result.map(|value| then(&app, value)));
+        });
+    }
+
+    fn finish(self: &Rc<Self>, job: Job, is_large: bool, result: Result<String>) {
+        let was_stopped = job.cancel.is_cancelled() && result.is_err();
+        let result = result.map_err(|error| Problem::of(&error));
+        let notice = match &result {
+            Ok(text) => Notice { text: text.clone(), bad: false },
+            Err(_) if was_stopped => Notice { text: "Stopped. Nothing was changed".into(), bad: false },
+            Err(problem) => Notice { text: problem.title.clone(), bad: true },
+        };
+        if !self.is_focused() && !notice.text.is_empty() {
+            self.gtk.send_notification(Some("job"), &gio::Notification::new(&notice.text));
+        }
+        let is_bad = notice.bad;
+        if !notice.text.is_empty() {
+            self.notice.replace(Some(notice));
+        }
+        if is_large && (is_bad || self.page.get() == Page::Activity) && !was_stopped {
+            // The page says it better than one line.
+            self.notice.replace(None);
+        }
+        if is_bad || (is_large && !was_stopped) {
+            self.finished.replace(Some(Finished { title: job.title, result, live: job.live }));
+        }
+        if self.quitting.get() {
+            self.gtk.quit();
+            return;
+        }
+        if was_stopped && self.page.get() == Page::Activity {
+            self.go(Page::Updates);
+        }
+        self.load(false);
+    }
+
+    pub(super) fn stop(self: &Rc<Self>) {
+        if let Some(job) = &*self.job.borrow() {
+            job.cancel.cancel();
+            job.live.now("Stopping");
+        }
+        self.update_status();
+    }
+
+    // Reading
+
+    /// Reads everything that can be read quickly. At the start, it may also look for updates.
+    pub(super) fn load(self: &Rc<Self>, may_check: bool) {
+        if self.busy.loading.replace(true) {
+            return;
+        }
+        let settings = self.settings.borrow().clone();
+        let app = Rc::clone(self);
+        background(
+            move || Data::load(&settings),
+            move |data| {
+                app.busy.loading.set(false);
+                app.put(data);
+                let wants_check = {
+                    let data = app.data.borrow();
+                    app.settings.borrow().updates.check && !data.check.is_fresh() && !data.inputs.is_empty()
+                };
+                if may_check && wants_check {
+                    app.check();
+                } else {
+                    app.look_ahead();
+                }
+            },
+        );
+    }
+
+    fn put(self: &Rc<Self>, data: Data) {
+        let running = |data: &Data| data.running().map(|one| one.path.clone());
+        let is_other_system = running(&data) != running(&self.data.borrow());
+        if is_other_system {
+            self.slow.borrow_mut().installed = None;
+            self.preview.replace(None);
+        }
+        if data.generations != self.data.borrow().generations {
+            self.slow.borrow_mut().store = None;
+            self.differences.borrow_mut().clear();
+            let exists = |number: &u32| data.generations.iter().any(|one| one.number == *number);
+            self.choices.borrow_mut().marked.retain(exists);
+        }
+        self.data.replace(data);
+        self.refresh();
+    }
+
+    /// Asks all sources for their newest version.
+    pub(super) fn check(self: &Rc<Self>) {
+        if self.busy.checking.replace(true) {
+            return;
+        }
+        self.stop_looking_ahead();
+        self.refresh();
+        let (place, mut origins, channels) = {
+            let data = self.data.borrow();
+            let origins: Vec<Origin> = data.inputs.iter().map(|input| input.origin.clone()).collect();
+            let channels = data.channels(&self.settings.borrow().programs.source);
+            (data.place.clone(), origins, channels)
+        };
+        origins.extend(self.data.borrow().programs.iter().map(|one| one.origin.clone()));
+        let app = Rc::clone(self);
+        background(
+            move || {
+                std::thread::scope(|scope| {
+                    let commits = scope.spawn(|| place.as_ref().map_or(Ok(()), pull::fetch));
+                    // The lists take the longest, and everything else can be shown without them.
+                    let check = Check::run(&origins);
+                    let _ = commits.join();
+                    (check, channels)
+                })
+            },
+            move |(check, channels)| {
+                let is_offline = check.newest.is_empty() && !check.failed.is_empty();
+                if is_offline {
+                    app.busy.checking.set(false);
+                    app.tell("No answer from any source. Is there a connection to the internet?", true);
+                    app.refresh();
+                    return;
+                }
+                app.fetch_lists(channels);
+            },
+        );
+    }
+
+    fn fetch_lists(self: &Rc<Self>, channels: Vec<String>) {
+        self.busy.checking.set(false);
+        self.load(false);
+        let app = Rc::clone(self);
+        background(
+            move || {
+                channels.iter().map(|channel| Index::update(channel).map(drop)).collect::<Result<Vec<()>>>()
+            },
+            // What is new for the programs depends on these lists.
+            move |_| app.load(false),
+        );
+    }
+
+    /// The sources that the next update takes, each with its new revision.
+    pub(super) fn chosen_updates(&self) -> BTreeMap<String, String> {
+        let choices = self.choices.borrow();
+        self.data.borrow().news().into_iter().filter(|(name, _)| !choices.left_out.contains(name)).collect()
+    }
+
+    /// Finds out which packages the chosen update brings: at once as a guess, and then exactly.
+    pub(super) fn look_ahead(self: &Rc<Self>) {
+        let updates = self.chosen_updates();
+        if self.preview.borrow().as_ref().is_some_and(|preview| preview.updates == updates) {
+            return;
+        }
+        self.stop_looking_ahead();
+        self.busy.problem.replace(None);
+        self.preview.replace(None);
+        if updates.is_empty() || self.is_working() {
+            self.refresh_if(&[Page::Overview, Page::Updates]);
+            return;
+        }
+        let inputs = self.data.borrow().inputs.clone();
+        let installed = self.slow.borrow().installed.clone();
+        let app = Rc::clone(self);
+        let wanted = updates.clone();
+        background(
+            move || {
+                let installed = match installed {
+                    Some(installed) => installed,
+                    None => Arc::new(preview::installed()?),
+                };
+                let guess = preview::guess(&installed, &inputs, &updates);
+                let nothing = || Preview { updates: updates.clone(), ..Preview::default() };
+                anyhow::Ok((installed, guess.unwrap_or_else(|_| nothing())))
+            },
+            move |result| {
+                let Ok((installed, guess)) = result else { return };
+                app.slow.borrow_mut().installed = Some(installed);
+                if app.chosen_updates() != wanted {
+                    app.look_ahead();
+                    return;
+                }
+                app.preview.replace(Some(guess));
+                app.refresh_if(&[Page::Overview, Page::Updates]);
+                if app.settings.borrow().updates.exact {
+                    app.look_closer();
+                }
+            },
+        );
+    }
+
+    /// Lets Nix work out the exact list.
+    pub(super) fn look_closer(self: &Rc<Self>) {
+        let updates = self.chosen_updates();
+        let (Some(place), Some(installed)) =
+            (self.data.borrow().place.clone(), self.slow.borrow().installed.clone())
+        else {
+            return;
+        };
+        let is_known = self.preview.borrow().as_ref().is_some_and(|preview| preview.exact.is_some());
+        if is_known || updates.is_empty() || self.is_working() || self.busy.ahead.borrow().is_some() {
+            return;
+        }
+        let cancel = Cancel::default();
+        self.busy.ahead.replace(Some(cancel.clone()));
+        self.refresh_if(&[Page::Updates]);
+        let app = Rc::clone(self);
+        let (wanted, stopped) = (updates.clone(), cancel.clone());
+        let guess = self.preview.borrow().clone().unwrap_or_default();
+        background(
+            move || {
+                let mut exact = preview::exact(&place, &installed, &updates, &Live::default(), &cancel)?;
+                exact.add_what_is_here(&guess);
+                anyhow::Ok(exact)
+            },
+            move |result| {
+                if stopped.is_cancelled() {
+                    return;
+                }
+                app.busy.ahead.replace(None);
+                if app.chosen_updates() == wanted {
+                    match result {
+                        Ok(exact) => {
+                            app.preview.replace(Some(exact));
+                        }
+                        // The update would fail in the same way, so it is good to know that early.
+                        Err(error) => {
+                            app.busy.problem.replace(Some(Problem::of(&error)));
+                        }
+                    }
+                }
+                app.refresh_if(&[Page::Overview, Page::Updates]);
+            },
+        );
+    }
+
+    pub(super) fn is_looking_closer(&self) -> bool {
+        self.busy.ahead.borrow().is_some()
+    }
+
+    pub(super) fn stop_looking_ahead(&self) {
+        if let Some(cancel) = self.busy.ahead.take() {
+            cancel.cancel();
+        }
+    }
+
+    /// Reads the whole store, to know what takes how much room.
+    pub(super) fn weigh(self: &Rc<Self>) {
+        if !self.data.borrow().is_loaded
+            || self.slow.borrow().store.is_some()
+            || self.busy.weighing.replace(true)
+        {
+            return;
+        }
+        let list = self.data.borrow().generations.clone();
+        let app = Rc::clone(self);
+        background(
+            move || {
+                let (store, usage) = Store::read(&list)?;
+                let _ = place::remember(&place::cache("usage.json"), &usage);
+                anyhow::Ok((Arc::new(store), usage))
+            },
+            move |result| {
+                app.busy.weighing.set(false);
+                match result {
+                    Ok((store, usage)) => {
+                        app.slow.borrow_mut().store = Some(store);
+                        app.data.borrow_mut().usage = usage;
+                    }
+                    Err(error) => app.tell(format!("Cannot look into the store: {error}"), true),
+                }
+                app.refresh_if(&[Page::Overview, Page::Generations, Page::Storage]);
+            },
+        );
+    }
+
+    /// The store has changed, so what was known about it is old.
+    fn weigh_again(self: &Rc<Self>) {
+        self.slow.borrow_mut().store = None;
+        self.weigh();
+    }
+
+    pub(super) fn refresh_if(self: &Rc<Self>, pages: &[Page]) {
+        if pages.contains(&self.page.get()) {
+            self.refresh();
+        }
+    }
+
+    // Changing
+
+    /// Builds a new system with these updates and switches. Nothing changes until it is switched on.
+    pub(super) fn prepare(self: &Rc<Self>, updates: BTreeMap<String, String>, switches: Values) {
+        let Some(place) = self.data.borrow().place.clone() else { return };
+        // An older one that still waits is no longer wanted.
+        let old = self.data.borrow().prepared.clone();
+        let title = match (updates.len(), switches.len()) {
+            (0, 0) => "Building your configuration".into(),
+            (0, count) => format!("Applying {}", words::count(count, "change")),
+            (count, _) => format!("Updating {}", words::count(count, "source")),
+        };
+        let (again_updates, again_switches) = (updates.clone(), switches.clone());
+        self.again.replace(Some(Rc::new(move |app: &Rc<App>| {
+            app.prepare(again_updates.clone(), again_switches.clone());
+        })));
+        let order = Order { place, updates, switches };
+        self.start(
+            &title,
+            &prepare::STEPS,
+            true,
+            move |live, cancel| {
+                if let Some(old) = old {
+                    old.discard()?;
+                }
+                prepare::prepare(&order, live, cancel)
+            },
+            |app, prepared| {
+                app.choices.borrow_mut().draft.clear();
+                let text = if prepared.is_same { "Nothing changes" } else { "The new system is ready" };
+                let mut data = app.data.borrow_mut();
+                (data.prepared, data.is_current) = (Some(prepared), true);
+                text.into()
+            },
+        );
+    }
+
+    /// Lets the system that was built take over.
+    pub(super) fn activate(self: &Rc<Self>, prepared: Prepared, now: bool) {
+        let again = prepared.clone();
+        self.again.replace(Some(Rc::new(move |app: &Rc<App>| app.activate(again.clone(), now))));
+        self.with_password(
+            if now { "Switching to the new system" } else { "Preparing the next start" },
+            &prepare::SWITCH_STEPS,
+            true,
+            move |live, cancel, ready| prepared.activate(now, live, cancel, ready),
+            move |app, done| {
+                app.data.borrow_mut().prepared = None;
+                app.weigh_again();
+                after_switch(&done, now)
+            },
+        );
+    }
+
+    /// Goes to another generation.
+    pub(super) fn go_to(self: &Rc<Self>, number: u32, now: bool) {
+        self.again.replace(Some(Rc::new(move |app: &Rc<App>| app.go_to(number, now))));
+        let action = if now { "switch" } else { "boot" };
+        self.with_password(
+            &format!("Going to generation {number}"),
+            &prepare::SWITCH_STEPS,
+            true,
+            move |live, cancel, ready| {
+                live.step(prepare::PASSWORD, "Waiting for the password");
+                let ready = || {
+                    live.step(prepare::SWITCH, "Getting ready");
+                    ready();
+                };
+                root::run(&["generation", &number.to_string(), action], live, cancel, ready, || Ok(()))
+            },
+            move |_, done| after_switch(&done, now),
+        );
+    }
+
+    /// Deletes generations, and if wanted also everything that nothing needs any more.
+    pub(super) fn delete(self: &Rc<Self>, numbers: Vec<u32>) {
+        let count = numbers.len();
+        self.with_password(
+            &format!("Removing {}", words::count(count, "generation")),
+            &storage::REMOVE_STEPS,
+            false,
+            move |live, cancel, ready| storage::delete(&numbers, live, cancel, ready),
+            move |app, ()| {
+                app.choices.borrow_mut().marked.clear();
+                app.weigh_again();
+                let removed = words::count(count, "generation");
+                format!("Removed {removed}. “Clean up” on the page Storage gives the room back")
+            },
+        );
+    }
+
+    /// Like `start`, for something that needs admin rights. The window makes room for the question.
+    fn with_password<T: Send + 'static>(
+        self: &Rc<Self>,
+        title: &str,
+        steps: &Steps,
+        is_large: bool,
+        work: impl FnOnce(&Live, &Cancel, &dyn Fn()) -> Result<T> + Send + 'static,
+        then: impl FnOnce(&Rc<Self>, T) -> String + 'static,
+    ) {
+        if self.is_working() {
+            return;
+        }
+        let (sender, receiver) = async_channel::bounded::<()>(1);
+        self.start(
+            title,
+            steps,
+            is_large,
+            move |live, cancel| {
+                work(live, cancel, &|| {
+                    let _ = sender.try_send(());
+                })
+            },
+            then,
+        );
+        let come_back = self.step_aside();
+        glib::spawn_future_local(async move {
+            // Without an answer the other end is gone, which means the same here.
+            let _ = receiver.recv().await;
+            come_back();
+        });
+    }
+
+    pub(super) fn discard(self: &Rc<Self>) {
+        let Some(prepared) = self.data.borrow_mut().prepared.take() else { return };
+        self.finished.replace(None);
+        let app = Rc::clone(self);
+        background(
+            move || prepared.discard(),
+            move |result| {
+                match result {
+                    Ok(()) => app.tell("Discarded. Your system stays as it is", false),
+                    Err(error) => app.tell(format!("{error:#}"), true),
+                }
+                app.load(false);
+            },
+        );
+        if self.page.get() == Page::Activity {
+            self.go(Page::Updates);
+        }
+    }
+
+    /// A build that turned out to be the same system only has to be written down.
+    pub(super) fn keep(self: &Rc<Self>) {
+        let Some(prepared) = self.data.borrow_mut().prepared.take() else { return };
+        self.finished.replace(None);
+        let app = Rc::clone(self);
+        background(
+            move || prepared.keep(),
+            move |result| {
+                match result {
+                    Ok(()) => app.tell("Your system is up to date", false),
+                    Err(error) => app.tell(format!("{error:#}"), true),
+                }
+                app.load(false);
+            },
+        );
+        self.go(Page::Overview);
+    }
+
+    pub(super) fn clean_up(self: &Rc<Self>) {
+        let expected = self.data.borrow().usage.free;
+        self.start(
+            "Cleaning up",
+            &storage::CLEAN_STEPS,
+            true,
+            move |live, cancel| storage::collect(expected, live, cancel),
+            |app, freed| {
+                app.weigh_again();
+                if freed == 0 {
+                    "There was nothing to clean up".into()
+                } else {
+                    format!("Freed {}", words::size(freed))
+                }
+            },
+        );
+    }
+
+    pub(super) fn optimise(self: &Rc<Self>) {
+        self.start(
+            "Linking files that are the same",
+            &storage::OPTIMISE_STEPS,
+            true,
+            storage::optimise,
+            |app, freed| {
+                app.weigh_again();
+                if freed < 1_000_000 {
+                    "Every file is already there only once".into()
+                } else {
+                    format!("Freed {}", words::size(freed))
+                }
+            },
+        );
+    }
+
+    pub(super) fn pull(self: &Rc<Self>) {
+        let Some(place) = self.data.borrow().place.clone() else { return };
+        self.start(
+            "Getting the new commits",
+            &[("Get", "download")],
+            false,
+            move |live, _| {
+                live.step("Get", "Getting the new commits");
+                pull::pull(&place)
+            },
+            |app, count| {
+                app.preview.replace(None);
+                format!("{} arrived. Build the system to use what is new", words::count(count, "commit"))
+            },
+        );
+    }
+
+    pub(super) fn add_program(self: &Rc<Self>, attribute: &str, allows_unfree: bool) {
+        let source = self.settings.borrow().programs.source.clone();
+        let (name, wanted) = (attribute.to_string(), attribute.to_string());
+        self.start(
+            &format!("Installing {attribute}"),
+            &profiles::STEPS,
+            false,
+            move |live, cancel| profiles::add(&source, &wanted, allows_unfree, live, cancel),
+            move |_, ()| format!("{name} is installed"),
+        );
+    }
+
+    pub(super) fn remove_program(self: &Rc<Self>, name: &str) {
+        let (gone, wanted) = (name.to_string(), name.to_string());
+        self.start(
+            &format!("Removing {name}"),
+            &profiles::STEPS,
+            false,
+            move |live, cancel| profiles::remove(&wanted, live, cancel),
+            move |_, ()| format!("{gone} is gone"),
+        );
+    }
+
+    pub(super) fn update_programs(self: &Rc<Self>, names: Vec<String>) {
+        let count = names.len();
+        // They were allowed when they were installed, and Nix has forgotten that.
+        let allows_unfree = {
+            let index = self.slow.borrow().index.clone();
+            let data = self.data.borrow();
+            let is_unfree = |name: &String| {
+                let entry = data.programs.iter().find(|one| one.name == *name);
+                entry
+                    .zip(index.as_ref())
+                    .and_then(|(one, index)| index.get(one.short()))
+                    .is_some_and(|one| !one.is_free)
+            };
+            names.iter().any(is_unfree)
+        };
+        self.start(
+            &format!("Updating {}", words::count(count, "program")),
+            &profiles::STEPS,
+            false,
+            move |live, cancel| profiles::upgrade(&names, allows_unfree, live, cancel),
+            |_, ()| "Your programs are up to date".into(),
+        );
+    }
+
+    pub(super) fn restore_programs(self: &Rc<Self>, number: u32) {
+        self.start(
+            &format!("Going back to version {number}"),
+            &profiles::STEPS,
+            false,
+            move |live, cancel| profiles::go_back(number, live, cancel),
+            move |_, ()| format!("Your programs are as in version {number} again"),
+        );
+    }
+
+    pub(super) fn set_splash(self: &Rc<Self>, name: &str) {
+        let wanted = name.to_string();
+        let text = format!("The next start shows “{name}”");
+        self.with_password(
+            "Changing the boot splash",
+            &prepare::SWITCH_STEPS,
+            false,
+            move |live, cancel, ready| {
+                live.step(prepare::PASSWORD, "Waiting for the password");
+                root::run(&["splash", &wanted], live, cancel, ready, || Ok(()))
+            },
+            move |_, _| text,
+        );
+    }
+
+    pub(super) fn restart(self: &Rc<Self>) {
+        let app = Rc::clone(self);
+        background(
+            || {
+                let mut command = std::process::Command::new("systemctl");
+                command.arg("reboot");
+                crate::engine::run::read(command)
+            },
+            move |result| {
+                if let Err(error) = result {
+                    app.tell(format!("Cannot restart: {error}"), true);
+                }
+            },
+        );
+    }
+}
+
+fn after_switch(done: &Done, now: bool) -> String {
+    match (now && !done.needs_restart, done.failed.as_slice()) {
+        (true, []) if generations::needs_restart(generations::RUNNING) => {
+            "Done. A restart brings the last part".into()
+        }
+        (true, []) => "Your system is up to date".into(),
+        (true, failed) => format!("Switched, but this did not start: {}", failed.join(", ")),
+        (false, _) => "Done. The next start brings the new system".into(),
+    }
+}

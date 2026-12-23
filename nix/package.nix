@@ -1,0 +1,59 @@
+{
+  lib,
+  rustPlatform,
+  pkg-config,
+  wrapGAppsHook4,
+  gtk4,
+  gtk4-layer-shell,
+}:
+let
+  manifest = (lib.importTOML ../Cargo.toml).package;
+in
+rustPlatform.buildRustPackage {
+  pname = manifest.name;
+  inherit (manifest) version;
+
+  src = lib.fileset.toSource {
+    root = ../.;
+    fileset = lib.fileset.unions [
+      ../Cargo.lock
+      ../Cargo.toml
+      ../data
+      ../src
+    ];
+  };
+  cargoLock.lockFile = ../Cargo.lock;
+
+  # Where the program finds the part that runs as root. Polkit only knows it by this path.
+  env.NIX_MANAGER_HELPER_PATH = "${placeholder "out"}/lib/nix-manager/helper";
+
+  nativeBuildInputs = [
+    pkg-config
+    wrapGAppsHook4
+  ];
+  buildInputs = [
+    gtk4
+    gtk4-layer-shell
+  ];
+  postInstall = ''
+    id=io.github.nixtify.nix_manager
+    install -Dm644 data/$id.desktop -t $out/share/applications
+    install -Dm644 data/$id.svg -t $out/share/icons/hicolor/scalable/apps
+    install -Dm644 data/$id.metainfo.xml -t $out/share/metainfo
+
+    # Outside of bin, so that it is no command and is not wrapped with the environment of the user.
+    install -Dm755 $out/bin/nix-manager-helper $NIX_MANAGER_HELPER_PATH
+    rm $out/bin/nix-manager-helper
+    mkdir -p $out/share/polkit-1/actions
+    substitute data/$id.policy.in $out/share/polkit-1/actions/$id.policy \
+      --subst-var-by helper $NIX_MANAGER_HELPER_PATH
+  '';
+
+  meta = {
+    inherit (manifest) description;
+    homepage = manifest.repository;
+    license = lib.licenses.mit;
+    mainProgram = "nix-manager";
+    platforms = lib.platforms.linux;
+  };
+}
