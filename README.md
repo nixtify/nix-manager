@@ -14,8 +14,8 @@
 - **System**: the switches of configurations that work with `nxctl`.
 
 An update is built first. Then you see every change and decide whether to switch now, after a restart or not at all.
-While it is built, a logo of NixOS fills up with the finished packages. An error is shown with its reason and the place in
-your configuration.
+While it is built, you see each step with its numbers, and a logo of NixOS fills up with the finished packages. An error is
+shown with its reason and the place in your configuration.
 
 The window is made for Wayland. It follows the colors, corners and font of
 [Noctalia](https://github.com/noctalia-dev/noctalia) if you use it.
@@ -80,6 +80,8 @@ the settings.
 | `Ctrl` `,` | Settings |
 | `Ctrl` `F` | Search for a program |
 | `Ctrl` `R` | Look for updates |
+| `Ctrl` `B` | Rebuild without updates |
+| `Ctrl` `O` | Open the folder of the configuration |
 | `Esc` | Back, or close |
 
 A job goes on when you close the window. Open it again to see how far it is.
