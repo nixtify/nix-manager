@@ -8,8 +8,8 @@ use super::{
     App, Page,
     activity::{figure, notice},
     widgets::{
-        Section, badge, button, chips, clear, column, empty, icon_button, label, line, paragraph, row,
-        spinner, text_button,
+        Section, badge, button, chips, clear, column, empty, icon_button, insert, label, line, paragraph,
+        row, spinner, text_button,
     },
     words,
 };
@@ -281,7 +281,7 @@ fn groups(app: &Rc<App>, content: &gtk::Box, news: &[(String, String)]) {
                 news.into_iter().map(|(name, _)| name).filter(|name| !members.contains(name)).collect();
             choice_changed(&choosing);
         });
-        row.insert(&chip, -1);
+        insert(&row, &chip);
     }
     content.append(&row);
 }

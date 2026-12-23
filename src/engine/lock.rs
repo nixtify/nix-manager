@@ -75,8 +75,15 @@ impl Origin {
         }
     }
 
-    /// Reads what people write, such as `github:NixOS/nixpkgs/nixos-unstable`.
+    /// Reads what people write, such as `github:NixOS/nixpkgs/nixos-unstable`. A channel is a branch with another
+    /// address.
     pub fn from_url(url: &str) -> Self {
+        let channel = ["https://channels.nixos.org/", "https://nixos.org/channels/"]
+            .iter()
+            .find_map(|start| url.strip_prefix(start)?.strip_suffix("/nixexprs.tar.xz"));
+        if let Some(channel) = channel.filter(|channel| !channel.contains('/')) {
+            return Self::from_url(&format!("github:NixOS/nixpkgs/{channel}"));
+        }
         let Some(path) = url.strip_prefix("github:") else { return Self::Fixed };
         let mut parts = path.split(['?', '#']).next().unwrap_or(path).splitn(3, '/');
         let (Some(owner), Some(repo)) = (parts.next(), parts.next()) else { return Self::Fixed };
@@ -205,5 +212,7 @@ mod tests {
         assert_eq!(Origin::from_url("github:a/b/main#x").branch(), Some("main"));
         assert_eq!(Origin::from_url(&format!("github:a/b/{}", "0".repeat(40))), Origin::Fixed);
         assert_eq!(Origin::from_url("path:/x"), Origin::Fixed);
+        let channel = Origin::from_url("https://channels.nixos.org/nixos-unstable/nixexprs.tar.xz");
+        assert!(channel.is_nixpkgs() && channel.branch() == Some("nixos-unstable"));
     }
 }

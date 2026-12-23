@@ -77,7 +77,7 @@ impl Check {
         let Some((url, branch)) = origin.remote() else { return State::Fixed };
         let key = key(&url, branch);
         match (self.newest.get(&key), self.failed.get(&key)) {
-            (Some(newest), _) if newest == revision => State::Current,
+            (Some(newest), _) if !revision.is_empty() && newest.starts_with(revision) => State::Current,
             (Some(newest), _) => State::New(newest.clone()),
             (None, Some(error)) => State::Failed(error.clone()),
             (None, None) => State::Unknown,

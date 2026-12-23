@@ -43,6 +43,8 @@ pub struct Job {
     pub title: String,
     pub cancel: Cancel,
     pub live: Live,
+    /// The page it was started from.
+    from: Page,
     /// Keeps the program alive without a window.
     _hold: gio::ApplicationHoldGuard,
 }
@@ -73,6 +75,10 @@ impl App {
             return;
         }
         self.stop_looking_ahead();
+        if !is_large {
+            // Small ones are one press away on their page.
+            self.again.replace(None);
+        }
         let (cancel, live) = (Cancel::default(), Live::new(steps));
         self.notice.replace(None);
         self.finished.replace(None);
@@ -80,6 +86,7 @@ impl App {
             title: title.into(),
             cancel: cancel.clone(),
             live: live.clone(),
+            from: self.page.get(),
             _hold: self.gtk.hold(),
         }));
         if is_large {
@@ -118,6 +125,7 @@ impl App {
     }
 
     fn finish(self: &Rc<Self>, job: Job, is_large: bool, result: Result<String>) {
+        let from = job.from;
         let was_stopped = job.cancel.is_cancelled() && result.is_err();
         let result = result.map_err(|error| Problem::of(&error));
         let notice = match &result {
@@ -143,8 +151,12 @@ impl App {
             self.gtk.quit();
             return;
         }
-        if was_stopped && self.page.get() == Page::Activity {
-            self.go(Page::Updates);
+        // Nothing is left to see there, so it goes on where it began.
+        if self.page.get() == Page::Activity && self.finished.borrow().is_none() {
+            let is_waiting = from == Page::Activity && self.data.borrow().prepared.is_some();
+            if !is_waiting {
+                self.go(if from == Page::Activity { Page::Overview } else { from });
+            }
         }
         self.load(false);
     }
@@ -211,7 +223,7 @@ impl App {
         let (place, mut origins, channels) = {
             let data = self.data.borrow();
             let origins: Vec<Origin> = data.inputs.iter().map(|input| input.origin.clone()).collect();
-            let channels = data.channels(&self.settings.borrow().programs.source);
+            let channels = data.channels(&self.settings.borrow().programs.address());
             (data.place.clone(), origins, channels)
         };
         origins.extend(self.data.borrow().programs.iter().map(|one| one.origin.clone()));
@@ -611,7 +623,7 @@ impl App {
     }
 
     pub(super) fn add_program(self: &Rc<Self>, attribute: &str, allows_unfree: bool) {
-        let source = self.settings.borrow().programs.source.clone();
+        let source = self.settings.borrow().programs.address();
         let (name, wanted) = (attribute.to_string(), attribute.to_string());
         self.start(
             &format!("Installing {attribute}"),
@@ -704,7 +716,7 @@ fn after_switch(done: &Done, now: bool) -> String {
         (true, []) if generations::needs_restart(generations::RUNNING) => {
             "Done. A restart brings the last part".into()
         }
-        (true, []) => "Your system is up to date".into(),
+        (true, []) => "Your new system is running".into(),
         (true, failed) => format!("Switched, but this did not start: {}", failed.join(", ")),
         (false, _) => "Done. The next start brings the new system".into(),
     }

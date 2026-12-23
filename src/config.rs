@@ -98,13 +98,26 @@ impl Default for Generations {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Programs {
-    /// Where new programs come from.
+    /// Where new programs come from: the name of a channel such as "nixos-unstable", or any address that Nix knows.
     pub source: String,
+}
+
+impl Programs {
+    /// Channels come from their own server. GitHub would only answer sixty questions in an hour, and a channel is
+    /// always at a state that is built already.
+    pub fn address(&self) -> String {
+        let is_channel = !self.source.contains([':', '/', '.']) || self.source.starts_with("nixos-");
+        if is_channel {
+            format!("https://channels.nixos.org/{}/nixexprs.tar.xz", self.source)
+        } else {
+            self.source.clone()
+        }
+    }
 }
 
 impl Default for Programs {
     fn default() -> Self {
-        Self { source: "github:NixOS/nixpkgs/nixos-unstable".into() }
+        Self { source: "nixos-unstable".into() }
     }
 }
 

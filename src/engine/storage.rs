@@ -100,11 +100,8 @@ impl Store {
         let mut older = graph.nothing();
         sets.iter().for_each(|(_, set)| older.join(set));
 
-        let is_system = |link: &str| {
-            link.starts_with("/nix/var/nix/profiles/system")
-                || link.starts_with("/run/")
-                || link.starts_with('{')
-        };
+        let is_system =
+            |link: &str| link.starts_with("/nix/var/nix/profiles/system") || link.starts_with("/run/");
         let is_profile = |link: &str| link.contains("/profiles/") || link.contains("home-manager");
         let (mut profiles, mut other, mut rest) = (graph.nothing(), graph.nothing(), graph.nothing());
         let mut running = graph.nothing();
@@ -116,7 +113,7 @@ impl Store {
             }
             if is_profile(link) && !is_system(link) {
                 profiles.join(&set);
-            } else if link.starts_with("/proc/") {
+            } else if link.starts_with("/proc/") || link.starts_with('{') {
                 running.join(&set);
                 other.join(&set);
             } else if !is_system(link) {
@@ -192,6 +189,9 @@ pub const OPTIMISE_STEPS: [(&str, &str); 1] = [("Link the same files", "link")];
 pub fn collect(expected: u64, live: &Live, cancel: &Cancel) -> Result<u64> {
     live.step("Look around", "Finding out what is still needed");
     let before = disk();
+    // The disk itself only notices much later that something is gone.
+    let store = Graph::everything().ok();
+    let mut gone = 0;
     let mut command = run::nix(&["store", "gc", "--log-format", "internal-json"]);
     run::clean(&mut command);
     let mut count = 0_u64;
@@ -208,12 +208,9 @@ pub fn collect(expected: u64, live: &Live, cancel: &Cancel) -> Result<u64> {
             let mut live = live.lock();
             let item = live.item(path, ItemKind::Delete);
             (item.state, item.ended) = (ItemState::Done, Some(Instant::now()));
-            let left = disk().filter(|_| count.is_multiple_of(64)).zip(before);
-            if let Some((now, before)) = left
-                && expected > 0
-            {
-                let gone = now.left.saturating_sub(before.left);
-                live.received = gone;
+            gone += store.as_ref().map_or(0, |store| store.size_of(path));
+            live.received = gone;
+            if expected > 0 {
                 live.to_receive = expected;
                 live.fraction = Some((gone as f64 / expected as f64).min(0.98));
             }

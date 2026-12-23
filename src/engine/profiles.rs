@@ -117,12 +117,7 @@ fn read_manifest(profile: &Path) -> Option<Vec<Entry>> {
     };
     let entry = |(name, element): (String, Element)| {
         let source = element.original_url.unwrap_or_default();
-        let revision = element.url.unwrap_or_default();
-        let revision = revision
-            .split(['/', '?', '&', '=', '#'])
-            .find(|part| lock::is_revision(part))
-            .unwrap_or_default()
-            .to_string();
+        let revision = revision_in(element.url.as_deref().unwrap_or_default());
         Entry {
             version: element
                 .store_paths
@@ -175,10 +170,26 @@ pub fn history() -> Vec<Version> {
         .collect()
 }
 
+/// GitHub's address has the whole revision in it, that of a channel only the start:
+/// ".../nixos-27.05pre1143916.23bf3288d87f/nixexprs.tar.xz"
+fn revision_in(url: &str) -> String {
+    let address = url.split_once('?').map_or(url, |(address, _)| address);
+    let is_start = |part: &&str| part.len() >= 11 && part.bytes().all(|byte| byte.is_ascii_hexdigit());
+    url.split(['/', '?', '&', '=', '#'])
+        .find(|part| lock::is_revision(part))
+        .or_else(|| address.split(['/', '.']).rfind(is_start))
+        .unwrap_or_default()
+        .to_string()
+}
+
 fn differences(before: &BTreeMap<String, String>, after: &BTreeMap<String, String>) -> Vec<String> {
     let mut found = Vec::new();
     for (name, version) in after {
         match before.get(name) {
+            // The first state of all has nothing before it, so everything would be new.
+            None if before.is_empty() && after.len() > 1 => {
+                return vec![format!("Started with {} programs", after.len())];
+            }
             None => found.push(format!("Added {name}")),
             Some(old) if old != version => found.push(format!("{name} {old} → {version}")),
             _ => {}
@@ -328,6 +339,13 @@ mod tests {
         let state =
             |list: &[(&str, &str)]| list.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
         let (old, new) = (state(&[("a", "1"), ("b", "1")]), state(&[("a", "2"), ("c", "1")]));
+        assert_eq!(
+            revision_in(
+                "https://releases.nixos.org/nixos/unstable/nixos-27.05pre1143916.23bf3288d87f/nixexprs.tar.xz?x=1"
+            ),
+            "23bf3288d87f"
+        );
+        assert_eq!(revision_in("https://example.org/a.tar.gz"), "");
         assert_eq!(differences(&old, &new), ["a 1 → 2", "Added c", "Removed b"]);
         assert_eq!((quote("7zz"), quote("mpv")), ("\"7zz\"".into(), "mpv".into()));
     }

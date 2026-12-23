@@ -46,6 +46,11 @@ pub fn ago(time: i64) -> String {
     }
 }
 
+/// "5 min", for places with little room.
+pub fn since(time: i64) -> String {
+    length((now() - time).max(0)).replace("minute", "min").replace("mins", "min")
+}
+
 /// "3 weeks old"
 pub fn age(time: i64) -> String {
     match now() - time {

@@ -118,8 +118,10 @@ popover > contents {{
   padding: {space_xs}; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
 }}
 popover > arrow {{ background: transparent; border: none; }}
-popover listview {{ background: transparent; color: {on_surface}; }}
+popover .view, popover scrolledwindow, popover listview {{ background: transparent; color: {on_surface}; }}
 popover listview > row {{ border-radius: {r_md}; padding: {space_xs} {space_s}; min-height: {row}; }}
+popover listview > row > box {{ border-spacing: {space_s}; }}
+popover listview > row:focus-visible {{ outline: 2px solid {secondary}; outline-offset: -2px; }}
 popover listview > row:hover {{ background: {hover}; color: {on_hover}; }}
 popover listview > row:selected {{ background: {primary}; color: {on_primary}; }}
 tooltip {{ background: {highest}; color: {on_surface}; border: 1px solid {outline}; border-radius: {r_md}; box-shadow: none; }}
@@ -160,7 +162,7 @@ crystal {{ color: {primary}; }}
 .card button.tile, button.tile {{ background: {container}; border: 1px solid {card_border}; border-radius: {r_xl}; padding: {card}; font-weight: 400; }}
 button.tile:hover {{ background: {hover}; color: {on_hover}; border-color: transparent; }}
 button.tile:hover .caption, button.tile:hover .bad, button.tile:hover .accent {{ color: inherit; }}
-.card button.open, button.open {{ background: transparent; border-color: transparent; padding: 0; font-weight: 400; }}
+.card button.open, button.open {{ background: transparent; border-color: transparent; padding: 0; font-weight: 400; outline-offset: {space_xs}; }}
 .card button.open:hover {{ background: transparent; color: {primary}; border-color: transparent; }}
 .card button.open:active {{ background: transparent; color: {primary}; }}
 .details {{ padding: {space_xs} 0 {space_s} {space_l}; }}

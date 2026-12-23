@@ -100,7 +100,7 @@ fn cleaning(app: &Rc<App>, content: &gtk::Box, keep: u32, old: &[u32]) {
     let remove = button("delete", text, if count > 0 { &["primary"] } else { &[] }, move || {
         let (deleting, numbers) = (Rc::clone(&asking), numbers.clone());
         let title = format!("Remove {}?", words::count(count, "generation"));
-        let text = "You cannot go back to them afterwards. The running system and the next start stay.";
+        let text = "There is no way back to what is removed. The running system and the next start stay.";
         sheets::confirm(&asking, &title, text, "Remove", move || deleting.delete(numbers.clone()));
     });
     remove.set_sensitive(count > 0 && !app.is_working());

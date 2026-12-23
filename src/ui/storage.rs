@@ -7,7 +7,9 @@ use gtk::{Align, prelude::*};
 use super::{
     App,
     drawings::{self, Part},
-    widgets::{Section, button, card, clear, column, columns, label, line, paragraph, px, setting, spinner},
+    widgets::{
+        Section, button, card, clear, column, columns, insert, label, line, paragraph, px, setting, spinner,
+    },
     words,
 };
 use crate::{
@@ -43,8 +45,8 @@ pub fn fill(app: &Rc<App>, content: &gtk::Box) {
     if usage.total > 0 {
         let parts: [(&str, u64, Paint); 5] = [
             ("Your system", usage.system, |palette| palette.primary),
-            ("Older generations", usage.older, |palette| palette.secondary),
-            ("Your programs", usage.profiles, |palette| palette.tertiary),
+            ("Older generations", usage.older, |palette| palette.primary.mix(palette.surface, 0.4)),
+            ("Your programs", usage.profiles, |palette| palette.primary.mix(palette.surface, 0.65)),
             ("Other things in use", usage.other, |palette| palette.on_surface_variant),
             ("Not needed", usage.free, |palette| palette.error),
         ];
@@ -60,7 +62,7 @@ pub fn fill(app: &Rc<App>, content: &gtk::Box) {
             .homogeneous(true)
             .build();
         for (name, size, color) in parts {
-            legend.insert(&drawings::legend(name, &words::size(size), color), -1);
+            insert(&legend, &drawings::legend(name, &words::size(size), color));
         }
         card.append(&legend);
         content.append(&card);

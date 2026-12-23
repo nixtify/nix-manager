@@ -92,7 +92,7 @@ fn configuration_section(app: &Rc<App>, page: &gtk::Box) {
     let entry = field(&settings.programs.source, "", |settings, text| {
         settings.programs.source = if text.is_empty() { Programs::default().source } else { text };
     });
-    section.add(&setting("New programs come from", "A branch of Nixpkgs", &entry));
+    section.add(&setting("New programs come from", "A channel of Nixpkgs, such as nixos-unstable", &entry));
 }
 
 fn look_section(app: &Rc<App>, page: &gtk::Box) {

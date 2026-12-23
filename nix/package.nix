@@ -5,6 +5,7 @@
   wrapGAppsHook4,
   gtk4,
   gtk4-layer-shell,
+  gitMinimal,
 }:
 let
   manifest = (lib.importTOML ../Cargo.toml).package;
@@ -18,7 +19,7 @@ rustPlatform.buildRustPackage {
     fileset = lib.fileset.unions [
       ../Cargo.lock
       ../Cargo.toml
-      ../data
+      (lib.fileset.fileFilter (file: !file.hasExt "png") ../data)
       ../src
     ];
   };
@@ -35,6 +36,13 @@ rustPlatform.buildRustPackage {
     gtk4
     gtk4-layer-shell
   ];
+  nativeCheckInputs = [ gitMinimal ];
+
+  # The one of the system comes first. This is for those who have none.
+  preFixup = ''
+    gappsWrapperArgs+=(--suffix PATH : ${lib.makeBinPath [ gitMinimal ]})
+  '';
+
   postInstall = ''
     id=io.github.nixtify.nix_manager
     install -Dm644 data/$id.desktop -t $out/share/applications

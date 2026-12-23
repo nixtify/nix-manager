@@ -6,10 +6,11 @@ use anyhow::{Context, Result};
 
 use super::{place, run};
 
-const TOOL: &str = "/run/current-system/sw/bin/plmf";
+const TOOL: &str = "plmf";
 
 pub fn is_there() -> bool {
-    std::path::Path::new(TOOL).exists()
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path).any(|folder| folder.join(TOOL).is_file())
 }
 
 /// Lets the tool draw the picture, and finds where it put it.

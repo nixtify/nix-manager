@@ -360,7 +360,10 @@ impl App {
         let stop = text_button("Stop", &["danger"], move || app.stop());
         row.append(&stop);
         let app = Rc::clone(self);
-        let dismiss = icon_button("close", "Hide this message", move || app.hush());
+        let dismiss = icon_button("close", "Hide this message", move || {
+            app.finished.replace(None);
+            app.hush();
+        });
         dismiss.set_valign(Align::Start);
         row.append(&dismiss);
         frame.append(&row);
@@ -385,11 +388,12 @@ impl App {
         // The page of the job says all of this itself, and better.
         let is_on_page = self.page.get() == Page::Activity;
         status.frame.set_visible((job.is_some() && !is_on_page) || (job.is_none() && notice.is_some()));
-        for widget in
-            [status.progress.upcast_ref::<gtk::Widget>(), status.show.upcast_ref(), status.stop.upcast_ref()]
-        {
+        for widget in [status.progress.upcast_ref::<gtk::Widget>(), status.stop.upcast_ref()] {
             widget.set_visible(job.is_some());
         }
+        // What went wrong is explained on the other page.
+        let has_more = self.finished.borrow().as_ref().is_some_and(|finished| finished.result.is_err());
+        status.show.set_visible(job.is_some() || has_more);
         status.dismiss.set_visible(job.is_none());
         let is_bad = job.is_none() && notice.as_ref().is_some_and(|notice| notice.bad);
         if is_bad {

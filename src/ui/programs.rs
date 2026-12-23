@@ -45,7 +45,7 @@ struct Found {
 impl App {
     /// The list of packages that new programs come from.
     fn channel(&self) -> String {
-        let origin = Origin::from_url(&self.settings.borrow().programs.source);
+        let origin = Origin::from_url(&self.settings.borrow().programs.address());
         origin.branch().unwrap_or("nixos-unstable").to_string()
     }
 
@@ -331,10 +331,10 @@ fn history(app: &Rc<App>, content: &gtk::Box) {
     if data.history.len() < 2 {
         return;
     }
-    let section = Section::new(content, "Before");
+    let section = Section::new(content, "History");
     for one in data.history.iter().take(6) {
         let changes = match one.changes.as_slice() {
-            [] => "No change".into(),
+            [] => "Nothing changed".into(),
             [first, second, third, rest @ ..] if !rest.is_empty() => {
                 format!("{first}, {second}, {third} and {} more", rest.len())
             }

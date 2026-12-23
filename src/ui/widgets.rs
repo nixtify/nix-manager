@@ -352,6 +352,12 @@ pub fn chips(count: usize) -> gtk::FlowBox {
         .build()
 }
 
+/// GTK wraps everything in a row like this in something that takes the keyboard first and does nothing with it.
+pub fn insert(row: &gtk::FlowBox, widget: &impl IsA<gtk::Widget>) {
+    let place = gtk::FlowBoxChild::builder().child(widget).focusable(false).build();
+    row.insert(&place, -1);
+}
+
 /// Large parts below each other, or in two columns where there is room. Each goes where there is less so far.
 pub fn columns(parts: Vec<(usize, gtk::Widget)>) -> gtk::Box {
     let whole = line(20.0);

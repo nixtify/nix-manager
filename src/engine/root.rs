@@ -130,7 +130,7 @@ pub fn run(
             Some(126) => Problem::new("The password was not given", "Nothing was changed."),
             _ if words.iter().any(|line| line.contains("No authentication agent")) => Problem::new(
                 "Nothing here can ask for the password",
-                "Start an authentication agent, such as the one in Noctalia, and try again.",
+                "Your desktop needs a Polkit agent. Noctalia has one: switch on “Polkit Agent” in its settings. Nothing was changed.",
             ),
             Some(127) => {
                 Problem::new("The system said no", "This user may not do that. Nothing was changed.")

@@ -1,22 +1,50 @@
 # nix-manager
 
-Updates, generations and storage of NixOS at a glance. Rust, GTK 4, one process.
+Updates, generations and storage of NixOS at a glance. Rust, GTK 4. The name in the interface is "Nix Manager".
 
 ## Layout
 
-- `src/ui/`: the window. `mod.rs` holds the state and runs jobs, `window.rs` builds both window modes, `style.rs`
-  writes the CSS, `widgets.rs` has the building blocks, and each page has its own file.
+There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as the user. `nix-manager-helper`
+(`src/helper.rs`) runs as root, started through Polkit.
+
+- `src/engine/`: everything about Nix, without GTK.
+  - `place.rs`, `lock.rs`, `check.rs`, `pull.rs`: the configuration, its sources, and what is new.
+  - `prepare.rs`: update and build. `nixlog.rs` reads what Nix says about it into `live.rs`, `explain.rs` turns errors
+    into something that people understand.
+  - `store.rs`: the graph of the store, and the difference between two systems. `preview.rs` guesses the difference
+    before anything is downloaded, with the list of packages from `index.rs`.
+  - `generations.rs`, `storage.rs`, `profiles.rs`, `switches.rs`, `splash.rs`: one page each.
+  - `root.rs`: starts the helper. `run.rs`: starts everything else.
+- `src/ui/`: the window. `mod.rs` holds the state, `data.rs` what the pages show, `jobs.rs` runs everything that takes
+  time, `window.rs` builds both window modes, `style.rs` writes the CSS, `widgets.rs` has the building blocks,
+  `crystal.rs` draws the snowflake, `drawings.rs` the rest, `words.rs` has numbers and times as text, and each page has
+  its own file.
 - `src/theme.rs`: colors and shape from Noctalia.
 - `src/config.rs`: settings in `~/.config/nix-manager/config.toml`.
 - `nix/`, `data/`: packages.
 
 ## Rules
 
-- Sizes and colors come from `style.rs`, `px()` and the theme. No fixed values elsewhere.
-- Slow work runs through `App::start` or `background`, never in the thread of the window.
+- Sizes and colors come from `style.rs`, `px()`, `look()` and the theme. No fixed values elsewhere.
+- The scale is always one at which text has whole pixels. The size of the window is a setting of its own and changes
+  nothing about the size of text.
 - Text is drawn without hinting (`whole_letters`). Without that, GTK cuts letters off at the top.
-- The window stays usable at half and a third of a monitor.
-- Interface texts are short and plain English.
+- Slow work runs through `App::start` or `background`, never in the thread of the window. One job at a time.
+- The first answer has to be there in a moment. Show what is cached or guessed, say so, and make it exact later.
+- No terminal, no log. Progress is a drawing with words, an error is a title, a reason and advice.
+- `flake.lock` changes only after a build that worked. Nothing is ever committed or pushed.
+- The only `.nix` file that is written is `features.nix`, one value at a time, and only values that the catalog of nxctl
+  knows.
+- The helper trusts nothing it is given, and does as little as possible. Think twice before you add a command.
+- Things put into a `FlowBox` go through `insert`, or the keyboard gets stuck on them.
+- One `primary` button per page. The window stays usable at half and a third of a monitor.
+- Everything in the repository is short, plain English: interface, code, documents and commit messages. No personal data,
+  and nothing about any private configuration.
+
+## Try it without risk
+
+`NIX_MANAGER_HELPER=/path/to/script` replaces the helper in debug builds, so that nothing is switched. `root.rs`
+says what the script has to print. Everything else is real: "Clean up" deletes at once.
 
 ## Commands
 

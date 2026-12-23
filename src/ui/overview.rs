@@ -112,7 +112,10 @@ fn tiles(app: &Rc<App>, content: &gtk::Box) {
     let tiles = sides(12.0);
     let add = |symbol: &str, number: &str, name: &str, page: Page| {
         let inside = line(12.0);
-        inside.append(&icon(symbol));
+        if super::wide() {
+            // Where there is less room, the words need it more.
+            inside.append(&icon(symbol));
+        }
         let words = column(0.0);
         words.append(&label(number, &["figure"]));
         words.append(&label(name, &["caption"]));
@@ -124,8 +127,8 @@ fn tiles(app: &Rc<App>, content: &gtk::Box) {
     };
     if let Some(running) = data.running() {
         let release = words::release(&running.version);
-        add("flake", &format!("NixOS {release}"), &format!("Kernel {}", running.kernel), Page::System);
-        add("clock", &words::ago(running.created), "last change", Page::Generations);
+        add("flake", &release, &format!("NixOS, kernel {}", running.kernel), Page::System);
+        add("clock", &words::since(running.created), "since the last change", Page::Generations);
     }
     if data.usage.total > 0 {
         let free = data.disk.map(|disk| format!("used by Nix, {} left", words::size(disk.left)));
@@ -156,7 +159,7 @@ fn news(app: &Rc<App>, content: &gtk::Box) {
         let more = text_button(&format!("and {} more", all - first.len()), &["ghost"], move || {
             going.go(Page::Updates)
         });
-        more.set_halign(Align::Start);
+        more.set_halign(Align::Center);
         section.add(&more);
     }
 }
@@ -228,6 +231,6 @@ fn configuration(app: &Rc<App>, content: &gtk::Box) {
             "{} not in use yet",
             words::count(pending, "changed switch").replace("switchs", "switches")
         );
-        section.add(&row("switches", &title, "The next build brings them"));
+        section.add(&row("switches", &title, "The next build brings it in"));
     }
 }

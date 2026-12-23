@@ -7,7 +7,7 @@ use gtk::{Align, prelude::*};
 use super::{
     App,
     widgets::{
-        Section, badge, button, chips, choice, clear, column, columns, empty, label, line, paragraph,
+        Section, badge, button, chips, choice, clear, column, columns, empty, insert, label, line, paragraph,
         setting, text_button, toggle,
     },
     words,
@@ -213,7 +213,7 @@ fn desktop(app: &Rc<App>, content: &gtk::Box, catalog: &Catalog) {
             }
             set(&choosing, COMPOSITORS, Value::List(list));
         });
-        row.insert(&chip, -1);
+        insert(&row, &chip);
     }
     let line = setting("Compositors", "Which ones you can choose when you log in", &row);
     mark(app, catalog, COMPOSITORS, &line);

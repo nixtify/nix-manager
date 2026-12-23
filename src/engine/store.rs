@@ -20,6 +20,8 @@ const OUTPUTS: [&str; 18] = [
     "modules", "out", "static", "terminfo", "tools",
 ];
 
+const ARCHIVES: [&str; 7] = [".tar.xz", ".tar.gz", ".tar.bz2", ".tar.zst", ".tgz", ".zip", ".crate"];
+
 /// Splits the name of a store path into the package and its version, as Nix does: the version starts at the first dash
 /// that no letter follows. Things without a version, such as settings, have an empty one.
 pub fn split_name(path: &str) -> (&str, &str) {
@@ -231,6 +233,11 @@ impl Graph {
         self.places.contains_key(path)
     }
 
+    /// What the path itself takes, without what it needs.
+    pub fn size_of(&self, path: &str) -> u64 {
+        self.places.get(path).map_or(0, |&place| self.nodes[place as usize].size)
+    }
+
     pub fn len(&self) -> usize {
         self.nodes.len()
     }
@@ -266,14 +273,21 @@ impl Graph {
         for node in set.nodes() {
             let node = &self.nodes[node as usize];
             let (name, version) = split_name(&node.path);
-            let package = packages.0.entry(name.to_string()).or_default();
+            // What something was built from is no other version of it.
+            let source = ARCHIVES.iter().find_map(|end| version.strip_suffix(end));
+            let (name, version) = match source {
+                Some(version) => (format!("{name} source"), version),
+                None => (name.to_string(), version),
+            };
+            let is_choice = matches!(&*name, "system-path" | "home-manager-path" | "user-environment");
+            let package = packages.0.entry(name).or_default();
             package.size += node.size;
             package.paths.insert(node.path.clone());
             if !version.is_empty() {
                 package.versions.insert(version.to_string());
             }
             // What people chose hangs directly below one of these.
-            if matches!(name, "system-path" | "home-manager-path" | "user-environment") {
+            if is_choice {
                 for &chosen in &node.needs {
                     packages.1.insert(split_name(&self.nodes[chosen as usize].path).0.to_string());
                 }

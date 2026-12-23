@@ -316,6 +316,8 @@ fn lanes(parts: &Parts, state: &State) {
     // The largest ones take the longest, so these lines stay where they are for a while.
     active.sort_by_key(|item| (item.kind != ItemKind::Build, std::cmp::Reverse(item.size), item.since));
     for (at, lane) in parts.lanes.iter().enumerate() {
+        // Room for all of them from the first one on, so that nothing jumps later.
+        lane.row.set_visible(!state.items.is_empty());
         let Some(item) = active.get(at) else {
             lane.row.set_opacity(0.0);
             continue;
@@ -346,7 +348,8 @@ fn dismiss(app: &Rc<App>, page: Page) {
 fn done(app: &Rc<App>, content: &gtk::Box, text: &str, state: &State) {
     let crystal = Crystal::new();
     crystal.set_mode(Mode::Done);
-    crystal.set_height_request(px(240.0));
+    crystal.set_height_request(px(300.0));
+    crystal.set_margin_top(px(32.0));
     content.append(&crystal);
     let words = column(6.0);
     let title = paragraph(text, &["title"]);
