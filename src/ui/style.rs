@@ -36,6 +36,7 @@ window.tool.plain {{ background: {surface}; }}
 .dock {{ background: {low}; border-top: 1px solid {outline}; padding: {space_m} {space_l}; }}
 .dock button {{ min-height: {control_l}; padding: 0 {space_l}; }}
 .dock button.primary {{ min-width: {best}; }}
+.dock button.primary.tight {{ min-width: 0; }}
 .status {{ background: {low}; border-top: 1px solid {outline}; padding: {space_m} {space_l}; }}
 
 button.sample, .card button.sample {{ background: {surface}; border: 2px solid transparent; border-radius: {r_lg}; padding: {space_m} {space_s} {space_s}; }}
@@ -258,7 +259,7 @@ verses {{ color: {on_surface}; }}
 
 .activity {{ color: {primary}; }}
 .lane progressbar > trough, .lane progressbar > trough > progress {{ min-height: {hair}; border-radius: {bar_radius}; }}
-.lane.build progressbar > trough > progress {{ background: {tertiary}; }}
+.percent {{ font-size: {percent}; font-weight: 800; font-variant-numeric: tabular-nums; }}
 
 spinner {{ color: {primary}; min-width: {thumb}; min-height: {thumb}; -gtk-icon-size: {thumb}; }}
 
@@ -292,6 +293,7 @@ scrolledwindow undershoot, scrolledwindow overshoot {{ background: none; }}
         header = px(20.0),
         display = px(26.0),
         huge = px(38.0),
+        percent = px(52.0),
         best = px(132.0),
         hair = px(4.0),
         space_xs = px(4.0),

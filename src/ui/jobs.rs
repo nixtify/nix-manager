@@ -1,17 +1,18 @@
 //! Everything that takes time: reading the system, looking for updates, and the jobs that change something.
 
 use std::{
+    cell::RefCell,
     collections::BTreeMap,
     panic::{AssertUnwindSafe, catch_unwind},
     rc::Rc,
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use anyhow::Result;
 use gtk::{gio, glib, prelude::*};
 
-use super::{App, Notice, Page, activity, data::Data, widgets::background, words};
+use super::{App, Notice, Page, activity, data::Data, look, widgets::background, words};
 use crate::{
     engine::{
         check::Check,
@@ -38,23 +39,28 @@ type Steps = [(&'static str, &'static str)];
 
 /// How often the picture of a job is brought up to date.
 const BEAT: Duration = Duration::from_millis(80);
+/// How long the end of a job can be seen before the program goes on.
+const REST: Duration = Duration::from_millis(1400);
 
 /// A job in progress. The window may come and go while it exists.
 pub struct Job {
     pub title: String,
     pub cancel: Cancel,
     pub live: Live,
-    /// The page it was started from.
+    /// What came out of it, while that is still shown.
+    pub end: RefCell<Option<String>>,
+    /// The page to go back to.
     from: Page,
     /// Keeps the program alive without a window.
     _hold: gio::ApplicationHoldGuard,
 }
 
-/// The end of a job that has something to say about it.
+/// A job that did not work.
 pub struct Finished {
     pub title: String,
-    pub result: Result<String, Problem>,
+    pub problem: Problem,
     pub live: Live,
+    pub from: Page,
 }
 
 impl App {
@@ -70,7 +76,7 @@ impl App {
         steps: &Steps,
         is_large: bool,
         work: impl FnOnce(&Live, &Cancel) -> Result<T> + Send + 'static,
-        then: impl FnOnce(&Rc<Self>, T) -> String + 'static,
+        then: impl FnOnce(&Rc<Self>, T) -> Notice + 'static,
     ) {
         if self.is_working() {
             return;
@@ -82,12 +88,18 @@ impl App {
         }
         let (cancel, live) = (Cancel::default(), Live::new(steps));
         self.notice.replace(None);
-        self.finished.replace(None);
+        let before = self.finished.take().map(|finished| finished.from);
+        let from = match self.page.get() {
+            // Another try goes back to where the first one came from.
+            Page::Activity => before.unwrap_or(Page::Overview),
+            page => page,
+        };
         self.job.replace(Some(Job {
             title: title.into(),
             cancel: cancel.clone(),
             live: live.clone(),
-            from: self.page.get(),
+            end: RefCell::default(),
+            from,
             _hold: self.gtk.hold(),
         }));
         if is_large {
@@ -119,45 +131,66 @@ impl App {
         let app = Rc::clone(self);
         glib::spawn_future_local(async move {
             let Ok(result) = receiver.recv().await else { return };
-            activity::update(&app);
+            let result = result.map(|value| then(&app, value));
+            if let Ok(notice) = &result {
+                app.rest(notice).await;
+            }
             let Some(job) = app.job.take() else { return };
-            app.finish(job, is_large, result.map(|value| then(&app, value)));
+            app.finish(job, result);
         });
     }
 
-    fn finish(self: &Rc<Self>, job: Job, is_large: bool, result: Result<String>) {
-        let from = job.from;
+    /// Shows for a moment that everything is done, if somebody is looking.
+    async fn rest(self: &Rc<Self>, notice: &Notice) {
+        if let Some(job) = &*self.job.borrow() {
+            job.end.replace(Some(notice.text.clone()));
+        }
+        activity::update(self);
+        let start = Instant::now();
+        while start.elapsed() < REST
+            && look().animations
+            && !self.quitting.get()
+            && self.page.get() == Page::Activity
+            && self.is_visible()
+        {
+            glib::timeout_future(BEAT).await;
+        }
+    }
+
+    fn finish(self: &Rc<Self>, job: Job, result: Result<Notice>) {
         let was_stopped = job.cancel.is_cancelled() && result.is_err();
-        let result = result.map_err(|error| Problem::of(&error));
-        let notice = match &result {
-            Ok(text) => Notice { text: text.clone(), bad: false },
-            Err(_) if was_stopped => Notice { text: "Stopped. Nothing was changed".into(), bad: false },
-            Err(problem) => Notice { text: problem.title.clone(), bad: true },
+        let has_step = |name: &str| job.live.lock().steps.iter().any(|step| step.name == name);
+        let is_on_page = self.page.get() == Page::Activity;
+        // A new system waits on that page for an answer. A switch is best seen on the Overview.
+        let waits = result.is_ok() && has_step(prepare::COMPARE) && self.data.borrow().prepared.is_some();
+        let to = if result.is_ok() && has_step(prepare::SWITCH) { Page::Overview } else { job.from };
+        let notice = match result {
+            Ok(notice) => notice,
+            Err(_) if was_stopped => "Stopped. Nothing was changed".into(),
+            Err(error) => {
+                let problem = Problem::of(&error);
+                let notice = Notice { text: problem.title.clone(), bad: true };
+                let (title, live) = (job.title, job.live);
+                self.finished.replace(Some(Finished { title, problem, live, from: job.from }));
+                notice
+            }
         };
         if !self.is_focused() && !notice.text.is_empty() {
             self.gtk.send_notification(Some("job"), &gio::Notification::new(&notice.text));
         }
-        let is_bad = notice.bad;
-        if !notice.text.is_empty() {
+        let stays = is_on_page && (waits || self.finished.borrow().is_some());
+        // The page says it better than one line.
+        if !stays && !notice.text.is_empty() {
             self.notice.replace(Some(notice));
-        }
-        if is_large && (is_bad || self.page.get() == Page::Activity) && !was_stopped {
-            // The page says it better than one line.
-            self.notice.replace(None);
-        }
-        if is_bad || (is_large && !was_stopped) {
-            self.finished.replace(Some(Finished { title: job.title, result, live: job.live }));
         }
         if self.quitting.get() {
             self.gtk.quit();
             return;
         }
-        // Nothing is left to see there, so it goes on where it began.
-        if self.page.get() == Page::Activity && self.finished.borrow().is_none() {
-            let is_waiting = from == Page::Activity && self.data.borrow().prepared.is_some();
-            if !is_waiting {
-                self.go(if from == Page::Activity { Page::Overview } else { from });
-            }
+        if is_on_page && !stays {
+            self.go(to)
+        } else {
+            self.refresh()
         }
         self.load(false);
     }
@@ -503,7 +536,7 @@ impl App {
                 app.choices.borrow_mut().marked.clear();
                 app.weigh_again();
                 let removed = words::count(count, "generation");
-                format!("Removed {removed}. “Clean up” on the page Storage gives the room back")
+                format!("Removed {removed}. “Clean up” on the page Storage gives the room back").into()
             },
         );
     }
@@ -515,7 +548,7 @@ impl App {
         steps: &Steps,
         is_large: bool,
         work: impl FnOnce(&Live, &Cancel, &dyn Fn()) -> Result<T> + Send + 'static,
-        then: impl FnOnce(&Rc<Self>, T) -> String + 'static,
+        then: impl FnOnce(&Rc<Self>, T) -> Notice + 'static,
     ) {
         if self.is_working() {
             return;
@@ -564,11 +597,13 @@ impl App {
         let Some(prepared) = self.data.borrow_mut().prepared.take() else { return };
         self.finished.replace(None);
         let app = Rc::clone(self);
+        let text =
+            if prepared.updated.is_empty() { "Nothing had to change" } else { "The new sources are kept" };
         background(
             move || prepared.keep(),
             move |result| {
                 match result {
-                    Ok(()) => app.tell("Your system is up to date", false),
+                    Ok(()) => app.tell(text, false),
                     Err(error) => app.tell(format!("{error:#}"), true),
                 }
                 app.load(false);
@@ -589,7 +624,7 @@ impl App {
                 if freed == 0 {
                     "There was nothing to clean up".into()
                 } else {
-                    format!("Freed {}", words::size(freed))
+                    format!("Freed {}", words::size(freed)).into()
                 }
             },
         );
@@ -606,7 +641,7 @@ impl App {
                 if freed < 1_000_000 {
                     "Every file is already there only once".into()
                 } else {
-                    format!("Freed {}", words::size(freed))
+                    format!("Freed {}", words::size(freed)).into()
                 }
             },
         );
@@ -625,6 +660,7 @@ impl App {
             |app, count| {
                 app.preview.replace(None);
                 format!("{} arrived. Build the system to use what is new", words::count(count, "commit"))
+                    .into()
             },
         );
     }
@@ -637,7 +673,7 @@ impl App {
             &profiles::STEPS,
             false,
             move |live, cancel| profiles::add(&source, &wanted, allows_unfree, live, cancel),
-            move |_, ()| format!("{name} is installed"),
+            move |_, ()| format!("{name} is installed").into(),
         );
     }
 
@@ -648,7 +684,7 @@ impl App {
             &profiles::STEPS,
             false,
             move |live, cancel| profiles::remove(&wanted, live, cancel),
-            move |_, ()| format!("{gone} is gone"),
+            move |_, ()| format!("{gone} is gone").into(),
         );
     }
 
@@ -682,7 +718,7 @@ impl App {
             &profiles::STEPS,
             false,
             move |live, cancel| profiles::go_back(number, live, cancel),
-            move |_, ()| format!("Your programs are as in version {number} again"),
+            move |_, ()| format!("Your programs are as in version {number} again").into(),
         );
     }
 
@@ -697,7 +733,7 @@ impl App {
                 live.step(prepare::PASSWORD, "Waiting for the password");
                 root::run(&["splash", &wanted], live, cancel, ready, || Ok(()))
             },
-            move |_, _| text,
+            move |_, _| text.into(),
         );
     }
 
@@ -718,13 +754,16 @@ impl App {
     }
 }
 
-fn after_switch(done: &Done, now: bool) -> String {
-    match (now && !done.needs_restart, done.failed.as_slice()) {
-        (true, []) if generations::needs_restart(generations::RUNNING) => {
-            "Done. A restart brings the last part".into()
-        }
-        (true, []) => "Your new system is running".into(),
-        (true, failed) => format!("Switched, but this did not start: {}", failed.join(", ")),
-        (false, _) => "Done. The next start brings the new system".into(),
+fn after_switch(done: &Done, now: bool) -> Notice {
+    let has_switched = now && !done.needs_restart;
+    if has_switched && !done.failed.is_empty() {
+        let text = format!("Switched, but this did not start: {}", done.failed.join(", "));
+        return Notice { text, bad: true };
     }
+    match has_switched {
+        true if generations::needs_restart(generations::RUNNING) => "Done. A restart brings the last part",
+        true => "Your new system is running",
+        false => "Done. The next start brings the new system",
+    }
+    .into()
 }

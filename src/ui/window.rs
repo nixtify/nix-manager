@@ -594,7 +594,7 @@ impl App {
             widget.set_visible(job.is_some());
         }
         // What went wrong is explained on the other page.
-        let has_more = self.finished.borrow().as_ref().is_some_and(|finished| finished.result.is_err());
+        let has_more = self.finished.borrow().is_some();
         status.show.set_visible(job.is_some() || has_more);
         status.dismiss.set_visible(job.is_none());
         let is_bad = job.is_none() && notice.as_ref().is_some_and(|notice| notice.bad);
@@ -657,6 +657,11 @@ impl App {
         if let Some(view) = self.view.take() {
             view.leave();
         }
+    }
+
+    /// Whether there is anything to look at, focused or not.
+    pub(super) fn is_visible(&self) -> bool {
+        self.view.borrow().as_ref().is_some_and(|view| view.window.is_visible())
     }
 
     pub(super) fn is_focused(&self) -> bool {

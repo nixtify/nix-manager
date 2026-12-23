@@ -15,9 +15,11 @@ mod pulse;
 mod rail;
 mod settings;
 mod sheets;
+mod stage;
 mod storage;
 mod style;
 mod system;
+mod ticker;
 mod updates;
 mod verses;
 mod widgets;
@@ -169,6 +171,12 @@ pub struct Notice {
     pub bad: bool,
 }
 
+impl<T: Into<String>> From<T> for Notice {
+    fn from(text: T) -> Self {
+        Self { text: text.into(), bad: false }
+    }
+}
+
 /// What somebody has chosen and not used yet. It stays while the window is closed for a moment.
 #[derive(Default)]
 struct Choices {
@@ -226,6 +234,8 @@ pub struct App {
     /// The form that somebody asked for when starting the program. It wins over the settings until the window closes.
     wanted: Cell<Option<WindowMode>>,
     activity: RefCell<Option<activity::Parts>>,
+    /// The new system that has already come in on its page.
+    presented: Cell<i64>,
     search: OnceCell<programs::Search>,
     overview: RefCell<Option<Rc<overview::Scene>>>,
     page: Cell<Page>,
@@ -377,6 +387,7 @@ impl App {
             view: RefCell::default(),
             wanted: Cell::new(None),
             activity: RefCell::default(),
+            presented: Cell::default(),
             search: OnceCell::new(),
             overview: RefCell::default(),
             page: Cell::new(Page::ALL[0]),
