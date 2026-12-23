@@ -1,7 +1,7 @@
 <p align="center"><img src="data/io.github.nixtify.nix_manager.svg" width="96" alt=""></p>
 <h1 align="center">Nix Manager</h1>
 <p align="center">Graphical manager for NixOS systems that are built from a flake.</p>
-<p align="center"><img src="data/screenshot.png" alt="The packages that an update changes"></p>
+<p align="center"><img src="data/screenshot.png" alt="The Overview with facts about the computer, updates, store, generations and shortcuts"></p>
 
 - **Overview**: facts about the computer like in a fetch program, processor, memory and disk live, and what Nix has to
   say about updates, generations and the store.
@@ -20,7 +20,7 @@ shown with its reason and the place in your configuration.
 The window is made for Wayland. It follows the colors, corners and font of
 [Noctalia](https://github.com/noctalia-dev/noctalia) if you use it.
 
-<p align="center"><img src="data/progress.png" alt="The logo of NixOS, which fills up with every finished package"></p>
+<p align="center"><img src="data/progress.png" alt="A running update with its steps and numbers, next to a logo of NixOS that fills up"></p>
 
 ## Install
 

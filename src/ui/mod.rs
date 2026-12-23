@@ -242,6 +242,8 @@ pub struct App {
     monitors: RefCell<Vec<gio::FileMonitor>>,
     reload_pending: Cell<bool>,
     quitting: Cell<bool>,
+    /// The page is brought in line as soon as the mouse is up.
+    waits: Cell<bool>,
 }
 
 /// What the words behind the name of the program ask for.
@@ -394,6 +396,7 @@ impl App {
             monitors: RefCell::default(),
             reload_pending: Cell::new(false),
             quitting: Cell::new(false),
+            waits: Cell::new(false),
         });
         if let Some(settings) = gtk::Settings::default() {
             // A fixed base, so that desktop themes cannot fight with the style sheet.

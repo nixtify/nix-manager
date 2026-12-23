@@ -26,6 +26,8 @@ use crate::{
 
 /// A window that is wider than this for its height has long lines and empty corners.
 const WIDEST: f32 = 16.0 / 10.0;
+/// How often a page that has to wait looks whether the mouse is up again.
+const LET_GO: Duration = Duration::from_millis(40);
 /// What stays visible around the panel on small monitors.
 const EDGE: i32 = 16;
 /// Width of the side panel at 100%, and how far it stays away from the edges of the screen.
@@ -698,6 +700,10 @@ impl App {
             page.map(|(page, content)| (page, content, view.dock.clone()))
         };
         if let Some((page, content, dock)) = page {
+            if content.first_child().is_some() && self.is_pressed() {
+                self.refresh_later();
+                return;
+            }
             let focus = focus_path(&dock);
             clear(&dock);
             keep_position(&content, || page.fill()(self, &content));
@@ -709,6 +715,33 @@ impl App {
                 follow(&dock, &focus);
             }
         }
+    }
+
+    /// Whether a button of the mouse is down. A button that is replaced now would never notice the click.
+    fn is_pressed(&self) -> bool {
+        let view = self.view.borrow();
+        let Some(surface) = view.as_ref().and_then(|view| view.window.surface()) else { return false };
+        let pointer = surface.display().default_seat().and_then(|seat| seat.pointer());
+        let state = pointer.and_then(|pointer| surface.device_position(&pointer)).map(|(_, _, state)| state);
+        state.is_some_and(|state| state.contains(gdk::ModifierType::BUTTON1_MASK))
+    }
+
+    /// Brings the page in line as soon as the button of the mouse is up again.
+    fn refresh_later(self: &Rc<Self>) {
+        if self.waits.replace(true) {
+            return;
+        }
+        let app = Rc::clone(self);
+        let was_up = Cell::new(false);
+        glib::timeout_add_local(LET_GO, move || {
+            // The click itself comes a little after the button is up.
+            if app.is_pressed() || !was_up.replace(true) {
+                return glib::ControlFlow::Continue;
+            }
+            app.waits.set(false);
+            app.refresh();
+            glib::ControlFlow::Break
+        });
     }
 
     /// Puts something into the bar below the page.
