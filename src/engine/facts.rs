@@ -32,13 +32,10 @@ impl Facts {
         let read = |path: &str| fs::read_to_string(path).unwrap_or_default();
         let word = |path: &str| read(path).trim().to_string();
         let variable = |name: &str| std::env::var(name).unwrap_or_default();
-        let user = variable("USER");
         let accounts = read("/etc/passwd");
-        let shell = accounts
-            .lines()
-            .find(|line| line.split(':').next() == Some(&user))
-            .and_then(|line| line.rsplit(':').next())
-            .map_or_else(|| variable("SHELL"), str::to_string);
+        let account = account(&accounts, &variable("USER"), unsafe { libc::getuid() });
+        let user = account.first().map_or_else(|| variable("USER"), |name| (*name).to_string());
+        let shell = account.last().map_or_else(|| variable("SHELL"), |shell| (*shell).to_string());
         Self {
             system: system(&read("/etc/os-release")),
             host: word("/proc/sys/kernel/hostname"),
@@ -132,6 +129,14 @@ fn model(field: impl Fn(&str) -> String) -> Option<String> {
     Some(format!("{short} {name}").trim().to_string())
 }
 
+/// The line about somebody in the list of accounts. Without a name, the number of the user has to do.
+fn account<'a>(accounts: &'a str, name: &str, id: u32) -> Vec<&'a str> {
+    let is_wanted = |parts: &Vec<&str>| {
+        if name.is_empty() { parts.get(2) == Some(&&*id.to_string()) } else { parts.first() == Some(&name) }
+    };
+    accounts.lines().map(|line| line.split(':').collect()).find(is_wanted).unwrap_or_default()
+}
+
 fn system(release: &str) -> String {
     let field = |name: &str| {
         let line = release.lines().find_map(|line| line.strip_prefix(name)?.strip_prefix('='));
@@ -201,6 +206,14 @@ fn card(answer: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accounts() {
+        let list = "root:x:0:0::/root:/bin/sh\ndemo:x:1000:100::/home/demo:/bin/fish\n";
+        assert_eq!(account(list, "demo", 0).last(), Some(&"/bin/fish"));
+        assert_eq!(account(list, "", 1000).first(), Some(&"demo"));
+        assert!(account(list, "nobody", 0).is_empty());
+    }
 
     #[test]
     fn names_are_short() {

@@ -9,6 +9,7 @@ use super::{
     drawings::{self, Part},
     widgets::{
         Section, button, card, clear, column, columns, insert, label, line, paragraph, px, setting, spinner,
+        titled,
     },
     words,
 };
@@ -65,7 +66,7 @@ pub fn fill(app: &Rc<App>, content: &gtk::Box) {
             insert(&legend, &drawings::legend(name, &words::size(size), color));
         }
         card.append(&legend);
-        content.append(&card);
+        content.append(&titled("In the store", None, &card));
     }
 
     let section = Section::new(content, "Make room");
