@@ -2,6 +2,9 @@
 
 use gtk::{Align, Orientation, gdk, glib, gsk, pango, prelude::*};
 
+use super::look;
+use crate::config::Style;
+
 /// Line drawings on a 24 by 24 grid. They take the color of the text around them.
 fn icon_path(name: &str) -> &'static str {
     match name {
@@ -207,31 +210,123 @@ pub fn set_narrow(widget: &gtk::Widget, narrow: bool) {
     }
 }
 
+/// A card with its title: above it, or in the line of its frame, as the style wants it.
+pub fn titled(title: &str, aside: Option<&gtk::Widget>, card: &gtk::Box) -> gtk::Widget {
+    let head = line(12.0);
+    head.add_css_class("head");
+    let name = label(title, &["section"]);
+    name.set_valign(Align::Center);
+    head.append(&name);
+    if let Some(aside) = aside {
+        let space = gtk::Box::builder().hexpand(true).build();
+        head.append(&space);
+        aside.set_valign(Align::Center);
+        aside.add_css_class("aside");
+        head.append(aside);
+    }
+    if look().style == Style::Console {
+        card.add_css_class("framed");
+        return Frame::around(&head, card).upcast();
+    }
+    let section = column(8.0);
+    section.append(&head);
+    section.append(card);
+    section.upcast()
+}
+
+mod frame {
+    use gtk::{glib, prelude::*, subclass::prelude::*};
+
+    /// Puts the middle of a title onto the upper line of a card, however tall the title is.
+    #[derive(Default)]
+    pub struct Frame;
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for Frame {
+        const NAME: &'static str = "NixManagerFrame";
+        type Type = super::Frame;
+        type ParentType = gtk::Widget;
+
+        fn class_init(class: &mut Self::Class) {
+            class.set_css_name("framed");
+        }
+    }
+
+    impl ObjectImpl for Frame {
+        fn dispose(&self) {
+            while let Some(child) = self.obj().first_child() {
+                child.unparent();
+            }
+        }
+    }
+
+    impl WidgetImpl for Frame {
+        fn request_mode(&self) -> gtk::SizeRequestMode {
+            gtk::SizeRequestMode::HeightForWidth
+        }
+
+        fn measure(&self, orientation: gtk::Orientation, size: i32) -> (i32, i32, i32, i32) {
+            let (Some(head), Some(card)) = (self.obj().first_child(), self.obj().last_child()) else {
+                return (0, 0, -1, -1);
+            };
+            let (head_least, head_best, ..) = head.measure(orientation, size);
+            let (least, best, ..) = card.measure(orientation, size);
+            if orientation == gtk::Orientation::Horizontal {
+                (least.max(head_least), best.max(head_best), -1, -1)
+            } else {
+                (least + head_least / 2, best + head_best / 2, -1, -1)
+            }
+        }
+
+        fn size_allocate(&self, width: i32, height: i32, _: i32) {
+            let (Some(head), Some(card)) = (self.obj().first_child(), self.obj().last_child()) else {
+                return;
+            };
+            let (_, tall, ..) = head.measure(gtk::Orientation::Vertical, width);
+            card.size_allocate(&gtk::Allocation::new(0, tall / 2, width, height - tall / 2), -1);
+            head.size_allocate(&gtk::Allocation::new(0, 0, width, tall), -1);
+        }
+
+        fn snapshot(&self, snapshot: &gtk::Snapshot) {
+            // The title is the first for the keyboard, but it is drawn last, over the line.
+            let (Some(head), Some(card)) = (self.obj().first_child(), self.obj().last_child()) else {
+                return;
+            };
+            self.obj().snapshot_child(&card, snapshot);
+            self.obj().snapshot_child(&head, snapshot);
+        }
+    }
+}
+
+gtk::glib::wrapper! {
+    pub struct Frame(ObjectSubclass<frame::Frame>)
+        @extends gtk::Widget,
+        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+}
+
+impl Frame {
+    fn around(head: &gtk::Box, card: &gtk::Box) -> Self {
+        let frame: Self = gtk::glib::Object::new();
+        head.set_parent(&frame);
+        card.set_parent(&frame);
+        frame
+    }
+}
+
 /// A titled card whose rows are divided by lines.
 pub struct Section(gtk::Box);
 
 impl Section {
     pub fn new(page: &gtk::Box, title: &str) -> Self {
-        let section = column(8.0);
-        section.append(&label(title, &["section"]));
         let card = card(0.0);
-        section.append(&card);
-        page.append(&section);
+        page.append(&titled(title, None, &card));
         Self(card)
     }
 
     /// With something small on the right of the title.
     pub fn with(page: &gtk::Box, title: &str, aside: &impl IsA<gtk::Widget>) -> Self {
-        let section = column(8.0);
-        let head = line(12.0);
-        let name = label(title, &["section"]);
-        name.set_hexpand(true);
-        head.append(&name);
-        head.append(aside);
-        section.append(&head);
         let card = card(0.0);
-        section.append(&card);
-        page.append(&section);
+        page.append(&titled(title, Some(aside.upcast_ref()), &card));
         Self(card)
     }
 

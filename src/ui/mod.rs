@@ -39,7 +39,7 @@ use signal_hook::{
 
 use crate::{
     ID, NAME,
-    config::{Emblem, Settings, Ui},
+    config::{Emblem, Settings, Style, Ui},
     engine::{explain::Problem, preview::Preview, store::Kind, switches::Values},
     theme::{self, Palette, Theme},
     util::Cancel,
@@ -79,6 +79,7 @@ pub struct Look {
     pub animations: bool,
     /// What the logo is made of.
     pub emblem: Emblem,
+    pub style: Style,
 }
 
 pub fn look() -> Rc<Look> {
@@ -364,6 +365,7 @@ impl App {
             corners: theme.corners,
             animations: theme.animations,
             emblem: self.settings.borrow().ui.logo,
+            style: self.settings.borrow().ui.style,
         };
         LOOK.set(Some(Rc::new(look)));
         self.provider.load_from_string(&style::sheet(&theme, scale()));
