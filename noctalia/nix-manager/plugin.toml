@@ -1,0 +1,45 @@
+# Shows the updates of Nix Manager in the bar and opens its side panel.
+# API 17 is the first one that starts a service when the plugin is enabled.
+
+id = "nixtify/nix-manager"
+name = "Nix Manager"
+version = "0.1.0"
+plugin_api = 17
+author = "nixtify"
+license = "MIT"
+icon = "snowflake"
+description = "Shows how many inputs of your NixOS flake have updates, and opens Nix Manager."
+tags = ["nixos", "nix", "updates", "system"]
+dependencies = ["nix-manager"]
+
+[[setting]]
+key = "check_hours"
+type = "int"
+label_key = "settings.check_hours.label"
+description_key = "settings.check_hours.description"
+default = 6
+min = 0
+max = 48
+
+[[service]]
+id = "service"
+entry = "service.luau"
+
+[[widget]]
+id = "bar"
+entry = "bar.luau"
+
+  # Without this, a middle click opens the settings of the widget.
+  [widget.actions]
+  middle = "none"
+
+  [[widget.setting]]
+  key = "hide_when_current"
+  type = "bool"
+  label_key = "settings.hide_when_current.label"
+  description_key = "settings.hide_when_current.description"
+  default = false
+
+[[shortcut]]
+id = "tile"
+entry = "shortcut.luau"

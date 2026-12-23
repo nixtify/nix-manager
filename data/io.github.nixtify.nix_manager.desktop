@@ -1,13 +1,13 @@
 [Desktop Entry]
 Type=Application
 Name=Nix Manager
-Comment=Updates, generations and storage of NixOS at a glance
+Comment=Manage a NixOS system that is built from a flake
 Exec=nix-manager
 Icon=io.github.nixtify.nix_manager
 Terminal=false
 Categories=System;Settings;PackageManager;
 Keywords=nix;nixos;update;upgrade;packages;generations;rebuild;flake;storage;
-Actions=updates;programs;
+Actions=updates;programs;panel;
 StartupNotify=true
 StartupWMClass=io.github.nixtify.nix_manager
 
@@ -18,3 +18,7 @@ Exec=nix-manager updates
 [Desktop Action programs]
 Name=Programs
 Exec=nix-manager programs
+
+[Desktop Action panel]
+Name=Side Panel
+Exec=nix-manager panel

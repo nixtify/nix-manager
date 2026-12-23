@@ -1,5 +1,5 @@
 {
-  description = "Updates, generations and storage of NixOS at a glance";
+  description = "Graphical manager for NixOS systems that are built from a flake";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 

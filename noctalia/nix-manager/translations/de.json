@@ -1,0 +1,47 @@
+{
+  "title": "Nix Manager",
+  "ago": {
+    "now": "gerade eben",
+    "minutes": {
+      "one": "vor {count} Minute",
+      "other": "vor {count} Minuten"
+    },
+    "hours": {
+      "one": "vor {count} Stunde",
+      "other": "vor {count} Stunden"
+    },
+    "days": {
+      "one": "vor {count} Tag",
+      "other": "vor {count} Tagen"
+    }
+  },
+  "bar": {
+    "updates": "Updates",
+    "none": "Keine",
+    "more": "{count} weitere",
+    "packages": "Pakete",
+    "checked": "Letzte Prüfung",
+    "system": "System",
+    "waiting": "Ein neues System ist bereit",
+    "restart": "Neustart nötig",
+    "generation": "Generation",
+    "store": "Nix-Store",
+    "missing": "Der Befehl nix-manager wurde nicht gefunden"
+  },
+  "tile": {
+    "updates": {
+      "one": "{count} Update",
+      "other": "{count} Updates"
+    }
+  },
+  "settings": {
+    "check_hours": {
+      "label": "Stunden zwischen Prüfungen",
+      "description": "Wie oft bei den Quellen nach Updates gefragt wird. 0 überlässt es Nix Manager."
+    },
+    "hide_when_current": {
+      "label": "Ohne Updates ausblenden",
+      "description": "Das Widget bleibt auch sichtbar, wenn ein neues System bereit ist oder ein Neustart nötig ist."
+    }
+  }
+}

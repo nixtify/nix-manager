@@ -3,7 +3,7 @@ name = "nix-manager"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.89"
-description = "Updates, generations and storage of NixOS at a glance"
+description = "Graphical manager for NixOS systems that are built from a flake"
 license = "MIT"
 repository = "https://github.com/nixtify/nix-manager"
 

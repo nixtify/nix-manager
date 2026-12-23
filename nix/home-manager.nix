@@ -28,12 +28,21 @@ in
         nix-manager, because it cannot write to a file that is managed by Nix.
       '';
     };
+    noctalia.enable = lib.mkEnableOption "" // {
+      description = ''
+        Whether to add the plugin for Noctalia: a bar widget with the number of updates and a tile for the
+        control center. Enable `nixtify/nix-manager` in the settings of Noctalia afterwards.
+      '';
+    };
   };
 
   config = lib.mkIf cfg.enable {
     home.packages = [ cfg.package ];
     xdg.configFile."nix-manager/config.toml" = lib.mkIf (cfg.settings != { }) {
       source = toml.generate "nix-manager.toml" cfg.settings;
+    };
+    xdg.dataFile."noctalia/plugins/nix-manager" = lib.mkIf cfg.noctalia.enable {
+      source = "${cfg.package}/share/noctalia/plugins/nix-manager";
     };
   };
 }

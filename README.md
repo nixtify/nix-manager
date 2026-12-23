@@ -1,22 +1,24 @@
 <p align="center"><img src="data/io.github.nixtify.nix_manager.svg" width="96" alt=""></p>
 <h1 align="center">Nix Manager</h1>
-<p align="center">Updates, generations and storage of NixOS at a glance.</p>
-<p align="center"><img src="data/screenshot.png" alt="The packages that an update brings"></p>
+<p align="center">Graphical manager for NixOS systems that are built from a flake.</p>
+<p align="center"><img src="data/screenshot.png" alt="The packages that an update changes"></p>
 
-Looks after a NixOS system that is built from a flake, without a terminal. It is a floating panel for Wayland, or an
-ordinary window, and follows the colors, corners and font of [Noctalia](https://github.com/noctalia-dev/noctalia) if you
-use it.
+- **Overview**: facts about the computer like in a fetch program, processor, memory and disk live, and what Nix has to
+  say about updates, generations and the store.
+- **Updates**: the inputs of your flake, the new commits of each one, and the packages that change. Update all of them, a
+  group or one, and ignore those you do not want to hear about.
+- **Generations**: a timeline with the differences between systems. Switch to an older one or remove those that you do not
+  need.
+- **Storage**: what uses the space in the Nix store, and cleaning it up.
+- **Programs**: search Nixpkgs, and install, update or remove programs for your user.
+- **System**: the switches of configurations that work with `nxctl`.
 
-- **See what an update brings before you take it.** The first list of packages is there in a moment and downloads next to
-  nothing. The exact one follows when you ask for it.
-- **Choose what to update**: everything, a group, or single sources of your flake.
-- **Look before you switch.** A new system is built first. Then you see every change, and switch now, after a restart, or
-  not at all.
-- **Watch it grow.** The logo of NixOS fills up while packages are downloaded and built. If something fails, you read what is wrong and
-  where, not a log.
-- **Go back.** Compare generations, return to one, keep the newest ten and remove the rest.
-- **Make room.** See what takes how much, and clean up.
-- **Programs just for you.** Search all of Nixpkgs while you type, and install, update or remove without a password.
+An update is built first. Then you see every change and decide whether to switch now, after a restart or not at all.
+While it is built, a logo of NixOS fills up with the finished packages. An error is shown with its reason and the place in
+your configuration.
+
+The window is made for Wayland. It follows the colors, corners and font of
+[Noctalia](https://github.com/noctalia-dev/noctalia) if you use it.
 
 <p align="center"><img src="data/progress.png" alt="The logo of NixOS, which fills up with every finished package"></p>
 
@@ -44,7 +46,7 @@ works, but switching to a new system does not. Your desktop needs a Polkit agent
 dialog. Noctalia has one: switch on "Polkit Agent" in its settings.
 
 <details>
-<summary>Home Manager, or only having a look</summary>
+<summary>Home Manager, or trying it first</summary>
 
 `inputs.nix-manager.homeModules.default` installs the program and can set `programs.nix-manager.settings`. Use it
 together with the module for NixOS.
@@ -59,20 +61,77 @@ nix run github:nixtify/nix-manager
 
 ## Use
 
-Start it with `nix-manager`, or go straight to a page with `nix-manager updates`. The pages are `overview`, `updates`,
-`generations`, `storage`, `programs`, `system` and `settings`.
+```bash
+nix-manager                # open the window
+nix-manager updates        # open it on a page
+nix-manager panel          # open the side panel, or close it
+nix-manager panel updates  # open the side panel on a page
+```
+
+The pages are `overview`, `updates`, `generations`, `storage`, `programs`, `system` and `settings`. The side panel is a good
+fit for a key of your compositor. It closes with `Esc` or a click beside it.
 
 It finds your configuration in `/etc/nixos`, or in the folder that `/etc/nxctl.conf` names. Any other folder can be set in
 the settings.
 
 | Key | |
 |---|---|
-| `Ctrl` `1` to `7` | Go to a page |
+| `Ctrl` `1` to `6` | Go to a page |
+| `Ctrl` `,` | Settings |
 | `Ctrl` `F` | Search for a program |
 | `Ctrl` `R` | Look for updates |
 | `Esc` | Back, or close |
 
 A job goes on when you close the window. Open it again to see how far it is.
+
+## Settings
+
+They are kept in `~/.config/nix-manager/config.toml` and apply at once.
+
+- **Style**: Console has frames with their title in the line and data in monospace. Open has filled cards and more space.
+- **Logo**: made of letters, pixels or triangles, or plain.
+- **Window**: floating above the others, an ordinary window, or a panel at the left or right side of the screen.
+- **Colors, corners and size**: those of the desktop, or your own.
+
+By default, Nix Manager looks for updates when you open it and the last check is more than an hour old.
+
+## Bars and scripts
+
+`nix-manager status` prints one line of JSON. It only reads what is known already, so it needs no network and is done at
+once. `nix-manager check` looks for updates first. It fails if no source answers.
+
+```json
+{"updates":2,"sources":["home-manager","nixpkgs"],"packages":184,"checked":1798033855,"waiting":false,"restart":false,"generation":42,"store":48318382080}
+```
+
+| | |
+|---|---|
+| `updates`, `sources` | Inputs with something new |
+| `packages` | Packages that change, or `null` until the window has worked it out |
+| `checked` | Time of the last check in seconds since 1970 |
+| `waiting` | A new system is built and not in use yet |
+| `restart` | The running system needs a restart |
+| `generation` | The one that runs |
+| `store` | Size of the Nix store in bytes, or `null` until the window has measured it |
+
+### Noctalia
+
+There is a plugin for Noctalia 5 with a widget for the bar and a tile for the control center. The widget shows the number of
+updates. A click opens the side panel, a right click opens it on the page Updates. It looks for updates every six hours,
+which can be changed in its settings.
+
+The Home Manager module adds it:
+
+```nix
+programs.nix-manager.noctalia.enable = true;
+```
+
+Without the module, link `share/noctalia/plugins/nix-manager` of the package to
+`~/.local/share/noctalia/plugins/nix-manager`. Then enable it and add the widget "Nix Manager" to your bar:
+
+```bash
+noctalia msg plugins enable nixtify/nix-manager
+```
 
 ## What it changes
 
@@ -92,10 +151,15 @@ systems from the Nix store.
 
 `programs.nix-manager.afterUpdate` holds commands that the helper runs after it has activated a new system.
 
-## Settings
+## How it works
 
-They are kept in `~/.config/nix-manager/config.toml`. By default, Nix Manager looks for updates when you open it and the
-last time is more than an hour ago. Nothing runs in the background.
+- The first list of packages is a guess. It compares your system with the list of packages that belongs to the new version
+  of Nixpkgs, so it is there in a moment and downloads little. The exact list comes from Nix, when you ask for it or
+  with every update.
+- An update writes the new versions into a copy of `flake.lock` and builds the system from it. The copy replaces the file
+  after the build.
+- Differences between systems come from `nix path-info`, which knows what each system consists of.
+- There is one process. It ends when the window is closed and no job runs.
 
 ## Build from source
 

@@ -1,6 +1,6 @@
 # nix-manager
 
-Updates, generations and storage of NixOS at a glance. Rust, GTK 4. The name in the interface is "Nix Manager".
+Graphical manager for NixOS systems that are built from a flake. Rust, GTK 4. The name in the interface is "Nix Manager".
 
 ## Layout
 
@@ -14,14 +14,16 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
   - `store.rs`: the graph of the store, and the difference between two systems. `preview.rs` guesses the difference
     before anything is downloaded, with the list of packages from `index.rs`.
   - `generations.rs`, `storage.rs`, `profiles.rs`, `switches.rs`, `splash.rs`: one page each.
+  - `status.rs`: what `nix-manager status` and `check` print for bars and scripts.
   - `root.rs`: starts the helper. `run.rs`: starts everything else.
 - `src/ui/`: the window. `mod.rs` holds the state, `data.rs` what the pages show, `jobs.rs` runs everything that takes
-  time, `window.rs` builds both window modes, `style.rs` writes the CSS, `widgets.rs` has the building blocks,
+  time, `window.rs` builds the three forms (floating, window, side panel), `style.rs` writes the CSS, `widgets.rs` has the building blocks,
   `logo.rs` draws the logo of NixOS, `drawings.rs` the rest, `words.rs` has numbers and times as text, and each page has
   its own file.
 - `src/theme.rs`: colors and shape from Noctalia.
 - `src/config.rs`: settings in `~/.config/nix-manager/config.toml`.
 - `nix/`, `data/`: packages.
+- `noctalia/nix-manager/`: plugin for Noctalia, in Luau. It only runs commands of `nix-manager`.
 
 ## Rules
 
@@ -37,7 +39,9 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
   knows.
 - The helper trusts nothing it is given, and does as little as possible. Think twice before you add a command.
 - Things put into a `FlowBox` go through `insert`, or the keyboard gets stuck on them.
-- One `primary` button per page. The window stays usable at half and a third of a monitor.
+- One `primary` button per page. The window stays usable at half and a third of a monitor, and at the 460 px of the side
+  panel.
+- Check a page in both styles, Console first.
 - Everything in the repository is short, plain English: interface, code, documents and commit messages. No personal data,
   and nothing about any private configuration.
 
@@ -57,4 +61,7 @@ nix flake check
 nix build .#legacyPackages.x86_64-linux.vm-test   # switches for real, in a virtual machine
 ```
 
-Run the last one after every change to `src/helper.rs` or `nix/nixos.nix`.
+After a change to the plugin: `noctalia plugins lint noctalia/nix-manager`. New texts go into every file of
+`translations/`.
+
+Run the last command above after every change to `src/helper.rs` or `nix/nixos.nix`.

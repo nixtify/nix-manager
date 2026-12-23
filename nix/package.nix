@@ -20,6 +20,7 @@ rustPlatform.buildRustPackage {
       ../Cargo.lock
       ../Cargo.toml
       (lib.fileset.fileFilter (file: !file.hasExt "png") ../data)
+      ../noctalia
       ../src
     ];
   };
@@ -48,6 +49,10 @@ rustPlatform.buildRustPackage {
     install -Dm644 data/$id.desktop -t $out/share/applications
     install -Dm644 data/$id.svg -t $out/share/icons/hicolor/scalable/apps
     install -Dm644 data/$id.metainfo.xml -t $out/share/metainfo
+
+    # Noctalia finds it once it is linked into its folder of plugins.
+    mkdir -p $out/share/noctalia/plugins
+    cp -r noctalia/nix-manager $out/share/noctalia/plugins/
 
     # Outside of bin, so that it is no command and is not wrapped with the environment of the user.
     install -Dm755 $out/bin/nix-manager-helper $NIX_MANAGER_HELPER_PATH

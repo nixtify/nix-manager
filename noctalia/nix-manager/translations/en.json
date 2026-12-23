@@ -1,0 +1,47 @@
+{
+  "title": "Nix Manager",
+  "ago": {
+    "now": "just now",
+    "minutes": {
+      "one": "{count} minute ago",
+      "other": "{count} minutes ago"
+    },
+    "hours": {
+      "one": "{count} hour ago",
+      "other": "{count} hours ago"
+    },
+    "days": {
+      "one": "{count} day ago",
+      "other": "{count} days ago"
+    }
+  },
+  "bar": {
+    "updates": "Updates",
+    "none": "None",
+    "more": "{count} more",
+    "packages": "Packages",
+    "checked": "Last check",
+    "system": "System",
+    "waiting": "A new system is ready",
+    "restart": "Needs a restart",
+    "generation": "Generation",
+    "store": "Nix store",
+    "missing": "The command nix-manager was not found"
+  },
+  "tile": {
+    "updates": {
+      "one": "{count} update",
+      "other": "{count} updates"
+    }
+  },
+  "settings": {
+    "check_hours": {
+      "label": "Hours between checks",
+      "description": "How often the inputs are asked for updates. 0 leaves it to Nix Manager."
+    },
+    "hide_when_current": {
+      "label": "Hide without updates",
+      "description": "The widget also stays when a new system is ready or a restart is needed."
+    }
+  }
+}

@@ -4,15 +4,16 @@
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
   <name>Nix Manager</name>
-  <summary>Updates, generations and storage of NixOS at a glance</summary>
+  <summary>Graphical manager for NixOS systems that are built from a flake</summary>
   <description>
-    <p>Shows how your NixOS is doing and keeps it up to date, without a terminal.</p>
+    <p>Updates a NixOS system that is built from a flake, and manages its generations, its store and your programs.</p>
     <ul>
-      <li>See which packages an update brings before you take it</li>
-      <li>Build a new system, look at what changes, then switch</li>
-      <li>Go back to an older generation, or remove the ones you do not need</li>
-      <li>See what takes how much room and clean up</li>
-      <li>Search all of Nixpkgs and install programs just for you</li>
+      <li>Shows which packages an update changes and what is new in each input of the flake</li>
+      <li>Builds the new system, lists the changes and switches when you say so</li>
+      <li>Compares generations, returns to an older one and removes those you do not need</li>
+      <li>Shows what uses the space in the Nix store and cleans up</li>
+      <li>Searches Nixpkgs and installs programs for your user</li>
+      <li>Opens as a floating window, an ordinary window or a side panel</li>
     </ul>
   </description>
   <launchable type="desktop-id">io.github.nixtify.nix_manager.desktop</launchable>
