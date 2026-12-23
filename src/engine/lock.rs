@@ -130,12 +130,24 @@ impl Origin {
 
     /// A page that shows what changed between two revisions.
     pub fn compare_page(&self, old: &str, new: &str) -> Option<String> {
-        match self {
-            Self::Forge { kind, owner, repo, host: None, .. } if kind == "github" => {
-                Some(format!("https://github.com/{owner}/{repo}/compare/{old}...{new}"))
+        self.github().map(|(owner, repo)| format!("https://github.com/{owner}/{repo}/compare/{old}...{new}"))
+    }
+
+    /// Owner and name of something on GitHub, however its address is written.
+    pub fn github(&self) -> Option<(&str, &str)> {
+        let (owner, repo) = match self {
+            Self::Forge { kind, owner, repo, host: None, .. } if kind == "github" => (&**owner, &**repo),
+            Self::Git { url, .. } => {
+                let path = url.trim_start_matches("git+").strip_prefix("https://github.com/")?;
+                path.trim_end_matches('/').trim_end_matches(".git").split_once('/')?
             }
-            _ => None,
-        }
+            _ => return None,
+        };
+        // Both become a part of an address.
+        let is_name = |text: &str| {
+            !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
+        };
+        (is_name(owner) && is_name(repo)).then_some((owner, repo))
     }
 
     pub fn branch(&self) -> Option<&str> {
@@ -212,6 +224,11 @@ mod tests {
         assert_eq!(Origin::from_url("github:a/b/main#x").branch(), Some("main"));
         assert_eq!(Origin::from_url(&format!("github:a/b/{}", "0".repeat(40))), Origin::Fixed);
         assert_eq!(Origin::from_url("path:/x"), Origin::Fixed);
+        assert_eq!(Origin::from_url("github:a/b/main").github(), Some(("a", "b")));
+        let git = |url: &str| Origin::Git { url: url.into(), branch: None };
+        assert_eq!(git("git+https://github.com/a/b.git").github(), Some(("a", "b")));
+        assert_eq!(git("https://github.com/a/b/c?d").github(), None);
+        assert_eq!(git("https://example.org/a/b").github(), None);
         let channel = Origin::from_url("https://channels.nixos.org/nixos-unstable/nixexprs.tar.xz");
         assert!(channel.is_nixpkgs() && channel.branch() == Some("nixos-unstable"));
     }

@@ -1,13 +1,18 @@
 //! The versions of the system, or of a profile, that can be gone back to.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
 
-use super::store;
+use anyhow::Result;
+
+use super::{
+    place,
+    store::{self, Changes},
+};
 
 pub const PROFILES: &str = "/nix/var/nix/profiles";
 pub const RUNNING: &str = "/run/current-system";
@@ -95,6 +100,37 @@ pub fn describe(path: &str) -> (String, String) {
 /// What can go if the newest `keep` versions stay. Those in use always stay.
 pub fn older_than(generations: &[Generation], keep: usize) -> BTreeSet<u32> {
     generations.iter().skip(keep.max(1)).filter(|one| !one.is_protected()).map(|one| one.number).collect()
+}
+
+/// What each generation changed, given as its number, the system before and its own. `tell` gets one answer after the
+/// other and says whether anybody still wants the next one. Systems never change, so the answers are kept.
+pub fn compare(pairs: &[(u32, String, String)], mut tell: impl FnMut(u32, Result<Changes>) -> bool) {
+    let file = place::cache("changes.json");
+    let mut known: BTreeMap<String, Changes> = place::recall(&file).unwrap_or_default();
+    let key = |before: &str, after: &str| {
+        let hash = |path: &str| path.trim_start_matches(store::STORE).chars().take(32).collect::<String>();
+        format!("{} {}", hash(before), hash(after))
+    };
+    let mut is_new = false;
+    for (number, before, after) in pairs {
+        let key = key(before, after);
+        let answer = match known.get(&key) {
+            Some(changes) => Ok(changes.clone()),
+            None if before == after => Ok(Changes::default()),
+            None => store::compare(before, after).inspect(|changes| {
+                known.insert(key, changes.clone());
+                is_new = true;
+            }),
+        };
+        if !tell(*number, answer) {
+            break;
+        }
+    }
+    if is_new {
+        let wanted: BTreeSet<String> = pairs.iter().map(|(_, before, after)| key(before, after)).collect();
+        known.retain(|key, _| wanted.contains(key));
+        let _ = place::remember(&file, &known);
+    }
 }
 
 /// Whether a system only fully takes effect after a restart, seen from what the computer started with.

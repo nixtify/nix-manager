@@ -53,6 +53,11 @@ fn strip_output(name: &str) -> &str {
     }
 }
 
+/// Whether a version ends like something that was downloaded to build from.
+pub fn is_archive(version: &str) -> bool {
+    ARCHIVES.iter().any(|end| version.ends_with(end))
+}
+
 struct Node {
     path: String,
     size: u64,

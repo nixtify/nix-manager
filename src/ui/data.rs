@@ -26,6 +26,8 @@ pub struct Data {
     pub generations: Vec<Generation>,
     pub inputs: Vec<Input>,
     pub check: Check,
+    /// Sources by name that nobody wants to hear about.
+    pub ignored: Vec<String>,
     pub catalog: Option<Catalog>,
     /// What the file with the switches says.
     pub switches: Values,
@@ -54,6 +56,7 @@ impl Data {
         let of_git = place.as_ref().filter(|place| place.is_git());
         Self {
             is_loaded: true,
+            ignored: settings.updates.ignored.clone(),
             generations: generations::system(),
             catalog: Catalog::read(),
             switches: place.as_ref().and_then(|place| switches::read(place).ok()).unwrap_or_default(),
@@ -83,13 +86,20 @@ impl Data {
 
     /// Sources with something new, each with its new revision.
     pub fn news(&self) -> Vec<(String, String)> {
-        self.check.news(&self.inputs)
+        let mut news = self.check.news(&self.inputs);
+        news.retain(|(name, _)| !self.ignored.contains(name));
+        news
+    }
+
+    /// The sources that are asked for something new.
+    pub fn watched(&self) -> impl Iterator<Item = &Input> {
+        self.inputs.iter().filter(|input| !self.ignored.contains(&input.name))
     }
 
     /// The lists of packages that are worth having: one for the system and one for the programs.
     pub fn channels(&self, source: &str) -> Vec<String> {
         let programs = lock::Origin::from_url(source);
-        let origins = self.inputs.iter().map(|input| &input.origin).chain([&programs]);
+        let origins = self.watched().map(|input| &input.origin).chain([&programs]);
         let mut channels: Vec<String> = origins
             .filter(|origin| origin.is_nixpkgs())
             .filter_map(|origin| origin.branch().filter(|branch| index::is_channel(branch)))

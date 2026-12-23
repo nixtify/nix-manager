@@ -1,6 +1,7 @@
 //! Everything that the program knows about NixOS. Nothing in here knows about windows.
 
 pub mod check;
+pub mod commits;
 pub mod explain;
 pub mod facts;
 pub mod generations;
