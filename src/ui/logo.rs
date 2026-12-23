@@ -135,6 +135,8 @@ mod imp {
         pub(super) arrived: Cell<f64>,
         /// Until when something still moves.
         pub(super) moves_until: Cell<f64>,
+        /// Whether the clock of the window runs for it.
+        pub(super) is_moving: Cell<bool>,
     }
 
     #[glib::object_subclass]
@@ -201,14 +203,31 @@ impl Logo {
             }
             None => false,
         });
+    }
+
+    fn is_alive(&self) -> bool {
+        let own = self.imp();
+        look().animations
+            && self.is_mapped()
+            && (self.now() < own.moves_until.get()
+                || matches!(own.mode.get(), Mode::Looking | Mode::Shining | Mode::Melting(_))
+                || own.pieces.borrow().iter().any(|piece| matches!(piece.fill, Fill::Active(..))))
+    }
+
+    /// Keeps drawing for as long as something moves. Every change is drawn once, and that asks for this again.
+    fn keep_moving(&self) {
+        if !self.is_alive() || self.imp().is_moving.replace(true) {
+            return;
+        }
         self.add_tick_callback(|logo, clock| {
             let own = logo.imp();
+            if !logo.is_alive() {
+                own.is_moving.set(false);
+                logo.queue_draw();
+                return glib::ControlFlow::Break;
+            }
             let now = clock.frame_time() as f64 / 1e6;
-            let is_alive = look().animations
-                && (now < own.moves_until.get()
-                    || matches!(own.mode.get(), Mode::Looking | Mode::Shining | Mode::Melting(_))
-                    || own.pieces.borrow().iter().any(|piece| matches!(piece.fill, Fill::Active(..))));
-            if is_alive && now - own.drawn.get() >= PAUSE {
+            if now - own.drawn.get() >= PAUSE {
                 own.drawn.set(now);
                 logo.queue_draw();
             }
@@ -395,6 +414,7 @@ impl Logo {
 
     fn draw(&self, snapshot: &gtk::Snapshot) {
         self.cut();
+        self.keep_moving();
         let own = self.imp();
         let Some(grid) = own.grid.get() else { return };
         let look = look();
