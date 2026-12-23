@@ -5,6 +5,7 @@ pub mod commits;
 pub mod explain;
 pub mod facts;
 pub mod generations;
+pub mod gpu;
 pub mod index;
 pub mod live;
 pub mod lock;

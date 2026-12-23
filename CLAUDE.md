@@ -16,7 +16,8 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
     before anything is downloaded, with the list of packages from `index.rs`.
   - `generations.rs`, `storage.rs`, `profiles.rs`, `switches.rs`, `splash.rs`: one page each.
   - `status.rs`: what `nix-manager status` and `check` print for bars and scripts.
-  - `facts.rs` says what computer this is and what is wrong with it, `vitals.rs` how busy it is right now.
+  - `facts.rs` says what computer this is and what is wrong with it, `vitals.rs` how busy it is right now, `gpu.rs`
+    the same for the graphics card. A card that sleeps is never woken up.
   - `root.rs`: starts the helper. `run.rs`: starts everything else.
 - `src/ui/`: the window. `mod.rs` holds the state, `data.rs` what the pages show, `jobs.rs` runs everything that takes
   time, `window.rs` builds the three forms (floating, window, side panel), `style.rs` writes the CSS, `widgets.rs` has

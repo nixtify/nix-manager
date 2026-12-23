@@ -14,7 +14,7 @@ use super::{
     drawings::{Lamps, paint, rounded},
     logo::{Logo, Mode, decoded},
     look,
-    mosaic::{Air, Mosaic, Plan},
+    mosaic::{Air, Mosaic, Plan, Rows},
     motion,
     pulse::Live,
     sheets,
@@ -25,6 +25,7 @@ use crate::{
     config::Style,
     engine::{
         facts::{self, Facts},
+        pull::Commit,
         store::Kind,
         switches::Values,
     },
@@ -32,28 +33,82 @@ use crate::{
     theme::{Color, Palette},
 };
 
-/// Where the modules are: i(dentity), c(pu), m(emory), d(isk), h(ealth), u(pdates), s(tore), g(enerations),
-/// f(older of the configuration), k(eys). Health is only there when something is wrong.
-const CONSOLE: [Plan; 4] = [
-    Plan { from: 1180.0, map: &["iiiicc", "iiiimm", "iiiidd", "hhhhhh", "uussgg", "fffkkk"] },
-    Plan { from: 960.0, map: &["iiiicc", "iiiimm", "iiiidd", "hhhhhh", "uussgg", "ffkkkk"] },
-    Plan { from: 480.0, map: &["ii", "cm", "dd", "hh", "us", "gf", "kk"] },
+/// Where the modules are: i(dentity), c(pu), m(emory), x (graphics card), v(ram), d(isk), h(ealth), u(pdates), s(tore),
+/// g(enerations), f(older of the configuration), k(eys). Health is only there when something is wrong.
+const CONSOLE: [Plan; 6] = [
+    Plan {
+        from: 1180.0,
+        map: &[
+            "iiiiiicccmmm",
+            "iiiiiixxxvvv",
+            "iiiiiidddddd",
+            "hhhhhhhhhhhh",
+            "uuuussssgggg",
+            "ffffffffkkkk",
+        ],
+    },
+    // The facts keep the room that their longest lines need.
+    Plan {
+        from: 1110.0,
+        map: &[
+            "iiiiiiiiiiiiiicccccmmmmm",
+            "iiiiiiiiiiiiiixxxxxvvvvv",
+            "iiiiiiiiiiiiiidddddddddd",
+            "hhhhhhhhhhhhhhhhhhhhhhhh",
+            "uuuuuuuussssssssgggggggg",
+            "ffffffffffffffffkkkkkkkk",
+        ],
+    },
+    Plan {
+        from: 980.0,
+        map: &[
+            "iiiiiiiiiiiiiiiiiiiiiiiiiicccccccccccmmmmmmmmmmm",
+            "iiiiiiiiiiiiiiiiiiiiiiiiiixxxxxxxxxxxvvvvvvvvvvv",
+            "iiiiiiiiiiiiiiiiiiiiiiiiiidddddddddddddddddddddd",
+            "hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh",
+            "uuuuuuuuuuuuuuuussssssssssssssssgggggggggggggggg",
+            "ffffffffffffffffffffffffffffffffkkkkkkkkkkkkkkkk",
+        ],
+    },
+    Plan {
+        from: 860.0,
+        map: &["iiiicc", "iiiimm", "iiiixx", "iiiivv", "dddddd", "hhhhhh", "uussgg", "fffkkk"],
+    },
+    Plan { from: 480.0, map: &["ii", "cm", "xv", "dd", "hh", "us", "gg", "ff", "kk"] },
+    Plan { from: 0.0, map: &["i", "h", "u", "s", "g", "f", "c", "m", "x", "v", "d", "k"] },
+];
+/// The same for a computer whose graphics card says nothing.
+const CONSOLE_PLAIN: [Plan; 4] = [
+    Plan {
+        from: 1180.0,
+        map: &["iiiiiicccmmm", "iiiiiidddddd", "hhhhhhhhhhhh", "uuuussssgggg", "ffffffffkkkk"],
+    },
+    Plan { from: 860.0, map: &["iiiicc", "iiiimm", "iiiidd", "hhhhhh", "uussgg", "fffkkk"] },
+    Plan { from: 480.0, map: &["ii", "cm", "dd", "hh", "us", "gg", "ff", "kk"] },
     Plan { from: 0.0, map: &["i", "h", "u", "s", "g", "f", "c", "m", "d", "k"] },
 ];
 const OPEN: [Plan; 3] = [
     Plan {
         from: 960.0,
-        map: &["iiiiiiiiiiii", "ccccmmmmdddd", "hhhhhhhhhhhh", "uuusssgggfff", "kkkkkkkkkkkk"],
+        map: &[
+            "iiiiiiiiiiii",
+            "ccccmmmmdddd",
+            "xxxxxxvvvvvv",
+            "hhhhhhhhhhhh",
+            "uuusssgggfff",
+            "kkkkkkkkkkkk",
+        ],
     },
-    Plan { from: 480.0, map: &["iiiiii", "ccmmdd", "hhhhhh", "uuusss", "gggfff", "kkkkkk"] },
-    Plan { from: 0.0, map: &["i", "h", "u", "s", "g", "f", "c", "m", "d", "k"] },
+    Plan { from: 480.0, map: &["iiiiii", "ccmmdd", "xxxvvv", "hhhhhh", "uuusss", "gggfff", "kkkkkk"] },
+    Plan { from: 0.0, map: &["i", "h", "u", "s", "g", "f", "c", "m", "x", "v", "d", "k"] },
 ];
 const GAP: f32 = 16.0;
 
 /// The logo beside the facts, or above them. Without a frame both stand in the middle of the page.
-const FRAMED: [Plan; 3] = [
-    Plan { from: 740.0, map: &["lllllffff"] },
-    Plan { from: 520.0, map: &["lf"] },
+const FRAMED: [Plan; 4] = [
+    Plan { from: 640.0, map: &["llllfffff"] },
+    Plan { from: 600.0, map: &["lllffff"] },
+    Plan { from: 480.0, map: &["lllfffff"] },
     Plan { from: 0.0, map: &["l", "f"] },
 ];
 const CENTERED: [Plan; 3] = [
@@ -63,7 +118,7 @@ const CENTERED: [Plan; 3] = [
 ];
 
 const KEYS: [Plan; 2] = [
-    Plan { from: 400.0, map: &["ab", "cd", "ef"] },
+    Plan { from: 520.0, map: &["ab", "cd", "ef"] },
     Plan { from: 0.0, map: &["a", "b", "c", "d", "e", "f"] },
 ];
 /// The same without a frame. One row has no room for the way to the generations, which stand right above it.
@@ -100,14 +155,21 @@ impl App {
         let live = Live::new();
         let scene = Rc::new(Scene {
             made_for: (super::scale(), look().style),
-            page: Mosaic::new(if is_console() { &CONSOLE } else { &OPEN }, GAP),
+            page: Mosaic::new(
+                match () {
+                    _ if !is_console() => &OPEN,
+                    _ if live.has_graphics() => &CONSOLE,
+                    _ => &CONSOLE_PLAIN,
+                },
+                GAP,
+            ),
             identity: Rc::new(Identity::new()),
             _live: Rc::clone(&live),
             has_weighed: Cell::default(),
         });
         scene.page.set_vexpand(true);
         scene.page.put('i', &scene.identity.widget);
-        for (letter, widget) in "cmd".chars().zip(live.widgets()) {
+        for (letter, widget) in live.widgets() {
             scene.page.put(letter, widget);
         }
         self.overview.replace(Some(Rc::clone(&scene)));
@@ -295,8 +357,7 @@ fn way(
     if is_first {
         button.add_css_class("primary");
     }
-    // Without frames, the room that is left belongs to the logo.
-    button.set_vexpand(is_console());
+    button.set_vexpand(false);
     button.connect_clicked(move |_| action());
     button
 }
@@ -337,7 +398,7 @@ const FACTS: [&str; 13] = [
     "Generation",
 ];
 /// The least height of a line of the list, and the one it takes where there is room.
-const LINE: (f32, f32) = (22.0, 32.0);
+const LINE: (f32, f32) = (20.0, 23.0);
 /// How long a value takes to be decoded, and how much later the next one begins, in seconds.
 const DECODES: (f64, f64) = (0.5, 0.045);
 
@@ -366,7 +427,7 @@ impl Identity {
             line.set_margin_bottom(px(10.0));
             list.append(&line);
         }
-        let table = gtk::Grid::builder().column_spacing(px(20.0)).build();
+        let table = gtk::Grid::builder().column_spacing(px(if is_console() { 14.0 } else { 20.0 })).build();
         let rows = FACTS.iter().enumerate().map(|(at, name)| {
             let classes: &[&str] = if is_console() { &["fact", "mono"] } else { &["fact"] };
             let key = label(name, classes);
@@ -382,7 +443,8 @@ impl Identity {
                 widget.set_valign(Align::Center);
                 table.attach(widget, column as i32, at as i32, 1, 1);
             }
-            table.attach(&air, 2, at as i32, 1, 1);
+            // It is only as tall as the line, and shares its place with the name.
+            table.attach(&air, 0, at as i32, 1, 1);
             (value.clone(), [key.upcast(), value.upcast(), air.upcast()])
         });
         let rows = rows.collect();
@@ -404,7 +466,8 @@ impl Identity {
         } else {
             sides.upcast()
         };
-        widget.set_vexpand(true);
+        // The configuration has more use for the room that is left.
+        widget.set_vexpand(!is_console());
         Self {
             widget,
             logo,
@@ -804,7 +867,7 @@ fn configuration(app: &Rc<App>, first: Need) -> gtk::Button {
         } else {
             calm.push(("Changes", "none".into()));
         }
-        if let Some(last) = &remote.last {
+        if let Some(last) = remote.recent.first().filter(|_| !is_console()) {
             calm.push(("Commit", format!("{}, {}", words::ago(last.time), last.title)));
         }
     }
@@ -826,11 +889,39 @@ fn configuration(app: &Rc<App>, first: Need) -> gtk::Button {
         table.attach(&value, 1, row, 1, 1);
     }
     rest.append(&table);
+    let recent = known.remote.as_ref().map(|remote| &remote.recent[..]).unwrap_or_default();
+    if is_console() && !recent.is_empty() {
+        rest.append(&separator());
+        rest.append(&commits(recent));
+        rest.set_vexpand(true);
+    }
     let top = [ends(&folder, &data(&branch)).upcast(), rest.upcast()];
     let module = way(title, &place.host, &top, None, is_first, go(page));
-    // It stands beside the shortcuts, and neither has a use for more room.
-    module.set_vexpand(false);
+    // Without frames, the room that is left belongs to the logo.
+    module.set_vexpand(is_console());
     module
+}
+
+/// The last commits of the configuration, as many as there is room for.
+fn commits(list: &[Commit]) -> Rows {
+    let rows = Rows::new();
+    rows.set_vexpand(true);
+    for commit in list {
+        let row = line(12.0);
+        row.add_css_class("commit");
+        let id = label(&commit.id, &["mono", "dim"]);
+        id.set_ellipsize(pango::EllipsizeMode::None);
+        let title = label(&commit.title, &["mono"]);
+        title.set_hexpand(true);
+        whole_on_hover(&title);
+        let time = data(&words::ago(commit.time));
+        time.set_ellipsize(pango::EllipsizeMode::None);
+        row.append(&id);
+        row.append(&title);
+        row.append(&time);
+        rows.add(&row);
+    }
+    rows
 }
 
 /// What people do often, each with its keys.

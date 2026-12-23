@@ -54,6 +54,12 @@ pub fn part_of(part: u64, whole: u64, size: fn(u64) -> String) -> String {
     }
 }
 
+/// "0.7 / 15.7 GiB". Both have the unit of the larger one, so that the text keeps its width while the number moves.
+pub fn memory_of(part: u64, whole: u64) -> String {
+    let unit = if whole < 1 << 30 { 1u64 << 20 } else { 1 << 30 };
+    format!("{:.1} / {}", part as f64 / unit as f64, memory(whole))
+}
+
 /// "1,204"
 pub fn thousands(number: usize) -> String {
     let digits = number.to_string();
@@ -159,7 +165,9 @@ mod tests {
         assert_eq!((thousands(204), thousands(1_204_000)), ("204".into(), "1,204,000".into()));
         assert_eq!(part_of(9_400_000_000, 32_000_000_000, size), "9.4 / 32.0 GB");
         assert_eq!(part_of(900_000_000, 32_000_000_000, size), "900.0 MB / 32.0 GB");
-        assert_eq!(part_of(3 << 30, 32 << 30, memory), "3.0 / 32.0 GiB");
+        assert_eq!(memory_of(3 << 30, 32 << 30), "3.0 / 32.0 GiB");
+        assert_eq!(memory_of(700 << 20, 16 << 30), "0.7 / 16.0 GiB");
+        assert_eq!(memory_of(100 << 20, 512 << 20), "100.0 / 512.0 MiB");
         assert_eq!((rate(12.0), rate(1_200_000.0)), ("0 kB/s".into(), "1.2 MB/s".into()));
         assert_eq!((growth(0), growth(-2_000_000)), (String::new(), "−2.0 MB".into()));
         assert_eq!(release("27.05.20261216.23bf328"), "27.05");

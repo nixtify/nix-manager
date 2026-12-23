@@ -68,9 +68,11 @@ button .caption {{ color: inherit; opacity: 0.75; }}
 
 .card {{ background: {container}; border: 1px solid {card_border}; border-radius: {r_xl}; padding: {card}; }}
 separator {{ background: {outline}; min-height: 1px; }}
-.card.framed {{ background: {low}; border-color: {frame}; border-radius: {r_md}; padding: {space_l} {card} {card}; }}
+/* The color comes up slowly, so that the title stands in the frame without a corner around it. */
+framed > .fill {{ background: linear-gradient(to bottom, {surface}, {low} {fade}); border-radius: {r_md}; }}
+.card.framed {{ background: transparent; border-color: {frame}; border-radius: {r_md}; padding: {space_l} {card} {card}; }}
 framed > .head {{ padding: 0 {space_m}; }}
-framed > .head > .section, framed > .head > .aside {{ background: {surface}; padding: 0 {space_s}; }}
+framed > .head > .section, framed > .head > .aside {{ padding: 0 {space_s}; }}
 framed > .head > .section {{ font-family: monospace; text-transform: lowercase; color: {secondary}; }}
 .card separator {{ margin: {space_s} 0; }}
 
@@ -223,7 +225,8 @@ logo {{ color: {primary}; }}
 .title.large {{ font-size: {huge}; }}
 button.way {{ background: transparent; border: none; padding: 0; font-weight: 400; border-radius: {r_md}; }}
 button.way:hover {{ background: transparent; color: {on_surface}; }}
-button.way:hover .framed {{ background: {container}; border-color: {hover}; }}
+button.way:hover .fill {{ background: linear-gradient(to bottom, {surface}, {container} {fade}); }}
+button.way:hover .framed {{ border-color: {hover}; }}
 button.way:hover .head > .section {{ color: {hover}; }}
 button.way.primary {{ background: transparent; color: {on_surface}; font-weight: 400; }}
 .way.primary .framed {{ border-color: {primary}; }}
@@ -242,6 +245,7 @@ button.way.filled:hover {{ background: {hover}; color: {on_hover}; border-color:
 .block.rest {{ background: transparent; color: {variant}; }}
 .block.none {{ background: transparent; }}
 button.shortcut {{ background: {container}; border-color: transparent; }}
+.commit {{ padding: {space_xs} 0; }}
 .card.keyboard {{ padding-left: {space_s}; padding-right: {space_s}; }}
 .card button.shortcut {{ background: transparent; padding: 0 {space_s}; }}
 .card button.shortcut:hover {{ background: {hover}; color: {on_hover}; }}
@@ -302,6 +306,7 @@ scrolledwindow undershoot, scrolledwindow overshoot {{ background: none; }}
         space_l = px(20.0),
         space_xl = px(24.0),
         card = px(16.0),
+        fade = px(56.0),
         control = px(34.0),
         control_l = px(42.0),
         row = px(26.0),

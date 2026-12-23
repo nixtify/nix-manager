@@ -21,6 +21,11 @@ impl Spring {
         self.speed.set(0.0);
     }
 
+    /// Whether it will not leave this distance to the goal any more.
+    pub fn is_near(&self, goal: f64, distance: f64) -> bool {
+        (goal - self.at.get()).abs() < distance && self.speed.get().abs() < distance * 10.0
+    }
+
     /// Moves on by some seconds. The higher the `pull`, the faster it is. A `bounce` of 0 stops right at the goal, 1
     /// swings for long. Says whether it still moves.
     pub fn step(&self, goal: f64, seconds: f64, pull: f64, bounce: f64) -> bool {

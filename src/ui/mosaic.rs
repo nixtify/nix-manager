@@ -36,6 +36,9 @@ type Place = (Range<usize>, Range<usize>);
 mod imp {
     use super::*;
 
+    /// So many rows are there in any case.
+    const LEAST: usize = 3;
+
     #[derive(Default)]
     pub struct Air(pub(super) Cell<(i32, i32)>);
 
@@ -52,6 +55,48 @@ mod imp {
         fn measure(&self, orientation: Orientation, _: i32) -> (i32, i32, i32, i32) {
             let (least, wanted) = if orientation == Orientation::Vertical { self.0.get() } else { (0, 0) };
             (least, wanted, -1, -1)
+        }
+    }
+
+    #[derive(Default)]
+    pub struct Rows;
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for Rows {
+        const NAME: &'static str = "NixManagerRows";
+        type Type = super::Rows;
+        type ParentType = gtk::Widget;
+    }
+
+    impl ObjectImpl for Rows {
+        fn dispose(&self) {
+            while let Some(child) = self.obj().first_child() {
+                child.unparent();
+            }
+        }
+    }
+
+    impl WidgetImpl for Rows {
+        fn measure(&self, orientation: Orientation, size: i32) -> (i32, i32, i32, i32) {
+            let sizes = self.obj().list().map(|row| row.measure(orientation, size).1);
+            if orientation == Orientation::Horizontal {
+                return (0, sizes.max().unwrap_or(0), -1, -1);
+            }
+            let least = sizes.take(LEAST).sum();
+            (least, least, -1, -1)
+        }
+
+        fn size_allocate(&self, width: i32, height: i32, _: i32) {
+            let mut top = 0;
+            for row in self.obj().list() {
+                let (_, tall, ..) = row.measure(Orientation::Vertical, width);
+                let fits = top + tall <= height;
+                row.set_child_visible(fits);
+                if fits {
+                    row.size_allocate(&gtk::Allocation::new(0, top, width, tall), -1);
+                }
+                top += tall;
+            }
         }
     }
 
@@ -127,6 +172,27 @@ glib::wrapper! {
     pub struct Air(ObjectSubclass<imp::Air>)
         @extends gtk::Widget,
         @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+}
+
+glib::wrapper! {
+    /// Rows below each other, as many as there is room for. The others are left out as a whole.
+    pub struct Rows(ObjectSubclass<imp::Rows>)
+        @extends gtk::Widget,
+        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+}
+
+impl Rows {
+    pub fn new() -> Self {
+        glib::Object::new()
+    }
+
+    pub fn add(&self, row: &impl IsA<gtk::Widget>) {
+        row.set_parent(self);
+    }
+
+    fn list(&self) -> impl Iterator<Item = gtk::Widget> + use<> {
+        std::iter::successors(self.first_child(), gtk::Widget::next_sibling)
+    }
 }
 
 impl Air {
@@ -273,7 +339,13 @@ impl Mosaic {
             let have = rows[range.clone()].iter().fold((0, 0), |sum, row| (sum.0 + row.0, sum.1 + row.1));
             let missing = ((least - inside - have.0).max(0), (wanted - inside - have.1).max(0));
             let growing: Vec<usize> = range.clone().filter(|row| grows[*row]).collect();
-            let taking = if growing.is_empty() { range.collect() } else { growing };
+            let taking: Vec<usize> = if growing.is_empty() {
+                // The largest ones have a use for it, and a bar stays a bar.
+                let largest = rows[range.clone()].iter().map(|row| row.1).max();
+                range.filter(|row| Some(rows[*row].1) == largest).collect()
+            } else {
+                growing
+            };
             for (at, row) in taking.iter().enumerate() {
                 let row = &mut rows[*row];
                 row.0 += share(missing.0, at, taking.len());

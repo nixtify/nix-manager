@@ -3,8 +3,8 @@
 <p align="center">Graphical manager for NixOS systems that are built from a flake.</p>
 <p align="center"><img src="data/screenshot.png" alt="The Overview with facts about the computer, updates, store, generations and shortcuts"></p>
 
-- **Overview**: facts about the computer like in a fetch program, processor, memory and disk live, and what Nix has to
-  say about updates, generations and the store.
+- **Overview**: facts about the computer like in a fetch program, processor, memory, graphics card (AMD and NVIDIA) and
+  disk live, and what Nix has to say about updates, generations and the store.
 - **Updates**: the inputs of your flake, the new commits of each one, and the packages that change. Update all of them, a
   group or one, and ignore those you do not want to hear about.
 - **Generations**: a timeline with the differences between systems. Switch to an older one or remove those that you do not

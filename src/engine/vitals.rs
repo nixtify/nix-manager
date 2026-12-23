@@ -1,15 +1,22 @@
-//! How busy the computer is, read from the files of the kernel. One look takes well under a millisecond.
+//! How busy the computer is, read from the files of the kernel. That takes well under a millisecond, the rest is
+//! waiting.
 
 use std::{
     fs,
     path::{Path, PathBuf},
-    time::Instant,
+    thread,
+    time::{Duration, Instant},
 };
 
-use super::facts;
+use super::{
+    facts,
+    gpu::{Card, Load},
+};
 
 /// The size of a sector in the numbers of the kernel, whatever the disk itself uses.
 const SECTOR: u64 = 512;
+/// A graphics card only says what it does right now, so it is asked again and again, and the middle counts.
+const AGAIN: Duration = Duration::from_millis(125);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Vitals {
@@ -22,6 +29,7 @@ pub struct Vitals {
     pub written: f64,
     /// Degrees of the processor.
     pub temperature: Option<f64>,
+    pub graphics: Option<Load>,
 }
 
 /// Numbers of the kernel that only ever grow.
@@ -39,11 +47,15 @@ pub struct Watch {
     before: Option<(Instant, Counters)>,
     /// Where the temperature is, once somebody has looked for it.
     sensor: Option<Option<PathBuf>>,
+    card: Option<Option<Card>>,
 }
 
 impl Watch {
-    /// The first look has nothing to compare with, so its answer is empty.
-    pub fn look(&mut self) -> Option<Vitals> {
+    /// Watches the computer for a while and says how it was. All numbers are about the time that really went by, so
+    /// they are right even if a busy computer lets this wait. The first look has nothing to compare with, so its
+    /// answer is empty.
+    pub fn look(&mut self, time: Duration) -> Option<Vitals> {
+        let graphics = self.before.map(|(since, _)| since + time).and_then(|end| self.watch_card(end));
         let read = |path: &str| fs::read_to_string(path).unwrap_or_default();
         let counters = Counters {
             processor: processor(&read("/proc/stat")),
@@ -63,7 +75,26 @@ impl Watch {
             read: speed(counters.disks.0, before.disks.0),
             written: speed(counters.disks.1, before.disks.1),
             temperature: sensor.as_deref().and_then(degrees),
+            graphics,
         })
+    }
+
+    /// Waits until then, and keeps an eye on the graphics card.
+    fn watch_card(&mut self, end: Instant) -> Option<Load> {
+        let card = self.card.get_or_insert_with(Card::find);
+        let (mut last, mut sum, mut count) = (None, 0.0, 0);
+        loop {
+            if let Some(load) = card.as_mut().and_then(Card::look) {
+                sum += load.busy;
+                count += 1;
+                last = Some(load);
+            }
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return last.map(|load| Load { busy: sum / f64::from(count), ..load });
+            }
+            thread::sleep(if card.is_some() { left.min(AGAIN) } else { left });
+        }
     }
 }
 
@@ -123,7 +154,7 @@ fn find_sensor() -> Option<PathBuf> {
     chip.filter(|path| degrees(path).is_some()).or_else(zone)
 }
 
-fn degrees(path: &Path) -> Option<f64> {
+pub fn degrees(path: &Path) -> Option<f64> {
     let text = fs::read_to_string(path).ok()?;
     let degrees = text.trim().parse::<f64>().ok()? / 1000.0;
     // Sensors that are asleep say zero or nonsense.
@@ -146,7 +177,9 @@ mod tests {
     #[test]
     fn the_second_look_has_an_answer() {
         let mut watch = Watch::default();
-        assert_eq!(watch.look(), None);
-        assert!(watch.look().is_some());
+        assert_eq!(watch.look(Duration::ZERO), None);
+        let start = Instant::now();
+        assert!(watch.look(Duration::from_millis(50)).is_some());
+        assert!(start.elapsed() >= Duration::from_millis(45));
     }
 }

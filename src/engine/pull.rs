@@ -20,6 +20,9 @@ pub struct Commit {
     pub time: i64,
 }
 
+/// More of them fit into no window.
+const RECENT: usize = 20;
+
 /// How the folder compares to the server.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Remote {
@@ -30,8 +33,8 @@ pub struct Remote {
     pub waiting: Vec<Commit>,
     /// Files that were changed here and are in no commit.
     pub changed: usize,
-    /// The last commit that is here.
-    pub last: Option<Commit>,
+    /// The last commits that are here, newest first.
+    pub recent: Vec<Commit>,
 }
 
 impl Remote {
@@ -42,13 +45,14 @@ impl Remote {
         let upstream = format!("origin/{branch}");
         let changed = ask(&["status", "--porcelain"])?.lines().count();
         let format = "--format=%h%x1f%s%x1f%an%x1f%ct";
-        let last = ask(&["log", "--max-count=1", format]).and_then(|line| commit(line.trim()));
+        let log = ask(&["log", &format!("--max-count={RECENT}"), format]).unwrap_or_default();
+        let recent = log.lines().filter_map(commit).collect();
         if branch.is_empty() || ask(&["rev-parse", "--verify", "--quiet", &upstream]).is_none() {
-            return Some(Self { branch, changed, last, ..Self::default() });
+            return Some(Self { branch, changed, recent, ..Self::default() });
         }
         let ahead = ask(&["rev-list", "--count", &format!("{upstream}..HEAD")])?.trim().parse().unwrap_or(0);
         let log = ask(&["log", "--max-count=100", format, &format!("HEAD..{upstream}")])?;
-        Some(Self { branch, ahead, waiting: log.lines().filter_map(commit).collect(), changed, last })
+        Some(Self { branch, ahead, waiting: log.lines().filter_map(commit).collect(), changed, recent })
     }
 
     pub fn is_split(&self) -> bool {
@@ -150,7 +154,9 @@ mod tests {
         fs::write(here.join("two"), "mine\n").unwrap();
 
         let place = Place { folder: here.clone(), host: "x".into() };
-        assert!(Remote::read(&place).unwrap().waiting.is_empty());
+        let remote = Remote::read(&place).unwrap();
+        assert!(remote.waiting.is_empty());
+        assert_eq!(remote.recent.iter().map(|commit| &commit.title[..]).collect::<Vec<_>>(), ["Start"]);
         fetch(&place).unwrap();
         let remote = Remote::read(&place).unwrap();
         assert_eq!((remote.waiting.len(), remote.waiting[0].title.as_str()), (1, "Change one"));
