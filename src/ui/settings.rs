@@ -14,7 +14,7 @@ use super::{
 };
 use crate::{
     NAME, TITLE,
-    config::{Appearance, Corners, Emblem, Programs, Settings, Side, Size, WindowMode},
+    config::{Appearance, Corners, Emblem, Programs, Settings, Side, Size, Style, WindowMode},
     paths,
     theme::{self, Source},
 };
@@ -33,9 +33,9 @@ pub fn fill(app: &Rc<App>, content: &gtk::Box) {
     clear(content);
     let page = column(16.0);
     page.append(&label("Settings", &["title"]));
-    // The sizes balance both columns: look and updates on the left, window and configuration on the right.
+    // The sizes balance both columns: the look on the left, everything else on the right.
     let parts = [
-        (6, look_section(app)),
+        (9, look_section(app)),
         (4, window_section(app)),
         (4, configuration_section(app)),
         (2, updates_section(app)),
@@ -98,7 +98,6 @@ fn samples<T: Copy + PartialEq + 'static>(
 ) -> gtk::Box {
     let row = line(10.0);
     row.set_homogeneous(true);
-    row.add_css_class("setting");
     let mut first: Option<gtk::ToggleButton> = None;
     for (name, value, picture) in list {
         let content = column(8.0);
@@ -143,7 +142,16 @@ fn look_section(app: &Rc<App>) -> gtk::Box {
         logo.set_size_request(-1, px(if super::narrow() { 72.0 } else { 104.0 }));
         (name, emblem, logo.upcast())
     });
-    section.add(&samples(app, logos.into(), ui.logo, |settings, logo| settings.ui.logo = logo));
+    let logos = samples(app, logos.into(), ui.logo, |settings, logo| settings.ui.logo = logo);
+    let styles = [("Console", Style::Console), ("Open", Style::Open)];
+    let styles = styles.map(|(name, style)| (name, style, drawings::style(style).upcast()));
+    let styles = samples(app, styles.into(), ui.style, |settings, style| settings.ui.style = style);
+    for (name, pictures) in [("Style", styles), ("Logo", logos)] {
+        let choice = column(8.0);
+        choice.append(&label(name, &[]));
+        choice.append(&pictures);
+        section.add(&choice);
+    }
 
     let source = app.theme.borrow().source;
     let words = match source {

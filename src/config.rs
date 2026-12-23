@@ -70,6 +70,17 @@ pub enum Emblem {
     Plain,
 }
 
+/// How cards look, and how the Overview is arranged.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Style {
+    /// Frames with the title in their line, and more monospace.
+    #[default]
+    Console,
+    /// Filled cards with the title above, and an Overview without a frame around the logo.
+    Open,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Ui {
@@ -81,6 +92,7 @@ pub struct Ui {
     pub scale: u32,
     pub size: Size,
     pub logo: Emblem,
+    pub style: Style,
 }
 
 /// Where the configuration of the system is. Empty means that the program finds it on its own.

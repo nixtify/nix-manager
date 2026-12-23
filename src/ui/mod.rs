@@ -37,7 +37,7 @@ use signal_hook::{
 
 use crate::{
     ID, NAME,
-    config::{Emblem, Settings, Ui, WindowMode},
+    config::{Emblem, Settings, Style, Ui, WindowMode},
     engine::{explain::Problem, preview::Preview, status, status::Status, store::Kind, switches::Values},
     theme::{self, Palette, Theme},
     util::Cancel,
@@ -77,6 +77,7 @@ pub struct Look {
     pub animations: bool,
     /// What the logo is made of.
     pub emblem: Emblem,
+    pub style: Style,
 }
 
 pub fn look() -> Rc<Look> {
@@ -423,6 +424,7 @@ impl App {
             corners: theme.corners,
             animations: theme.animations,
             emblem: self.settings.borrow().ui.logo,
+            style: self.settings.borrow().ui.style,
         };
         LOOK.set(Some(Rc::new(look)));
         self.provider.load_from_string(&style::sheet(&theme, scale()));
@@ -495,10 +497,17 @@ impl App {
     fn look_changed(self: &Rc<Self>, before: &Ui, after: &Ui) {
         *self.theme.borrow_mut() = Theme::load(after, desktop_is_light());
         self.apply_style();
-        if before.window != after.window || before.scale != after.scale || before.size != after.size {
+        let has_moved = before.side != after.side;
+        if before.window != after.window
+            || before.scale != after.scale
+            || before.size != after.size
+            || (has_moved && self.form() == WindowMode::Panel)
+        {
             self.rebuild();
-        } else if before.side != after.side {
-            if self.form() == WindowMode::Panel { self.rebuild() } else { self.refresh() }
+        } else if has_moved || before.style != after.style {
+            let app = Rc::clone(self);
+            // Later, because the button that asked for this is on the page.
+            glib::idle_add_local_once(move || app.refresh());
         }
     }
 

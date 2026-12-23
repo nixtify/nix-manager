@@ -65,6 +65,10 @@ button .caption {{ color: inherit; opacity: 0.75; }}
 
 .card {{ background: {container}; border: 1px solid {card_border}; border-radius: {r_xl}; padding: {card}; }}
 separator {{ background: {outline}; min-height: 1px; }}
+.card.framed {{ background: {low}; border-color: {frame}; border-radius: {r_md}; padding: {space_l} {card} {card}; }}
+framed > .head {{ padding: 0 {space_m}; }}
+framed > .head > .section, framed > .head > .aside {{ background: {surface}; padding: 0 {space_s}; }}
+framed > .head > .section {{ font-family: monospace; text-transform: lowercase; color: {secondary}; }}
 .card separator {{ margin: {space_s} 0; }}
 
 button {{
@@ -226,6 +230,7 @@ scrolledwindow undershoot, scrolledwindow overshoot {{ background: none; }}
         on_error = p.on_error,
         hover = p.hover,
         on_hover = p.on_hover,
+        frame = p.outline.mix(p.on_surface_variant, 0.25),
         error_tint = p.error.alpha(0.14),
         good_tint = p.tertiary.alpha(0.1),
         body = px(BODY),

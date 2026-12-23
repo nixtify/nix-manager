@@ -13,7 +13,7 @@ use super::{
     words,
 };
 use crate::{
-    config::{Side, WindowMode},
+    config::{Side, Style, WindowMode},
     theme::{Color, Palette},
 };
 
@@ -186,6 +186,98 @@ impl Graph {
             self.area.queue_draw();
         }
     }
+}
+
+/// The arrangement of the Overview in one of the styles, very small.
+pub fn style(style: Style) -> gtk::DrawingArea {
+    let area = gtk::DrawingArea::builder().content_height(px(96.0)).build();
+    area.set_draw_func(move |_, context, width, height| {
+        let look = look();
+        let palette = &look.palette;
+        let height = f64::from(height);
+        let wide = (height * 1.75).min(f64::from(width)).round();
+        let left = ((f64::from(width) - wide) / 2.0).round();
+        let place = |x: f64, y: f64, w: f64, h: f64| {
+            let across = |part: f64| (part * wide).round();
+            let down = |part: f64| (part * height).round();
+            (left + across(x), down(y), across(w), down(h))
+        };
+        let fill = |place, radius: f32, color| {
+            rounded(context, place, f64::from(pxf(radius) * look.corners));
+            paint(context, color, 1.0);
+            let _ = context.fill();
+        };
+        let logo = |x: f64, y: f64, size: f64| {
+            let (x, y, _, size) = place(x, y, 0.0, size);
+            let _ = context.save();
+            context.translate(x, y);
+            super::logo::icon(context, size);
+            paint(context, palette.primary, 1.0);
+            let _ = context.fill();
+            let _ = context.restore();
+        };
+        let words = |x: f64, y: f64, step: f64| {
+            for (line, long) in [0.2, 0.15, 0.22, 0.13].into_iter().enumerate() {
+                let y = y + line as f64 * step;
+                fill(place(x, y, 0.05, 0.035), 1.0, palette.secondary);
+                fill(place(x + 0.08, y, long, 0.035), 1.0, palette.on_surface_variant);
+            }
+        };
+        match style {
+            Style::Console => {
+                let line = f64::from(pxf(1.0)).round().max(1.0);
+                let frame = palette.outline.mix(palette.on_surface_variant, 0.4);
+                for (x, y, w, h) in [
+                    (0.0, 0.03, 0.66, 0.6),
+                    (0.7, 0.03, 0.3, 0.27),
+                    (0.7, 0.36, 0.3, 0.27),
+                    (0.0, 0.7, 0.31, 0.29),
+                    (0.35, 0.7, 0.31, 0.29),
+                    (0.7, 0.7, 0.3, 0.29),
+                ] {
+                    let (x, y, w, h) = place(x, y, w, h);
+                    let half = line / 2.0;
+                    let shape = (x + half, y + half, w - line, h - line);
+                    rounded(context, shape, f64::from(pxf(3.0) * look.corners));
+                    context.set_line_width(line);
+                    paint(context, frame, 1.0);
+                    let _ = context.stroke();
+                    // The title interrupts the line.
+                    let title = f64::from(pxf(4.0)).round();
+                    let (start, long) = (x + title, (w * 0.2).max(title * 3.0).round());
+                    fill((start, y - title / 2.0, long, title), 0.0, palette.surface);
+                    fill(
+                        (start + title / 2.0, y - line / 2.0, long - title, line * 2.0),
+                        0.0,
+                        palette.secondary,
+                    );
+                }
+                logo(0.06, 0.15, 0.38);
+                words(0.33, 0.18, 0.09);
+                for column in 0..6 {
+                    let tall = [0.05, 0.09, 0.07, 0.12, 0.1, 0.14][column];
+                    let x = 0.735 + column as f64 * 0.04;
+                    fill(place(x, 0.25 - tall, 0.025, tall), 1.0, palette.primary);
+                    fill(place(x, 0.58 - tall, 0.025, tall), 1.0, palette.secondary);
+                }
+            }
+            Style::Open => {
+                logo(0.1, 0.04, 0.5);
+                words(0.52, 0.11, 0.11);
+                for part in 0..3 {
+                    let x = part as f64 * 0.345;
+                    fill(place(x, 0.62, 0.31, 0.04), 1.0, palette.surface_highest);
+                    let done = [0.08, 0.14, 0.2][part];
+                    fill(place(x, 0.62, done, 0.04), 1.0, palette.secondary);
+                }
+                for part in 0..4 {
+                    let color = if part == 0 { palette.primary } else { palette.surface_highest };
+                    fill(place(part as f64 * 0.2575, 0.72, 0.2275, 0.27), 3.0, color);
+                }
+            }
+        }
+    });
+    area
 }
 
 /// A small screen that shows where the window is in one of its forms.
