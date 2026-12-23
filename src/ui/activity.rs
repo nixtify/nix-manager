@@ -409,7 +409,15 @@ fn answers(app: &Rc<App>, prepared: &Prepared, is_current: bool) -> gtk::Box {
             let (symbol, text) = if now { ("play", "Switch now") } else { ("power", later) };
             let classes: &[&str] = if is_best { &["primary"] } else { &[] };
             let (switching, wanted) = (Rc::clone(app), prepared.clone());
-            bar.append(&button(symbol, text, classes, move || switching.activate(wanted.clone(), now)));
+            let switch = move || switching.activate(wanted.clone(), now);
+            // Three buttons only fit into a narrow window without their symbols.
+            bar.append(&if super::narrow() {
+                let button = text_button(text, classes, switch);
+                button.add_css_class("tight");
+                button
+            } else {
+                button(symbol, text, classes, switch)
+            });
         }
     }
     bar

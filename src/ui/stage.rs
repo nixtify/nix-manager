@@ -166,7 +166,13 @@ fn note(step: &Step) -> String {
         StepState::Waiting => String::new(),
         StepState::Skipped => "Not needed".into(),
         StepState::Active => time.unwrap_or_default(),
-        StepState::Failed => time.map(|time| format!("Stopped after {time}")).unwrap_or_default(),
+        StepState::Failed => time
+            .map(
+                |time| {
+                    if super::narrow() { format!("After {time}") } else { format!("Stopped after {time}") }
+                },
+            )
+            .unwrap_or_default(),
         StepState::Done => match time {
             Some(time) if !step.result.is_empty() => format!("{}, {time}", step.result),
             Some(time) => time,

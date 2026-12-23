@@ -36,6 +36,7 @@ window.tool.plain {{ background: {surface}; }}
 .dock {{ background: {low}; border-top: 1px solid {outline}; padding: {space_m} {space_l}; }}
 .dock button {{ min-height: {control_l}; padding: 0 {space_l}; }}
 .dock button.primary {{ min-width: {best}; }}
+.dock button.primary.tight {{ min-width: 0; }}
 .status {{ background: {low}; border-top: 1px solid {outline}; padding: {space_m} {space_l}; }}
 
 .brand {{ font-size: {header}; font-weight: 700; }}
