@@ -9,9 +9,9 @@ use super::{
     explain::Problem,
     generations::{self, Generation},
     live::{ItemKind, ItemState, Live},
-    nixlog::Reader,
+    nixlog::{self, Reader},
     run,
-    store::{Graph, Set},
+    store::{self, Graph, Set},
 };
 use crate::util::Cancel;
 
@@ -195,6 +195,10 @@ pub fn collect(expected: u64, live: &Live, cancel: &Cancel) -> Result<u64> {
     let before = disk();
     // The disk itself only notices much later that something is gone.
     let store = Graph::everything().ok();
+    if let Some(store) = &store {
+        live.result(format!("{} parts in the store", nixlog::figure(store.len())));
+        live.line("In the store", format!("{} parts", nixlog::figure(store.len())));
+    }
     let mut gone = 0;
     let mut command = run::nix(&["store", "gc", "--log-format", "internal-json"]);
     run::clean(&mut command);
@@ -223,12 +227,19 @@ pub fn collect(expected: u64, live: &Live, cancel: &Cancel) -> Result<u64> {
             drop(live);
             shown.line(name.trim(), "");
         } else {
+            if line.contains("determining live/dead paths") {
+                live.line("Everything that is in use", "found");
+                live.now("Following everything that is still needed");
+            }
             freed = freed.or_else(|| freed_bytes(line));
             reader.line(line);
         }
     })?;
     if !outcome.is_ok() {
         return Err(std::mem::take(&mut reader.failure).explain().into());
+    }
+    if count > 0 {
+        live.result(format!("{} parts", nixlog::figure(count as usize)));
     }
     let measured = disk().zip(before).map(|(now, before)| now.left.saturating_sub(before.left));
     Ok(freed.or_else(|| freed_bytes(&outcome.stdout)).or(measured).unwrap_or_default())
@@ -262,6 +273,13 @@ pub fn optimise(live: &Live, cancel: &Cancel) -> Result<u64> {
             let mut live = live.lock();
             live.fraction = (all > 0).then(|| done as f64 / all as f64);
             live.counted = (done as usize, all as usize);
+        } else if let Some(size) = nixlog::linked(line) {
+            live.lock().received += size;
+        } else if let Some(path) =
+            line.split_once("optimising path '").and_then(|(_, rest)| rest.split('\'').next())
+        {
+            let (name, version) = store::split_name(path);
+            live.line(name, version);
         }
         reader.line(line);
     })?;

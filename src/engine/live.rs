@@ -27,6 +27,8 @@ pub struct Step {
     pub result: String,
     /// What it did, one line for each, the newest last.
     pub lines: Vec<Line>,
+    /// How many lines there were so far, with those that are gone already.
+    pub told: usize,
 }
 
 /// Something that a step has done or is about to do.
@@ -34,6 +36,31 @@ pub struct Step {
 pub struct Line {
     pub name: String,
     pub detail: String,
+    /// What is being done with it, for things that take a while.
+    pub doing: Doing,
+}
+
+/// What happens to a source before Nix can read it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Doing {
+    #[default]
+    Nothing,
+    Downloading,
+    Unpacking,
+    Copying,
+    Done,
+}
+
+impl Doing {
+    fn fraction(self) -> f64 {
+        match self {
+            Self::Nothing => 0.0,
+            Self::Downloading => 0.1,
+            Self::Unpacking => 0.35,
+            Self::Copying => 0.7,
+            Self::Done => 1.0,
+        }
+    }
 }
 
 impl Step {
@@ -111,7 +138,11 @@ pub struct State {
     speeds: VecDeque<(Instant, u64)>,
     /// Bytes per second over the last minutes, one number for each beat of `RATE`.
     pub rates: Vec<f64>,
+    /// The highest of them.
+    pub fastest: f64,
     rated: Option<(Instant, u64)>,
+    /// When the first and the last bytes arrived.
+    arrived: Option<(Instant, Instant)>,
     /// Files or packages that were looked at, and about how many there are.
     pub counted: (usize, usize),
     /// Whether "Stop" would be a bad idea.
@@ -141,9 +172,15 @@ impl Live {
                 took: None,
                 result: String::new(),
                 lines: Vec::new(),
+                told: 0,
             })
             .collect();
         Self(Arc::new(Mutex::new(State { steps, ..State::default() })))
+    }
+
+    /// Whether both belong to the same job.
+    pub fn is(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
     }
 
     pub fn lock(&self) -> MutexGuard<'_, State> {
@@ -166,16 +203,25 @@ impl Live {
         state.now = now.into();
         state.fraction = None;
         state.counted = (0, 0);
+        // Every step loads something of its own.
+        (state.received, state.rated, state.arrived) = (0, None, None);
+        state.speeds.clear();
     }
 
     /// Adds a line to what the current step has done.
     pub fn line(&self, name: impl Into<String>, detail: impl Into<String>) {
+        self.lock().line(Line { name: name.into(), detail: detail.into(), ..Line::default() });
+    }
+
+    /// Says what happens to a source. One that nobody has named before gets a line of its own.
+    pub fn source(&self, name: &str, revision: &str, doing: Doing) {
         let mut state = self.lock();
-        if let Some(step) = state.steps.iter_mut().find(|step| step.state == StepState::Active) {
-            if step.lines.len() == LINES {
-                step.lines.remove(0);
-            }
-            step.lines.push(Line { name: name.into(), detail: detail.into() });
+        let Some(step) = state.steps.iter_mut().find(|step| step.state == StepState::Active) else { return };
+        let is_it =
+            |line: &&mut Line| line.name == name || (!revision.is_empty() && line.detail.ends_with(revision));
+        match step.lines.iter_mut().find(is_it) {
+            Some(line) => line.doing = doing,
+            None => state.line(Line { name: name.into(), detail: revision.into(), doing }),
         }
     }
 
@@ -199,8 +245,14 @@ impl Live {
     pub fn finish(&self, is_ok: bool) {
         let mut state = self.lock();
         state.end_step(if is_ok { StepState::Done } else { StepState::Failed });
+        // Whatever was in the middle of something will never be done.
+        for item in state.items.iter_mut().filter(|item| !is_ok && item.state == ItemState::Active) {
+            item.state = ItemState::Waiting;
+        }
         state.fraction = None;
         state.is_critical = false;
+        state.speeds.clear();
+        state.rates.push(0.0);
     }
 }
 
@@ -209,6 +261,16 @@ impl State {
         if let Some(step) = self.steps.iter_mut().find(|step| step.state == StepState::Active) {
             step.state = end;
             step.took = step.started.map(|start| start.elapsed());
+        }
+    }
+
+    fn line(&mut self, line: Line) {
+        if let Some(step) = self.steps.iter_mut().find(|step| step.state == StepState::Active) {
+            if step.lines.len() == LINES {
+                step.lines.remove(0);
+            }
+            step.lines.push(line);
+            step.told += 1;
         }
     }
 
@@ -258,6 +320,9 @@ impl State {
     /// Writes down how much has arrived, to know how fast it is.
     pub fn receive(&mut self, total: u64) {
         let now = Instant::now();
+        if total > self.received {
+            self.arrived = Some((self.arrived.map_or(now, |(first, _)| first), now));
+        }
         self.received = total;
         if self.speeds.back().is_none_or(|(time, _)| now - *time > Duration::from_millis(250)) {
             self.speeds.push_back((now, total));
@@ -276,7 +341,9 @@ impl State {
             if self.rates.len() == RATES {
                 self.rates.remove(0);
             }
-            self.rates.push(self.received.saturating_sub(before) as f64 / passed.as_secs_f64());
+            let rate = self.received.saturating_sub(before) as f64 / passed.as_secs_f64();
+            self.rates.push(rate);
+            self.fastest = self.fastest.max(rate);
             self.rated = Some((now, self.received));
         }
     }
@@ -288,9 +355,16 @@ impl State {
         (seconds > 0.7).then(|| self.received.saturating_sub(*before) as f64 / seconds)
     }
 
+    /// Bytes per second from the first to the last one that arrived.
+    pub fn average(&self) -> Option<f64> {
+        let (first, last) = self.arrived?;
+        let seconds = (last - first).as_secs_f64();
+        (seconds > 0.3).then(|| self.received as f64 / seconds)
+    }
+
     /// How much of the whole job is done. Steps count the same, except for the one with the tiles.
     pub fn progress(&self) -> f64 {
-        let weight = |step: &Step| if step.name == "Download and build" { 6.0 } else { 1.0 };
+        let weight = |step: &Step| if step.name == super::prepare::BUILD { 6.0 } else { 1.0 };
         let all: f64 = self.steps.iter().map(weight).sum();
         let done: f64 = self
             .steps
@@ -305,10 +379,27 @@ impl State {
     }
 
     pub fn step_fraction(&self) -> Option<f64> {
-        if self.fraction.is_some() || self.items.is_empty() {
+        if let Some(step) = self.active_step().filter(|step| step.name == super::prepare::LOOK_UP) {
+            // How large a source is, nobody knows before it is here. The way it takes is always the same.
+            let done: f64 = step.lines.iter().map(|line| line.doing.fraction()).sum();
+            return (done > 0.0).then(|| done / step.lines.len() as f64);
+        }
+        // Before the build, the items are only a plan.
+        let is_building = self.active_step().is_none_or(|step| step.name == super::prepare::BUILD);
+        if self.fraction.is_some() || self.items.is_empty() || !is_building {
             return self.fraction;
         }
-        Some(self.items.iter().map(Item::fraction).sum::<f64>() / self.items.len() as f64)
+        let part = |kind: ItemKind| -> f64 {
+            self.items.iter().filter(|item| item.kind == kind).map(Item::fraction).sum()
+        };
+        let mut downloads = part(ItemKind::Download);
+        if self.to_receive > 0 {
+            // Bytes are the better measure, because one package can be as large as a hundred others.
+            let share = (self.received as f64 / self.to_receive as f64).min(1.0);
+            downloads = share * self.count(ItemKind::Download).1 as f64;
+        }
+        let rest = part(ItemKind::Build) + part(ItemKind::Delete);
+        Some(((downloads + rest) / self.items.len() as f64).min(0.99))
     }
 }
 

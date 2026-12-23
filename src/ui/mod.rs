@@ -12,9 +12,11 @@ mod overview;
 mod programs;
 mod settings;
 mod sheets;
+mod stage;
 mod storage;
 mod style;
 mod system;
+mod ticker;
 mod updates;
 mod verses;
 mod widgets;
@@ -161,6 +163,12 @@ pub struct Notice {
     pub bad: bool,
 }
 
+impl<T: Into<String>> From<T> for Notice {
+    fn from(text: T) -> Self {
+        Self { text: text.into(), bad: false }
+    }
+}
+
 /// What somebody has chosen and not used yet. It stays while the window is closed for a moment.
 #[derive(Default)]
 struct Choices {
@@ -209,6 +217,8 @@ pub struct App {
     notice: RefCell<Option<Notice>>,
     view: RefCell<Option<window::View>>,
     activity: RefCell<Option<activity::Parts>>,
+    /// The new system that has already come in on its page.
+    presented: Cell<i64>,
     search: OnceCell<programs::Search>,
     page: Cell<Page>,
     monitors: RefCell<Vec<gio::FileMonitor>>,
@@ -302,6 +312,7 @@ impl App {
             notice: RefCell::new(problem.map(|text| Notice { text, bad: true })),
             view: RefCell::default(),
             activity: RefCell::default(),
+            presented: Cell::default(),
             search: OnceCell::new(),
             page: Cell::new(Page::ALL[0]),
             monitors: RefCell::default(),

@@ -70,6 +70,8 @@ pub struct Prepared {
     pub updated: Vec<String>,
     pub switches: Values,
     pub changes: Changes,
+    /// What somebody should know about how it was built.
+    pub warnings: Vec<String>,
     /// The kernel or something else that only a restart can replace is new.
     pub needs_restart: bool,
     /// The same system that is running already.
@@ -141,6 +143,7 @@ pub fn work_out(
         format!("{:016x}", hasher.finish())
     };
     live.step(WORK_OUT, "Working out the new system");
+    live.result("Known already");
     let known: Option<Worked> = place::recall(&worked_file(&key));
     let mut worked = match known.filter(|worked| Path::new(&worked.recipe).exists()) {
         Some(worked) => worked,
@@ -156,7 +159,7 @@ pub fn work_out(
             let recipe = nixlog::follow(command, cancel, &mut reader);
             let _ = fs::remove_file(&lock_file);
             let recipe = recipe?;
-            live.result(format!("{} files", reader.files));
+            live.result(format!("{} files", nixlog::figure(reader.files)));
             // Without new files there was an old answer, and that says nothing about how long it takes.
             if reader.files > 500 {
                 let _ = place::remember(&counted, &reader.files);
@@ -168,6 +171,7 @@ pub fn work_out(
         bail!("Nix did not say how to build the system");
     }
     // What is in the store can have changed since, so this is asked every time. It is quick.
+    live.now("Finding out what is missing");
     let plan = dry_run(&worked.recipe, live, cancel, shows_tiles)?;
     (worked.builds, worked.fetches) = (plan.builds, plan.fetches);
     (worked.download, worked.unpacked) = (plan.download, plan.unpacked);
@@ -205,12 +209,11 @@ fn forget_worked() {
 pub fn prepare(order: &Order, live: &Live, cancel: &Cancel) -> Result<Prepared> {
     live.step(LOOK_UP, "Looking at the configuration");
     order.place.check_conflicts()?;
-    for file in order.place.unknown_files().iter().take(3) {
-        live.tell("alert", format!("{file} is not in Git, so Nix does not see it"), true);
-    }
     let edit =
         if order.switches.is_empty() { None } else { Some(Edit::make(&order.place, &order.switches)?) };
-    let result = build(order, edit.clone(), live, cancel);
+    let missing = order.place.unknown_files();
+    let warnings = missing.iter().take(3).map(|file| format!("{file} is not in Git, so Nix does not see it"));
+    let result = build(order, edit.clone(), warnings.collect(), live, cancel);
     if result.is_err()
         && let Some(edit) = edit
     {
@@ -219,7 +222,13 @@ pub fn prepare(order: &Order, live: &Live, cancel: &Cancel) -> Result<Prepared> 
     result
 }
 
-fn build(order: &Order, edit: Option<Edit>, live: &Live, cancel: &Cancel) -> Result<Prepared> {
+fn build(
+    order: &Order,
+    edit: Option<Edit>,
+    warnings: Vec<String>,
+    live: &Live,
+    cancel: &Cancel,
+) -> Result<Prepared> {
     let place = &order.place;
     let fingerprint = place.fingerprint();
     let lock_before = fs::read_to_string(place.lock()).unwrap_or_default();
@@ -229,7 +238,8 @@ fn build(order: &Order, edit: Option<Edit>, live: &Live, cancel: &Cancel) -> Res
         for (name, revision) in &order.updates {
             let old = inputs.iter().find(|input| input.name == *name).map(|input| input.revision.clone());
             let short = |text: &str| text.get(..7).unwrap_or(text).to_string();
-            live.line(name, format!("{} → {}", short(&old.unwrap_or_default()), short(revision)));
+            // The arrow stands in one column, also below a source that had no revision.
+            live.line(name, format!("{:>7} → {}", short(&old.unwrap_or_default()), short(revision)));
         }
     }
     let (worked, lock_after) = work_out(place, &order.updates, live, cancel, true)?;
@@ -245,21 +255,25 @@ fn build(order: &Order, edit: Option<Edit>, live: &Live, cancel: &Cancel) -> Res
     live.result(match count {
         0 => "Everything was there".into(),
         1 => "1 package".into(),
-        _ => format!("{count} packages"),
+        _ => format!("{} packages", nixlog::figure(count)),
     });
     let system = store::target(&link).context("The new system is missing")?;
 
     live.step(COMPARE, "Comparing it with the running system");
     let running = store::target(generations::RUNNING).unwrap_or_default();
+    for (name, path) in [("Running", &running), ("New", &system)] {
+        live.line(name, store::split_name(path).1);
+    }
     let changes = if running.is_empty() || running == system {
         Changes::default()
     } else {
         store::compare(&running, &system).unwrap_or_default()
     };
-    live.result(match changes.list.len() {
+    let is_new = |change: &&store::Change| change.kind != store::Kind::Rebuilt;
+    live.result(match changes.list.iter().filter(is_new).count() {
         0 => "Nothing new".into(),
         1 => "1 change".into(),
-        count => format!("{count} changes"),
+        count => format!("{} changes", nixlog::figure(count)),
     });
     let is_same = running == system
         && store::target(Path::new(generations::PROFILES).join("system")).as_ref() == Some(&system);
@@ -273,6 +287,7 @@ fn build(order: &Order, edit: Option<Edit>, live: &Live, cancel: &Cancel) -> Res
         updated: order.updates.keys().cloned().collect(),
         switches: order.switches.clone(),
         changes,
+        warnings,
         lock_before,
         lock_after,
         edit,
@@ -302,6 +317,18 @@ impl Prepared {
 
     fn place(&self) -> Place {
         Place { folder: self.folder.clone(), host: self.host.clone() }
+    }
+
+    /// The sources that are new in it: name, and the revision before and after.
+    pub fn sources(&self) -> Vec<(String, String, String)> {
+        let read = |text: &str| lock::parse(text).unwrap_or_default();
+        let (before, after) = (read(&self.lock_before), read(&self.lock_after));
+        let revision = |inputs: &[lock::Input], name: &str| {
+            let input = inputs.iter().find(|input| input.name == name);
+            input.map(|input| input.revision.clone()).unwrap_or_default()
+        };
+        let with_revisions = |name: &String| (name.clone(), revision(&before, name), revision(&after, name));
+        self.updated.iter().map(with_revisions).collect()
     }
 
     /// Whether the configuration is still the one this was built from.

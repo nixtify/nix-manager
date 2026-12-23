@@ -192,7 +192,7 @@ button.tile:hover .caption, button.tile:hover .bad, button.tile:hover .accent {{
 
 .activity {{ color: {primary}; }}
 .lane progressbar > trough, .lane progressbar > trough > progress {{ min-height: {hair}; border-radius: {bar_radius}; }}
-.lane.build progressbar > trough > progress {{ background: {tertiary}; }}
+.percent {{ font-size: {percent}; font-weight: 800; font-variant-numeric: tabular-nums; }}
 
 spinner {{ color: {primary}; min-width: {thumb}; min-height: {thumb}; -gtk-icon-size: {thumb}; }}
 
@@ -226,6 +226,7 @@ scrolledwindow undershoot, scrolledwindow overshoot {{ background: none; }}
         header = px(20.0),
         display = px(26.0),
         huge = px(38.0),
+        percent = px(52.0),
         best = px(132.0),
         hair = px(4.0),
         space_xs = px(4.0),

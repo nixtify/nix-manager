@@ -12,19 +12,22 @@ use serde::Deserialize;
 
 use super::{
     explain::{self, Failure},
-    live::{ItemKind, ItemState, Live},
+    live::{Doing, ItemKind, ItemState, Live},
     run, store,
 };
 use crate::util::Cancel;
 
 /// Numbers that Nix gives to kinds of work and to news about them.
 mod number {
+    /// Only has a text that says what it is.
+    pub const UNKNOWN: u32 = 0;
     pub const COPY_PATH: u32 = 100;
     pub const FILE_TRANSFER: u32 = 101;
     pub const BUILD: u32 = 105;
     pub const OPTIMISE: u32 = 106;
     pub const SUBSTITUTE: u32 = 108;
     pub const FETCH_TREE: u32 = 112;
+    pub const FILE_LINKED: u32 = 100;
     pub const LOG_LINE: u32 = 101;
     pub const PHASE: u32 = 104;
     pub const PROGRESS: u32 = 105;
@@ -76,7 +79,8 @@ enum Work {
     Path(String),
     Build(String, VecDeque<String>),
     Transfer(u64),
-    Source,
+    /// A source with its revision, and what comes after this.
+    Source(String, String, Doing),
     Other,
 }
 
@@ -170,11 +174,15 @@ impl Reader {
                 Work::Build(first.to_string(), VecDeque::new())
             }
             number::FILE_TRANSFER => Work::Transfer(0),
-            number::FETCH_TREE => {
-                let text = source(&line.text);
-                self.live.line(text.clone(), "");
-                self.live.now(format!("Getting {text}"));
-                Work::Source
+            number::FETCH_TREE | number::UNKNOWN => {
+                let Some((doing, next)) = doing(&line.text) else { return };
+                let (name, revision) = source(&line.text);
+                self.live.source(&name, &revision, doing);
+                self.live.now(match doing {
+                    Doing::Copying => format!("Copying {name} into the store"),
+                    _ => format!("Getting {name}"),
+                });
+                Work::Source(name, revision, next)
             }
             number::OPTIMISE => Work::Other,
             _ => return,
@@ -220,6 +228,16 @@ impl Reader {
     fn stop(&mut self, id: u64) {
         match self.works.remove(&id) {
             Some(Work::Path(path)) => self.end(&path, ItemKind::Download),
+            Some(Work::Source(name, revision, next)) => self.live.source(&name, &revision, next),
+            // The archive of a source is here. What takes long comes now.
+            Some(Work::Transfer(_)) => {
+                for work in self.works.values() {
+                    if let Work::Source(name, revision, Doing::Unpacking) = work {
+                        self.live.source(name, revision, Doing::Unpacking);
+                        self.live.now(format!("Unpacking {name}"));
+                    }
+                }
+            }
             Some(Work::Build(path, tail)) => {
                 self.failure.remember_build(&path, tail.into());
                 self.end(&path, ItemKind::Build);
@@ -333,18 +351,32 @@ fn phase(name: &str) -> &'static str {
     }
 }
 
-/// "fetching github input 'github:NixOS/nixpkgs/…'"
-fn source(text: &str) -> String {
+/// What Nix does with a source, and what comes after that. Copies of single files are not worth a word.
+fn doing(text: &str) -> Option<(Doing, Doing)> {
+    if text.starts_with("fetching") || (text.starts_with("unpacking") && text.ends_with("Git cache")) {
+        Some((Doing::Downloading, Doing::Unpacking))
+    } else if text.starts_with("copying '«") && text.ends_with("»/' to the store") {
+        Some((Doing::Copying, Doing::Done))
+    } else {
+        None
+    }
+}
+
+/// "unpacking 'github:NixOS/nixpkgs/23bf…' into the Git cache", as a name and a revision.
+fn source(text: &str) -> (String, String) {
     let name = text.split('\'').nth(1).unwrap_or_default();
+    let name = name.trim_start_matches('«').split(['»', '?']).next().unwrap_or_default();
     let name = name.split_once(':').map_or(name, |(_, rest)| rest).trim_start_matches("https://");
-    let short: Vec<&str> = name.split(['/', '?']).take(2).collect();
-    if short.concat().is_empty() { "a source".into() } else { short.join("/") }
+    let is_revision = |part: &&str| part.len() == 40 && part.bytes().all(|byte| byte.is_ascii_hexdigit());
+    let revision = name.split('/').find(is_revision).map(|part| part[..7].to_string()).unwrap_or_default();
+    let short: Vec<&str> = name.split('/').take(2).collect();
+    (if short.concat().is_empty() { "a source".into() } else { short.join("/") }, revision)
 }
 
 /// The part of a path that people know: without the store, or without the folder of the configuration.
 fn short_path(path: &str) -> String {
     let inside = path.strip_prefix(store::STORE).and_then(|rest| rest.split_once('/'));
-    let path = inside.map_or(path, |(_, rest)| rest);
+    let path = inside.or_else(|| path.split_once("»/")).map_or(path, |(_, rest)| rest);
     path.trim_end_matches("/default.nix").to_string()
 }
 
@@ -356,6 +388,27 @@ pub fn duration(time: Duration) -> String {
         60..3600 => format!("{} min {:02} s", seconds / 60, seconds % 60),
         _ => format!("{} h {:02} min", seconds / 3600, seconds % 3600 / 60),
     }
+}
+
+/// "12,040", because long numbers are hard to read.
+pub fn figure(value: usize) -> String {
+    let digits = value.to_string();
+    let mut text = String::new();
+    for (at, digit) in digits.chars().enumerate() {
+        if at > 0 && (digits.len() - at).is_multiple_of(3) {
+            text.push(',');
+        }
+        text.push(digit);
+    }
+    text
+}
+
+/// Size of a file that Nix has just replaced by a link.
+pub fn linked(line: &str) -> Option<u64> {
+    let line: Line = serde_json::from_str(line.strip_prefix("@nix ")?).ok()?;
+    (line.action == "result" && line.kind == number::FILE_LINKED)
+        .then(|| line.fields.first())?
+        .map(Field::number)
 }
 
 #[cfg(test)]
@@ -403,8 +456,21 @@ mod tests {
 
     #[test]
     fn words_for_people() {
-        assert_eq!(source("fetching github input 'github:NixOS/nixpkgs/23bf'"), "NixOS/nixpkgs");
-        assert_eq!(source("fetching"), "a source");
+        let revision = "23bf3288d87fd6d46b0f2ef6e7050b770839f5d6";
+        let known = ("NixOS/nixpkgs".to_string(), "23bf328".to_string());
+        let unpacking = format!("unpacking 'github:NixOS/nixpkgs/{revision}' into the Git cache");
+        let copying =
+            format!("copying '«github:NixOS/nixpkgs/{revision}?narHash=sha256-Nx%3D»/' to the store");
+        assert_eq!((source(&unpacking), source(&copying)), (known.clone(), known));
+        assert_eq!(source("fetching"), ("a source".into(), String::new()));
+        assert_eq!(doing(&unpacking), Some((Doing::Downloading, Doing::Unpacking)));
+        assert_eq!(doing(&copying), Some((Doing::Copying, Doing::Done)));
+        assert_eq!(doing("copying '«github:NixOS/nixpkgs»/pkgs/a.sh' to the store"), None);
+        let inside = "«github:NixOS/nixpkgs/23bf?narHash=sha256-Nx»/nixos/modules/misc/default.nix";
+        assert_eq!(short_path(inside), "nixos/modules/misc");
+        assert_eq!([7, 412, 1204, 5_430_000].map(figure), ["7", "412", "1,204", "5,430,000"]);
+        assert_eq!(linked(r#"@nix {"action":"result","fields":[4096,8],"id":1,"type":100}"#), Some(4096));
+        assert_eq!(linked(r#"@nix {"action":"result","fields":[4096,8],"id":1,"type":105}"#), None);
         assert_eq!(short_path("/nix/store/6wh9f09qafcnym5jy5r2jj7a2qp6yg1h-source/lib/default.nix"), "lib");
         assert_eq!(duration(Duration::from_secs(200)), "3 min 20 s");
         assert_eq!(phase("strangePhase"), "Finishing");
