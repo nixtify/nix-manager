@@ -124,7 +124,7 @@ fn draft(app: &Rc<App>, catalog: &Catalog) {
         (format!("{} not built yet", count(pending)), "Already saved in features.nix".to_string())
     } else {
         let names: Vec<String> =
-            draft.iter().map(|(key, value)| format!("{} {}", self::title(key), value.text())).collect();
+            draft.iter().map(|(key, value)| format!("{}: {}", self::title(key), value.text())).collect();
         let when = match effect {
             Effect::Now => "",
             Effect::Relogin => ". Needs a new login",
