@@ -103,8 +103,13 @@ pub fn older_than(generations: &[Generation], keep: usize) -> BTreeSet<u32> {
 }
 
 /// What each generation changed, given as its number, the system before and its own. `tell` gets one answer after the
-/// other and says whether anybody still wants the next one. Systems never change, so the answers are kept.
-pub fn compare(pairs: &[(u32, String, String)], mut tell: impl FnMut(u32, Result<Changes>) -> bool) {
+/// other and says whether anybody still wants the next one. Systems never change, so answers are kept, as long as they are
+/// about one of `all`.
+pub fn compare(
+    pairs: &[(u32, String, String)],
+    all: &[(u32, String, String)],
+    mut tell: impl FnMut(u32, Result<Changes>) -> bool,
+) {
     let file = place::cache("changes.json");
     let mut known: BTreeMap<String, Changes> = place::recall(&file).unwrap_or_default();
     let key = |before: &str, after: &str| {
@@ -127,7 +132,7 @@ pub fn compare(pairs: &[(u32, String, String)], mut tell: impl FnMut(u32, Result
         }
     }
     if is_new {
-        let wanted: BTreeSet<String> = pairs.iter().map(|(_, before, after)| key(before, after)).collect();
+        let wanted: BTreeSet<String> = all.iter().map(|(_, before, after)| key(before, after)).collect();
         known.retain(|key, _| wanted.contains(key));
         let _ = place::remember(&file, &known);
     }

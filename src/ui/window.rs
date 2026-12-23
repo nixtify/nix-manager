@@ -287,11 +287,12 @@ impl App {
         let compact = inner < COMPACT * wanted;
         set_compact(&view.navigation, compact);
         let narrow = inner - (sidebar_width(compact) as f32) < NARROW * wanted;
-        if super::NARROW.replace(narrow) != narrow {
+        let is_other = super::NARROW.replace(narrow) != narrow;
+        if is_other {
             set_narrow(view.stack.upcast_ref(), narrow);
         }
         let wide = inner - (sidebar_width(compact) as f32) > WIDE * wanted;
-        if super::WIDE.replace(wide) != wide {
+        if super::WIDE.replace(wide) != wide || is_other {
             // Later, because this runs while the window is being laid out.
             let app = Rc::clone(self);
             glib::idle_add_local_once(move || app.refresh());

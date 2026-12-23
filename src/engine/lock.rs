@@ -145,7 +145,8 @@ impl Origin {
         };
         // Both become a part of an address.
         let is_name = |text: &str| {
-            !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
+            !text.is_empty()
+                && text.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
         };
         (is_name(owner) && is_name(repo)).then_some((owner, repo))
     }

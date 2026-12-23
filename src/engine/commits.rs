@@ -102,7 +102,9 @@ fn ask(url: &str) -> Result<Answer> {
         let words = error.to_string();
         let is = |code: &str| words.contains(&format!("error: {code}"));
         if is("403") || is("429") {
-            anyhow::anyhow!("GitHub answers sixty questions in an hour, and these are used up. Try it again later")
+            anyhow::anyhow!(
+                "GitHub answers sixty questions in an hour, and these are used up. Try it again later"
+            )
         } else if is("404") {
             anyhow::anyhow!("GitHub does not show this source to everybody")
         } else {

@@ -172,6 +172,25 @@ flowbox, flowboxchild {{ padding: 0; margin: 0; background: transparent; }}
 .filters button:hover {{ background: {hover}; color: {on_hover}; }}
 .filters button:checked {{ background: {container}; border-color: {outline}; }}
 .filters button.all:checked {{ color: {on_surface}; }}
+/* Lists of changes, sources and generations. */
+.diff label {{ min-height: 0; }}
+.diff .new {{ color: {tertiary}; }}
+.diff .old {{ color: {error}; }}
+.seek {{ color: {variant}; padding: 0 {space_s} {space_xs} {space_s}; }}
+.seek entry, .seek entry:hover, .seek entry:focus-within {{ background: transparent; border-color: transparent; padding: 0; min-height: {row}; }}
+.seek:focus-within {{ color: {primary}; }}
+framed > .head > dropdown.aside {{ padding: 0; }}
+dropdown.aside > button {{ background: transparent; border-color: transparent; min-height: {row}; padding: 0 {space_xs}; font-size: {caption}; }}
+dropdown.aside > button:hover {{ background: {hover}; color: {on_hover}; }}
+dropdown.aside > button:checked:not(:hover) {{ color: {on_surface}; }}
+button.small {{ min-height: {row}; padding: 0 {space_s}; font-size: {caption}; }}
+.inside {{ padding: {space_xs} 0 {space_m} 0; }}
+.moment {{ border-radius: {r_md}; padding: 0 {space_s} 0 0; }}
+.moment:hover, .moment.opened {{ background: {surface}; }}
+.moment checkbutton {{ opacity: 0.6; }}
+checkbutton.mark > check {{ margin: 0; }}
+.moment:hover checkbutton, .moment checkbutton:checked, .moment checkbutton:focus-within, .marking checkbutton {{ opacity: 1; }}
+.leaving label {{ color: {variant}; }}
 .mono {{ font-family: monospace; font-size: {caption}; }}
 .excerpt {{ font-family: monospace; font-size: {caption}; color: {variant}; }}
 .empty {{ padding: {space_xl} 0; color: {variant}; }}

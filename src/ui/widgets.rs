@@ -455,17 +455,21 @@ pub fn sides(spacing: f32) -> gtk::Box {
 
 /// Something narrow beside something wide, or above it where there is no room for both.
 pub fn split(narrow: &impl IsA<gtk::Widget>, wide: &impl IsA<gtk::Widget>, width: f32) -> gtk::Box {
-    let is_wide = crate::ui::wide();
-    let both = if is_wide { line(20.0) } else { column(16.0) };
-    if is_wide {
-        narrow.set_size_request(px(width), -1);
-        narrow.set_hexpand(false);
-        narrow.set_valign(Align::Start);
-        wide.set_valign(Align::Start);
-    }
+    let both = column(16.0);
     wide.set_hexpand(true);
-    both.append(narrow);
-    both.append(wide);
+    if !crate::ui::wide() {
+        both.append(narrow);
+        both.append(wide);
+        return both;
+    }
+    // In shares of the page. In a box, a long text would ask for more room than its part should have, and get it.
+    let grid = gtk::Grid::builder().column_homogeneous(true).column_spacing(px(20.0)).build();
+    let share = (width / 110.0).round().clamp(1.0, 10.0) as i32;
+    narrow.set_valign(Align::Start);
+    wide.set_valign(Align::Start);
+    grid.attach(narrow, 0, 0, share, 1);
+    grid.attach(wide, share, 0, 11 - share, 1);
+    both.append(&grid);
     both
 }
 

@@ -67,6 +67,12 @@ pub fn date(time: i64) -> String {
     glib::DateTime::from_unix_local(time).and_then(format).map(|text| text.to_string()).unwrap_or_default()
 }
 
+/// "16 Dec, 14:05", or only "16 Dec", for places with little room.
+pub fn short_date(time: i64, has_time: bool) -> String {
+    let format = |date: glib::DateTime| date.format(if has_time { "%-d %b, %H:%M" } else { "%-d %b" });
+    glib::DateTime::from_unix_local(time).and_then(format).map(|text| text.to_string()).unwrap_or_default()
+}
+
 /// The first letters of a revision, which are enough to tell it apart.
 pub fn short(revision: &str) -> &str {
     revision.get(..7).unwrap_or(revision)
