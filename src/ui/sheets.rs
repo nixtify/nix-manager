@@ -69,7 +69,7 @@ fn splash(app: &Rc<App>, theme: &str) {
     waiting.set_halign(gtk::Align::Center);
     waiting.set_vexpand(true);
     waiting.append(&spinner());
-    waiting.append(&label("Drawing it", &["dim"]));
+    waiting.append(&label("Drawing the picture", &["dim"]));
     room.append(&waiting);
     sheet.append(&room);
     let row = line(8.0);
@@ -100,7 +100,7 @@ fn splash(app: &Rc<App>, theme: &str) {
                     room.append(&picture);
                 }
                 Err(error) => {
-                    let text = paragraph(&format!("There is no picture of it: {error}"), &["dim"]);
+                    let text = paragraph(&format!("No preview: {error}"), &["dim"]);
                     text.set_vexpand(true);
                     room.append(&text);
                 }

@@ -37,8 +37,8 @@ use signal_hook::{
 
 use crate::{
     ID, NAME,
-    config::{Emblem, Settings, Ui},
-    engine::{explain::Problem, preview::Preview, store::Kind, switches::Values},
+    config::{Emblem, Settings, Ui, WindowMode},
+    engine::{explain::Problem, preview::Preview, status, status::Status, store::Kind, switches::Values},
     theme::{self, Palette, Theme},
     util::Cancel,
 };
@@ -91,9 +91,9 @@ pub enum Page {
     Storage,
     Programs,
     System,
-    Settings,
     /// Only there while something is going on, or waits for an answer.
     Activity,
+    Settings,
 }
 
 impl Page {
@@ -104,9 +104,14 @@ impl Page {
         Self::Storage,
         Self::Programs,
         Self::System,
-        Self::Settings,
         Self::Activity,
+        Self::Settings,
     ];
+
+    /// These two stand at the end of the navigation, so that nothing else moves when one comes and goes.
+    fn is_last(self) -> bool {
+        matches!(self, Self::Activity | Self::Settings)
+    }
 
     fn named(word: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|page| page.name().eq_ignore_ascii_case(word))
@@ -207,6 +212,8 @@ pub struct App {
     again: RefCell<Option<jobs::Again>>,
     notice: RefCell<Option<Notice>>,
     view: RefCell<Option<window::View>>,
+    /// The form that somebody asked for when starting the program. It wins over the settings until the window closes.
+    wanted: Cell<Option<WindowMode>>,
     activity: RefCell<Option<activity::Parts>>,
     search: OnceCell<programs::Search>,
     page: Cell<Page>,
@@ -215,19 +222,77 @@ pub struct App {
     quitting: Cell<bool>,
 }
 
+/// What the words behind the name of the program ask for.
+#[derive(Debug, PartialEq)]
+enum Command {
+    Open {
+        as_panel: bool,
+        page: Option<Page>,
+    },
+    /// Prints what is known, after asking all sources if `is_new` is set.
+    Status {
+        is_new: bool,
+    },
+    Version,
+    Help,
+}
+
+impl Command {
+    fn parse(words: &[String]) -> Result<Self, String> {
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        let (as_panel, words) = match words.as_slice() {
+            ["panel", rest @ ..] => (true, rest),
+            all => (false, all),
+        };
+        match words {
+            [] => Ok(Self::Open { as_panel, page: None }),
+            ["status"] if !as_panel => Ok(Self::Status { is_new: false }),
+            ["check"] if !as_panel => Ok(Self::Status { is_new: true }),
+            ["--version"] if !as_panel => Ok(Self::Version),
+            ["--help" | "-h"] => Ok(Self::Help),
+            [word] => match Page::named(word) {
+                Some(page) => Ok(Self::Open { as_panel, page: Some(page) }),
+                None => Err(format!("There is no page or command “{word}”")),
+            },
+            _ => Err(format!("“{}” is too much", words.join(" "))),
+        }
+    }
+}
+
+fn help() -> String {
+    let pages = Page::ALL.map(|page| page.name().to_lowercase()).join(", ");
+    format!(
+        "{NAME} [PAGE]        Open the window\n\
+         {NAME} panel [PAGE]  Open the side panel, or close it\n\
+         {NAME} status        Print what is known as JSON, without asking anybody\n\
+         {NAME} check         Look for updates, then print the same\n\n\
+         Pages: {pages}"
+    )
+}
+
 pub fn run() -> ExitCode {
     // Here and not in the program that already runs, so that the answer reaches the right terminal.
-    match std::env::args().nth(1).as_deref() {
-        Some("--version") => {
+    let words: Vec<String> = std::env::args().skip(1).collect();
+    match Command::parse(&words) {
+        Ok(Command::Open { .. }) => {}
+        Ok(Command::Status { is_new }) => {
+            let settings = Settings::load().unwrap_or_default();
+            let has_answer = !is_new || status::check(&settings);
+            println!("{}", Status::read(&settings).line());
+            return if has_answer { ExitCode::SUCCESS } else { ExitCode::FAILURE };
+        }
+        Ok(Command::Version) => {
             println!("{NAME} {}", env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;
         }
-        Some(word) if Page::named(word).is_none() => {
-            let pages = Page::ALL.map(|page| page.name().to_lowercase()).join(", ");
-            eprintln!("{NAME}: there is no page “{word}”. Pages: {pages}");
+        Ok(Command::Help) => {
+            println!("{}", help());
+            return ExitCode::SUCCESS;
+        }
+        Err(problem) => {
+            eprintln!("{problem}\n\n{}", help());
             return ExitCode::FAILURE;
         }
-        _ => {}
     }
     let application = gtk::Application::builder()
         .application_id(ID)
@@ -242,13 +307,10 @@ pub fn run() -> ExitCode {
         }
     ));
     application.connect_command_line(move |_, line| {
-        let page = line.arguments().get(1).and_then(|word| Page::named(&word.to_string_lossy()));
-        if let Some(app) = &*app.borrow() {
-            if let Some(page) = page {
-                app.page.set(page);
-            }
-            app.show();
-            app.go(app.page.get());
+        let words: Vec<String> =
+            line.arguments().iter().skip(1).map(|word| word.to_string_lossy().into_owned()).collect();
+        if let (Some(app), Ok(Command::Open { as_panel, page })) = (&*app.borrow(), Command::parse(&words)) {
+            app.open(as_panel, page);
         }
         glib::ExitCode::SUCCESS
     });
@@ -300,6 +362,7 @@ impl App {
             again: RefCell::default(),
             notice: RefCell::new(problem.map(|text| Notice { text, bad: true })),
             view: RefCell::default(),
+            wanted: Cell::new(None),
             activity: RefCell::default(),
             search: OnceCell::new(),
             page: Cell::new(Page::ALL[0]),
@@ -421,6 +484,9 @@ impl App {
             self.tell(format!("{error:#}"), true);
         }
         let after = self.settings.borrow().ui.clone();
+        if before.window != after.window {
+            self.wanted.set(None);
+        }
         if before != after {
             self.look_changed(&before, &after);
         }
@@ -431,6 +497,8 @@ impl App {
         self.apply_style();
         if before.window != after.window || before.scale != after.scale || before.size != after.size {
             self.rebuild();
+        } else if before.side != after.side {
+            if self.form() == WindowMode::Panel { self.rebuild() } else { self.refresh() }
         }
     }
 
@@ -457,4 +525,24 @@ fn desktop_is_light() -> bool {
             .and_then(|source| source.lookup(schema, true))
             .is_some_and(|found| found.has_key("color-scheme"))
         && gio::Settings::new(schema).string("color-scheme") != "prefer-dark"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn words_become_commands() {
+        let parse =
+            |text: &str| Command::parse(&text.split_whitespace().map(str::to_string).collect::<Vec<_>>());
+        let open = |as_panel, page| Ok(Command::Open { as_panel, page });
+        assert_eq!(parse(""), open(false, None));
+        assert_eq!(parse("Updates"), open(false, Some(Page::Updates)));
+        assert_eq!(parse("panel"), open(true, None));
+        assert_eq!(parse("panel updates"), open(true, Some(Page::Updates)));
+        assert_eq!(parse("status"), Ok(Command::Status { is_new: false }));
+        for wrong in ["panel status", "updates storage", "elsewhere", "panel panel"] {
+            assert!(parse(wrong).is_err(), "{wrong}");
+        }
+    }
 }

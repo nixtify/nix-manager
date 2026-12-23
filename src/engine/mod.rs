@@ -16,6 +16,7 @@ pub mod pull;
 pub mod root;
 pub mod run;
 pub mod splash;
+pub mod status;
 pub mod storage;
 pub mod store;
 pub mod switches;

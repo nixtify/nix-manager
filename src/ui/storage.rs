@@ -38,7 +38,7 @@ pub fn fill(app: &Rc<App>, content: &gtk::Box) {
     top.append(&words);
     if app.busy.weighing.get() {
         top.append(&spinner());
-        top.append(&label("Weighing", &["caption"]));
+        top.append(&label("Measuring", &["caption"]));
     }
     content.append(&top);
 
@@ -75,20 +75,18 @@ pub fn fill(app: &Rc<App>, content: &gtk::Box) {
         button("sparkles", "Clean up", if has_old { &["primary"] } else { &[] }, move || cleaning.clean_up());
     clean.set_sensitive(!app.is_working());
     let text = match usage.free {
-        ..1_000_000 if usage.total > 0 => {
-            "Nothing to do. Old generations may hold more, remove them first".into()
-        }
-        free if usage.total > 0 => format!("Deletes {} that nothing needs any more", words::size(free)),
-        _ => "Deletes what nothing needs any more".to_string(),
+        ..1_000_000 if usage.total > 0 => "Nothing to delete. Removing old generations frees more".into(),
+        free if usage.total > 0 => format!("Deletes {} that nothing uses", words::size(free)),
+        _ => "Deletes what nothing uses".to_string(),
     };
     section.add(&setting("Clean up", &text, &clean));
     let linking = Rc::clone(app);
     let optimise = button("link", "Optimise", &[], move || linking.optimise());
     optimise.set_sensitive(!app.is_working());
     let text = if optimises_itself() {
-        "Your system already does this on its own, with every build"
+        "Your system already does this after every build"
     } else {
-        "Keeps files that are the same only once. This can take a few minutes"
+        "Stores identical files only once. This can take a few minutes"
     };
     section.add(&setting("Optimise", text, &optimise));
 
@@ -133,7 +131,7 @@ pub fn fill(app: &Rc<App>, content: &gtk::Box) {
             row.append(&size);
             section.add(&row);
         }
-        let text = "Links to builds, for example “result” in a project, keep everything they need. Delete a link and clean up to get the room back.";
+        let text = "A link to a build, such as “result” in a project, keeps everything the build needs. To get the room back, delete the link and clean up.";
         part.append(&paragraph(text, &["caption"]));
         parts.push((12, part.upcast()));
     }

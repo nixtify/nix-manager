@@ -12,7 +12,7 @@ use gtk::{Align, glib, prelude::*};
 use super::{
     App, Page, sheets,
     widgets::{
-        Section, background, badge, button, clear, column, empty, icon_button, label, line, paragraph,
+        Section, background, badge, button, clear, column, dock, empty, icon_button, label, line, paragraph,
         spinner, text_button,
     },
     words,
@@ -168,13 +168,30 @@ pub fn fill(app: &Rc<App>, content: &gtk::Box) {
         search.results.unparent_from_box();
         let words = column(4.0);
         words.append(&paragraph("Programs", &["title"]));
-        let text = "Installed only for you, without touching your configuration and without a password.";
+        let text = "Installed for your user only. The configuration of the system stays as it is.";
         words.append(&paragraph(text, &["dim"]));
         content.append(&words);
         content.append(&search.entry);
         content.append(&search.results);
     }
+    news(app);
     show_results(app);
+}
+
+/// Offers to update everything that has something new.
+fn news(app: &Rc<App>) {
+    let names: Vec<String> = app.data.borrow().program_news.keys().cloned().collect();
+    if names.is_empty() {
+        return;
+    }
+    let title = format!("{} can be updated", words::count(names.len(), "program"));
+    let row = dock(&title, &names.join(", "));
+    let updating = Rc::clone(app);
+    let update =
+        button("download", "Update all", &["primary"], move || updating.update_programs(names.clone()));
+    update.set_sensitive(!app.is_working());
+    row.append(&update);
+    app.dock(&row);
 }
 
 /// A widget that lives longer than its page has to leave the old one first.
@@ -268,8 +285,7 @@ fn install(app: &Rc<App>, one: &Found) {
         return;
     }
     let (adding, name) = (Rc::clone(app), one.attribute.clone());
-    let text =
-        "Its license does not allow everybody to use, change and share it. Nix asks for this every time.";
+    let text = "It is not free software. Nix only installs it if you agree to that.";
     let title = format!("Install {name}?");
     sheets::ask(app, &title, text, "Install", move || adding.add_program(&name, true));
 }
@@ -277,30 +293,16 @@ fn install(app: &Rc<App>, one: &Found) {
 fn installed(app: &Rc<App>, content: &gtk::Box) {
     let data = app.data.borrow();
     if data.programs.is_empty() {
-        let text = "Search for a program above to install your first one.";
-        content.append(&empty("box", "No programs of your own", text));
+        let text = "What you install here is listed on this page.";
+        content.append(&empty("box", "No programs installed yet", text));
         return;
     }
     let news = &data.program_news;
-    if !news.is_empty() {
-        let row = line(12.0);
-        let title = format!("{} can be updated", words::count(news.len(), "program"));
-        let title = label(&title, &["heading"]);
-        title.set_hexpand(true);
-        row.append(&title);
-        let names: Vec<String> = news.keys().cloned().collect();
-        let updating = Rc::clone(app);
-        let update =
-            button("download", "Update all", &["primary"], move || updating.update_programs(names.clone()));
-        update.set_sensitive(!app.is_working());
-        row.append(&update);
-        content.append(&row);
-    }
     let section = Section::new(content, "Installed");
     for one in &data.programs {
         let detail = match news.get(&one.name) {
             Some(Some(version)) => format!("{} → {version}", one.version),
-            Some(None) => format!("{}  ·  a newer one may be there", one.version),
+            Some(None) => format!("{}, a newer one may exist", one.version),
             None => one.version.clone(),
         };
         let row = super::widgets::row("box", &one.name, &detail);
@@ -317,7 +319,7 @@ fn installed(app: &Rc<App>, content: &gtk::Box) {
         let remove = icon_button("delete", "Remove", move || {
             let (removing, gone) = (Rc::clone(&asking), name.clone());
             let title = format!("Remove {name}?");
-            let text = "Your files and its settings stay. You can go back to the version before.";
+            let text = "Its settings and your files stay. The history on this page can bring it back.";
             sheets::confirm(&asking, &title, text, "Remove", move || removing.remove_program(&gone));
         });
         remove.set_sensitive(!app.is_working());

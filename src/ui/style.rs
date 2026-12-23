@@ -38,6 +38,20 @@ window.tool.plain {{ background: {surface}; }}
 .dock button.primary {{ min-width: {best}; }}
 .status {{ background: {low}; border-top: 1px solid {outline}; padding: {space_m} {space_l}; }}
 
+button.sample, .card button.sample {{ background: {surface}; border: 2px solid transparent; border-radius: {r_lg}; padding: {space_m} {space_s} {space_s}; }}
+button.sample:hover, .card button.sample:hover {{ background: {surface}; color: {on_surface}; border-color: {outline}; }}
+button.sample:checked, .card button.sample:checked {{ background: {surface}; color: {on_surface}; border-color: {primary}; }}
+button.sample:checked .caption {{ color: {primary}; opacity: 1; font-weight: 600; }}
+.setting .caption.accent {{ color: {primary}; }}
+
+/* The side panel. */
+.slim .panel {{ box-shadow: 0 {space_xs} {space_l} rgba(0, 0, 0, 0.4); }}
+.slim .scrim {{ border-radius: {r_panel}; }}
+.slim .page {{ padding: {card}; }}
+.slim .dock, .slim .status {{ padding: {space_m} {card}; }}
+.strip {{ background: {low}; border-bottom: 1px solid {outline}; padding: {space_s}; }}
+.strip button.nav {{ padding: 0 {space_s}; }}
+
 .brand {{ font-size: {header}; font-weight: 700; }}
 .title {{ font-size: {display}; font-weight: 700; }}
 .heading {{ font-size: {title}; font-weight: 700; }}

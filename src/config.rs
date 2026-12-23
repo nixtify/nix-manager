@@ -17,6 +17,17 @@ pub enum WindowMode {
     #[default]
     Overlay,
     Window,
+    /// Floats at one side of the screen, narrow and as high as it.
+    Panel,
+}
+
+/// Where the side panel comes in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Side {
+    Left,
+    #[default]
+    Right,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,6 +74,7 @@ pub enum Emblem {
 #[serde(default)]
 pub struct Ui {
     pub window: WindowMode,
+    pub side: Side,
     pub appearance: Appearance,
     pub corners: Corners,
     /// Size of text and controls in percent; 0 follows the monitor.

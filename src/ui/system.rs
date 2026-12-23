@@ -7,8 +7,8 @@ use gtk::{Align, prelude::*};
 use super::{
     App,
     widgets::{
-        Section, badge, button, chips, choice, clear, column, columns, empty, insert, label, line, paragraph,
-        setting, text_button, toggle,
+        Section, badge, button, chips, choice, clear, column, columns, dock, empty, insert, label, line,
+        paragraph, setting, text_button, toggle,
     },
     words,
 };
@@ -33,13 +33,7 @@ pub fn title(key: &str) -> String {
 
 pub fn fill(app: &Rc<App>, content: &gtk::Box) {
     clear(content);
-    let words = column(4.0);
-    words.append(&paragraph("System", &["title"]));
-    words.append(&paragraph(
-        "What is part of your system. Changes are built first and never surprise you.",
-        &["dim"],
-    ));
-    content.append(&words);
+    content.append(&label("System", &["title"]));
     let data = app.data.borrow();
     if !data.is_loaded {
         return;
@@ -47,15 +41,20 @@ pub fn fill(app: &Rc<App>, content: &gtk::Box) {
     let Some(catalog) = data.catalog.as_ref().filter(|_| !data.switches.is_empty()) else {
         content.append(&empty(
             "switches",
-            "Your configuration has no switches",
-            "This page works together with nxctl, which describes the switches of a configuration.",
+            "This configuration has no switches",
+            "They come from features.nix, in configurations that use nxctl.",
         ));
         return;
     };
-    draft(app, content, catalog);
-    desktop(app, content, catalog);
-    basics(app, content, catalog);
-    let mut parts = Vec::new();
+    draft(app, catalog);
+    let mut parts: Vec<(usize, gtk::Widget)> = Vec::new();
+    for fill in [desktop, basics] {
+        let part = column(18.0);
+        fill(app, &part, catalog);
+        if part.first_child().is_some() {
+            parts.push((4, part.upcast()));
+        }
+    }
     for category in categories(catalog) {
         let features: Vec<&Feature> = catalog
             .features
@@ -112,8 +111,8 @@ fn set(app: &Rc<App>, key: &str, value: Value) {
     gtk::glib::idle_add_local_once(move || app.refresh());
 }
 
-/// What was changed here and is not built yet, or waits in the file.
-fn draft(app: &Rc<App>, content: &gtk::Box, catalog: &Catalog) {
+/// What was changed here and is not built yet, or waits in the file. A build brings both.
+fn draft(app: &Rc<App>, catalog: &Catalog) {
     let draft = app.choices.borrow().draft.clone();
     let pending = app.data.borrow().pending();
     if draft.is_empty() && pending == 0 {
@@ -122,21 +121,18 @@ fn draft(app: &Rc<App>, content: &gtk::Box, catalog: &Catalog) {
     let count = |number: usize| words::count(number, "change");
     let effect = draft.keys().map(|key| catalog.effect(key)).max().unwrap_or_default();
     let (title, text) = if draft.is_empty() {
-        (
-            format!("{} not in use yet", count(pending)),
-            "The file already says so. A build brings it.".to_string(),
-        )
+        (format!("{} not built yet", count(pending)), "Already saved in features.nix".to_string())
     } else {
         let names: Vec<String> =
             draft.iter().map(|(key, value)| format!("{} {}", self::title(key), value.text())).collect();
         let when = match effect {
             Effect::Now => "",
-            Effect::Relogin => "  ·  after you log in again",
-            Effect::Reboot => "  ·  after a restart",
+            Effect::Relogin => ". Needs a new login",
+            Effect::Reboot => ". Needs a restart",
         };
         (count(draft.len()), format!("{}{when}", names.join(", ")))
     };
-    let row = super::activity::notice("switches", &title, &text, false);
+    let row = dock(&title, &text);
     if !draft.is_empty() {
         let undoing = Rc::clone(app);
         row.append(&text_button("Undo", &["ghost"], move || {
@@ -151,7 +147,7 @@ fn draft(app: &Rc<App>, content: &gtk::Box, catalog: &Catalog) {
     });
     build.set_sensitive(!app.is_working());
     row.append(&build);
-    content.append(&row);
+    app.dock(&row);
 }
 
 /// Says that the running system does not have this value yet.
@@ -217,25 +213,11 @@ fn desktop(app: &Rc<App>, content: &gtk::Box, catalog: &Catalog) {
         });
         insert(&row, &chip);
     }
-    let line = setting("Compositors", "Which ones you can choose when you log in", &row);
+    let line = setting("Compositors", "What the login screen offers", &row);
     mark(app, catalog, COMPOSITORS, &line);
     section.add(&line);
-    selection(
-        app,
-        catalog,
-        &section,
-        SESSION,
-        &chosen,
-        "The one that is chosen on the login screen at first",
-    );
-    selection(
-        app,
-        catalog,
-        &section,
-        SHELL,
-        &catalog.choices.shells,
-        "Bar, launcher and everything around the windows",
-    );
+    selection(app, catalog, &section, SESSION, &chosen, "The first choice on the login screen");
+    selection(app, catalog, &section, SHELL, &catalog.choices.shells, "Draws the bar and the launcher");
 }
 
 fn basics(app: &Rc<App>, content: &gtk::Box, catalog: &Catalog) {
@@ -245,15 +227,15 @@ fn basics(app: &Rc<App>, content: &gtk::Box, catalog: &Catalog) {
     let section = Section::new(content, "Start");
     selection(app, catalog, &section, KERNEL, &catalog.choices.kernel, "Takes effect after a restart");
     let themes = &catalog.choices.plymouth_themes;
-    selection(app, catalog, &section, SPLASH, themes, "What you see while the computer starts");
+    selection(app, catalog, &section, SPLASH, themes, "The picture while the computer starts");
     let Some(Value::Text(theme)) = value(app, SPLASH) else { return };
     if !crate::engine::splash::is_there() {
         return;
     }
     let preview = super::sheets::splash_button(app, &theme);
     let setting = setting(
-        "Try the boot splash",
-        "Shows a picture of it, or uses it from the next start on without a build",
+        "Preview of the boot splash",
+        "It can also be used from the next start on, without a build",
         &preview,
     );
     section.add(&setting);
@@ -264,20 +246,20 @@ fn feature_row(app: &Rc<App>, catalog: &Catalog, feature: &Feature) -> gtk::Box 
     let is_on = value(app, &feature.name) == Some(Value::Switch(true));
     let when = match feature.effect {
         Effect::Now => "",
-        Effect::Relogin => "  ·  after you log in again",
-        Effect::Reboot => "  ·  after a restart",
+        Effect::Relogin => ". Needs a new login",
+        Effect::Reboot => ". Needs a restart",
     };
     let row = switch_row(
         app,
         catalog,
         &feature.name,
         &title(&feature.name),
-        &format!("{}{when}", feature.description),
+        &format!("{}{when}", feature.description.trim_end_matches('.')),
     );
     whole.append(&row);
     // Parts only matter while the whole is on.
     if is_on && !feature.parts.is_empty() {
-        let parts = column(4.0);
+        let parts = column(10.0);
         parts.add_css_class("details");
         for part in &feature.parts {
             let key = format!("{}.{}", feature.name, part.name);

@@ -1,20 +1,26 @@
-//! The window in both of its forms: floating above everything, or an ordinary one.
+//! The window in its three forms: floating above everything, an ordinary one, or a panel at the side of the screen.
 
-use std::{cell::RefCell, rc::Rc, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Duration,
+};
 
 use gtk::{Align, gdk, glib, prelude::*};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use super::{
-    App, Page, SIZE,
+    App, Page, SIZE, look,
+    motion::{Spring, run},
     style::BODY,
     widgets::{
-        clear, column, icon, icon_button, label, line, paragraph, px, pxf, scrolled, set_narrow, text_button,
+        clear, column, describe, icon, icon_button, label, line, paragraph, px, pxf, scrolled, set_narrow,
+        text_button,
     },
 };
 use crate::{
     NAME, TITLE,
-    config::{Size, WindowMode},
+    config::{Side, Size, WindowMode},
     theme::Theme,
 };
 
@@ -22,8 +28,11 @@ use crate::{
 const WIDEST: f32 = 16.0 / 10.0;
 /// What stays visible around the panel on small monitors.
 const EDGE: i32 = 16;
-/// Above this width at 100%, lists have room for one more column.
-const WIDE: f32 = 1040.0;
+/// Width of the side panel at 100%, and how far it stays away from the edges of the screen.
+const PANEL: (f32, f32) = (460.0, 10.0);
+/// Above this width at 100%, lists have room for one more column. The usual window on a monitor with 1920 by 1080
+/// pixels is just above it.
+const WIDE: f32 = 1000.0;
 /// Below this width at 100%, the sidebar shows symbols only.
 const COMPACT: f32 = 760.0;
 /// Below this width at 100%, a page puts controls below their description.
@@ -50,7 +59,9 @@ struct Status {
 pub struct View {
     pub window: gtk::ApplicationWindow,
     /// What this window is. The setting may already say something else.
-    is_overlay: bool,
+    form: WindowMode,
+    side: Side,
+    slide: Rc<Slide>,
     overlay: gtk::Overlay,
     panel: gtk::ScrolledWindow,
     navigation: gtk::Box,
@@ -62,6 +73,69 @@ pub struct View {
     dock: gtk::Box,
     /// Sheets that are open, the topmost last.
     sheets: RefCell<Vec<Sheet>>,
+}
+
+/// How far the side panel has come in, from 0 to 1.
+#[derive(Default)]
+struct Slide {
+    spring: Spring,
+    is_leaving: Cell<bool>,
+}
+
+impl Slide {
+    /// Where the panel is on a screen of this size.
+    fn place(&self, side: Side, (width, height): (i32, i32)) -> gdk::Rectangle {
+        let gap = px(PANEL.1);
+        let wide = panel_width(width);
+        let away = (f64::from(wide + gap) * (1.0 - self.spring.at())).round() as i32;
+        let x = match side {
+            Side::Left => gap - away,
+            Side::Right => width - gap - wide + away,
+        };
+        gdk::Rectangle::new(x, gap, wide, (height - 2 * gap).max(1))
+    }
+}
+
+fn panel_width(screen: i32) -> i32 {
+    px(PANEL.0).min(screen - 2 * px(PANEL.1)).max(1)
+}
+
+impl View {
+    /// Lets the side panel come in from its edge.
+    fn slide_in(&self) {
+        let slide = Rc::clone(&self.slide);
+        slide.spring.jump(0.0);
+        run(&self.overlay, move |overlay, seconds| {
+            let moves = !slide.is_leaving.get() && slide.spring.step(1.0, seconds, 260.0, 0.22);
+            overlay.queue_allocate();
+            moves
+        });
+    }
+
+    /// Takes the window away. The side panel goes back to where it came from, and is already out of reach on its way.
+    fn leave(self) {
+        if self.form != WindowMode::Panel || !look().animations || !self.window.is_visible() {
+            self.window.destroy();
+            return;
+        }
+        self.window.set_keyboard_mode(KeyboardMode::None);
+        if let Some(surface) = self.window.surface() {
+            surface.set_input_region(Some(&gtk::cairo::Region::create()));
+        }
+        self.slide.is_leaving.set(true);
+        let (slide, window) = (self.slide, self.window);
+        run(&self.overlay, move |overlay, seconds| {
+            slide.spring.step(0.0, seconds, 420.0, 0.0);
+            overlay.queue_allocate();
+            let is_gone = slide.spring.at() < 0.01;
+            if is_gone {
+                let window = window.clone();
+                // Not in the middle of drawing it.
+                glib::idle_add_local_once(move || window.destroy());
+            }
+            !is_gone
+        });
+    }
 }
 
 /// Interface size for a monitor. Large ones get slightly larger text, because they are usually farther away. Most of
@@ -95,6 +169,29 @@ fn window_size(size: Size, (width, height): (i32, i32)) -> (i32, i32) {
 }
 
 impl App {
+    /// Does what the command line asked for. The side panel closes when it is asked for again, unless another page is
+    /// wanted.
+    pub(super) fn open(self: &Rc<Self>, as_panel: bool, page: Option<Page>) {
+        let before = self.view.borrow().as_ref().map(|view| (view.form, view.window.is_visible()));
+        let was_panel = self.wanted.get() == Some(WindowMode::Panel) || self.form() == WindowMode::Panel;
+        let is_seen = page.is_none_or(|page| page == self.page.get());
+        if as_panel && was_panel && is_seen && before.is_some_and(|(_, is_visible)| is_visible) {
+            self.close();
+            return;
+        }
+        self.wanted.set(as_panel.then_some(WindowMode::Panel));
+        if before.is_some_and(|(form, _)| form != self.form())
+            && let Some(view) = self.view.take()
+        {
+            // Keeps the program alive until the other one is there.
+            let _hold = self.gtk.hold();
+            view.leave();
+            self.show();
+        }
+        self.show();
+        self.go(page.unwrap_or(self.page.get()));
+    }
+
     pub(super) fn show(self: &Rc<Self>) {
         if self.view.borrow().is_none() {
             self.build();
@@ -115,10 +212,17 @@ impl App {
         glib::idle_add_local_once(move || {
             let hold = app.gtk.hold();
             let position = app.position().map(|position| position.value());
-            if let Some(view) = app.view.take() {
+            let before = app.view.take().map(|view| {
                 view.window.destroy();
-            }
+                (view.form, view.side)
+            });
             app.show();
+            // It only comes in again where it was not before.
+            if let Some(view) = &*app.view.borrow()
+                && before == Some((view.form, view.side))
+            {
+                view.slide.spring.jump(1.0);
+            }
             let shown = Rc::clone(&app);
             glib::timeout_add_local_once(Duration::from_millis(100), move || {
                 if let (Some(value), Some(position)) = (position, shown.position()) {
@@ -136,12 +240,23 @@ impl App {
         page.downcast_ref::<gtk::ScrolledWindow>().map(gtk::ScrolledWindow::vadjustment)
     }
 
-    pub(super) fn is_overlay(&self) -> bool {
-        self.settings.borrow().ui.window == WindowMode::Overlay && gtk4_layer_shell::is_supported()
+    /// What a window is that opens now. Without layers on this desktop it can only be an ordinary one.
+    pub(super) fn form(&self) -> WindowMode {
+        if gtk4_layer_shell::is_supported() {
+            self.wanted.get().unwrap_or(self.settings.borrow().ui.window)
+        } else {
+            WindowMode::Window
+        }
+    }
+
+    /// Whether the window stands above those of other programs.
+    fn floats(&self) -> bool {
+        self.view.borrow().as_ref().map_or_else(|| self.form(), |view| view.form) != WindowMode::Window
     }
 
     fn build(self: &Rc<Self>) {
-        let is_overlay = self.is_overlay();
+        let form = self.form();
+        let side = self.settings.borrow().ui.side;
         let (monitor_width, monitor_height) = monitor_size(None);
         let percent = self.settings.borrow().ui.scale;
         self.set_scale(wanted_scale(percent, &self.theme.borrow(), monitor_height));
@@ -151,9 +266,22 @@ impl App {
         let window = gtk::ApplicationWindow::builder()
             .application(&self.gtk)
             .title(TITLE)
-            .css_classes(["tool", if is_overlay { "overlay" } else { "plain" }])
+            .css_classes([
+                "tool",
+                match form {
+                    WindowMode::Overlay => "overlay",
+                    WindowMode::Window => "plain",
+                    WindowMode::Panel => "slim",
+                },
+            ])
             .build();
-        let (navigation, buttons) = self.navigation(is_overlay);
+        let (navigation, buttons) =
+            if form == WindowMode::Panel { self.strip() } else { self.navigation(form) };
+        // The pages are written right away, and should fit without being written twice.
+        let inner = if form == WindowMode::Panel { panel_width(monitor_width) } else { width } as f32;
+        let (_, narrow, wide) = room(form, inner);
+        super::NARROW.set(narrow);
+        super::WIDE.set(wide);
 
         let stack = gtk::Stack::builder().hexpand(true).vexpand(true).vhomogeneous(false).build();
         if self.theme.borrow().animations {
@@ -175,7 +303,7 @@ impl App {
         body.append(&dock);
         body.append(&status.frame);
 
-        let frame = line(0.0);
+        let frame = if form == WindowMode::Panel { column(0.0) } else { line(0.0) };
         frame.append(&navigation);
         frame.append(&body);
         // GTK takes the smallest window size from the widgets as they are now, and would never let the window
@@ -189,16 +317,25 @@ impl App {
             .build();
 
         let overlay = gtk::Overlay::new();
-        if is_overlay {
+        let slide = Rc::new(Slide::default());
+        slide.spring.jump(1.0);
+        if form != WindowMode::Window {
             window.init_layer_shell();
-            window.set_namespace(Some(NAME));
+            let is_panel = form == WindowMode::Panel;
+            // A name of its own, because a desktop that blurs what is behind the other one would blur the whole screen.
+            window.set_namespace(Some(&if is_panel { format!("{NAME}-panel") } else { NAME.to_string() }));
             window.set_layer(Layer::Overlay);
             window.set_keyboard_mode(KeyboardMode::Exclusive);
-            window.set_exclusive_zone(-1);
+            // The side panel leaves the bar of the desktop alone. The button that opened it is there, too.
+            window.set_exclusive_zone(if is_panel { 0 } else { -1 });
             for edge in [Edge::Left, Edge::Right, Edge::Top, Edge::Bottom] {
                 window.set_anchor(edge, true);
             }
-            let scrim = gtk::Box::builder().css_classes(["scrim"]).hexpand(true).vexpand(true).build();
+            // It covers the whole screen, also where nothing is to be seen, so that a click outside closes the window.
+            let scrim = gtk::Box::builder().hexpand(true).vexpand(true).build();
+            if !is_panel {
+                scrim.add_css_class("scrim");
+            }
             let click = gtk::GestureClick::new();
             click.connect_released(glib::clone!(
                 #[strong(rename_to = app)]
@@ -207,9 +344,18 @@ impl App {
             ));
             scrim.add_controller(click);
             overlay.set_child(Some(&scrim));
-            panel.set_halign(Align::Center);
-            panel.set_valign(Align::Center);
-            panel.set_size_request(width, height);
+            if is_panel {
+                // Sheets have to lie on the panel as well.
+                overlay.connect_get_child_position(glib::clone!(
+                    #[strong]
+                    slide,
+                    move |overlay, _| Some(slide.place(side, (overlay.width(), overlay.height())))
+                ));
+            } else {
+                panel.set_halign(Align::Center);
+                panel.set_valign(Align::Center);
+                panel.set_size_request(width, height);
+            }
             overlay.add_overlay(&panel);
         } else {
             panel.set_size_request(px(LEAST.0), px(LEAST.1));
@@ -225,6 +371,7 @@ impl App {
             self,
             move |_| {
                 app.view.replace(None);
+                app.wanted.set(None);
                 glib::Propagation::Proceed
             }
         ));
@@ -243,9 +390,11 @@ impl App {
             }
         ));
 
-        self.view.replace(Some(View {
+        let view = View {
             window,
-            is_overlay,
+            form,
+            side,
+            slide,
             overlay,
             panel,
             navigation,
@@ -255,7 +404,11 @@ impl App {
             status,
             dock,
             sheets: RefCell::default(),
-        }));
+        };
+        if form == WindowMode::Panel && look().animations {
+            view.slide_in();
+        }
+        self.view.replace(Some(view));
         self.go(self.page.get());
     }
 
@@ -268,7 +421,11 @@ impl App {
         if width == 0 || height == 0 {
             return;
         }
-        let monitor = if view.is_overlay { height } else { monitor_size(Some(&view.window)).1 };
+        // The side panel is lower than the monitor where a bar takes some of it.
+        let monitor = match view.form {
+            WindowMode::Overlay => height,
+            _ => monitor_size(Some(&view.window)).1,
+        };
         let wanted = wanted_scale(self.settings.borrow().ui.scale, &self.theme.borrow(), monitor);
         if (wanted - super::scale()).abs() > 0.02 {
             // Another monitor than expected. Spacing and icons are fixed when widgets are made.
@@ -276,21 +433,24 @@ impl App {
             self.rebuild();
             return;
         }
-        let mut inner = width as f32;
-        if view.is_overlay {
-            let (width, height) = window_size(self.settings.borrow().ui.size, (width, height));
-            if (view.panel.width_request(), view.panel.height_request()) != (width, height) {
-                view.panel.set_size_request(width, height);
+        let inner = match view.form {
+            WindowMode::Overlay => {
+                let (width, height) = window_size(self.settings.borrow().ui.size, (width, height));
+                if (view.panel.width_request(), view.panel.height_request()) != (width, height) {
+                    view.panel.set_size_request(width, height);
+                }
+                width
             }
-            inner = width as f32;
+            WindowMode::Window => width,
+            WindowMode::Panel => panel_width(width),
+        };
+        let (compact, narrow, wide) = room(view.form, inner as f32);
+        if view.form != WindowMode::Panel {
+            set_compact(&view.navigation, compact);
         }
-        let compact = inner < COMPACT * wanted;
-        set_compact(&view.navigation, compact);
-        let narrow = inner - (sidebar_width(compact) as f32) < NARROW * wanted;
         if super::NARROW.replace(narrow) != narrow {
             set_narrow(view.stack.upcast_ref(), narrow);
         }
-        let wide = inner - (sidebar_width(compact) as f32) > WIDE * wanted;
         if super::WIDE.replace(wide) != wide {
             // Later, because this runs while the window is being laid out.
             let app = Rc::clone(self);
@@ -298,7 +458,48 @@ impl App {
         }
     }
 
-    fn navigation(self: &Rc<Self>, is_overlay: bool) -> (gtk::Box, Vec<(Page, gtk::ToggleButton)>) {
+    /// The button of a page, without its content.
+    fn page_button(self: &Rc<Self>, page: Page, content: &gtk::Box) -> gtk::ToggleButton {
+        let button = gtk::ToggleButton::builder().child(content).css_classes(["nav"]).build();
+        describe(&button, page.name());
+        let app = Rc::clone(self);
+        button.connect_clicked(move |_| app.go(page));
+        if page == Page::Activity {
+            button.add_css_class("activity");
+        }
+        button
+    }
+
+    /// The pages of the side panel: a row of symbols, and the name of the page that is open.
+    fn strip(self: &Rc<Self>) -> (gtk::Box, Vec<(Page, gtk::ToggleButton)>) {
+        let frame = line(4.0);
+        frame.add_css_class("strip");
+        let mut buttons: Vec<(Page, gtk::ToggleButton)> = Vec::new();
+        for page in Page::ALL {
+            if page == Page::Activity {
+                frame.append(&gtk::Box::builder().hexpand(true).build());
+            }
+            let content = line(0.0);
+            content.append(&icon(page.symbol()));
+            let name = label(page.name(), &[]);
+            name.set_ellipsize(gtk::pango::EllipsizeMode::None);
+            name.set_margin_start(px(8.0));
+            let name = gtk::Revealer::builder()
+                .child(&name)
+                .transition_type(gtk::RevealerTransitionType::SlideRight)
+                .transition_duration(if look().animations { 160 } else { 0 })
+                .build();
+            content.append(&name);
+            let button = self.page_button(page, &content);
+            button.set_group(buttons.first().map(|(_, first)| first));
+            button.connect_active_notify(move |button| name.set_reveal_child(button.is_active()));
+            frame.append(&button);
+            buttons.push((page, button));
+        }
+        (frame, buttons)
+    }
+
+    fn navigation(self: &Rc<Self>, form: WindowMode) -> (gtk::Box, Vec<(Page, gtk::ToggleButton)>) {
         let frame = column(6.0);
         frame.add_css_class("sidebar");
 
@@ -319,16 +520,10 @@ impl App {
             let content = line(12.0);
             content.append(&icon(page.symbol()));
             content.append(&label(page.name(), &["wide"]));
-            let item = gtk::ToggleButton::builder().child(&content).css_classes(["nav"]).build();
-            item.set_tooltip_text(Some(page.name()));
+            let item = self.page_button(page, &content);
             item.set_group(buttons.first().map(|(_, first)| first));
-            let app = Rc::clone(self);
-            item.connect_clicked(move |_| app.go(page));
             if page == Page::Activity {
-                // At the bottom, so that nothing else moves when it comes and goes.
-                item.set_vexpand(true);
-                item.set_valign(Align::End);
-                item.add_css_class("activity");
+                pages.append(&gtk::Box::builder().vexpand(true).build());
             }
             pages.append(&item);
             buttons.push((page, item));
@@ -336,7 +531,7 @@ impl App {
 
         // An ordinary window is moved by its empty parts, because it has no title bar.
         let movable = |child: &gtk::Box| -> gtk::Widget {
-            if is_overlay {
+            if form == WindowMode::Overlay {
                 child.clone().upcast()
             } else {
                 gtk::WindowHandle::builder().child(child).build().upcast()
@@ -440,8 +635,12 @@ impl App {
                 gdk::Key::comma if control => app.go(Page::Settings),
                 gdk::Key::r if control => app.check(),
                 gdk::Key::f if control => app.search_programs(),
-                _ if control && number.is_some_and(|number| (1..Page::ALL.len()).contains(&number)) => {
-                    app.go(Page::ALL[number.unwrap_or(1) - 1]);
+                _ if control => {
+                    let page = number.and_then(|number| Page::ALL.get(number.checked_sub(1)?));
+                    match page.filter(|page| !page.is_last()) {
+                        Some(page) => app.go(*page),
+                        None => return glib::Propagation::Proceed,
+                    }
                 }
                 _ => return glib::Propagation::Proceed,
             }
@@ -451,16 +650,17 @@ impl App {
     }
 
     pub(super) fn close(&self) {
+        self.wanted.set(None);
         if let Some(view) = self.view.take() {
-            view.window.destroy();
+            view.leave();
         }
     }
 
     pub(super) fn is_focused(&self) -> bool {
         // Only ordinary windows learn from the desktop whether they are active.
-        let overlay = self.is_overlay();
+        let floats = self.floats();
         let view = self.view.borrow();
-        view.as_ref().is_some_and(|view| view.window.is_visible() && (overlay || view.window.is_active()))
+        view.as_ref().is_some_and(|view| view.window.is_visible() && (floats || view.window.is_active()))
     }
 
     pub(super) fn go(self: &Rc<Self>, page: Page) {
@@ -493,6 +693,9 @@ impl App {
             let focus = focus_path(&dock);
             clear(&dock);
             keep_position(&content, || page.fill()(self, &content));
+            if self.form() == WindowMode::Panel {
+                hide_name(content.upcast_ref(), page);
+            }
             dock.set_visible(dock.first_child().is_some());
             if let Some(focus) = focus {
                 follow(&dock, &focus);
@@ -570,7 +773,7 @@ impl App {
     /// open behind the overlay. The returned function brings the panel back.
     pub(super) fn step_aside(self: &Rc<Self>) -> impl FnOnce() + use<> {
         let hold = self.gtk.hold();
-        let hidden = self.is_overlay()
+        let hidden = self.floats()
             && self.view.borrow().as_ref().is_some_and(|view| {
                 let visible = view.window.is_visible();
                 view.window.set_visible(false);
@@ -584,6 +787,14 @@ impl App {
             drop(hold);
         }
     }
+}
+
+/// What a page has room for: whether the sidebar shows symbols only, whether controls go below their words, and whether
+/// there is room for one more column.
+fn room(form: WindowMode, width: f32) -> (bool, bool, bool) {
+    let compact = width < pxf(COMPACT);
+    let rest = if form == WindowMode::Panel { width } else { width - sidebar_width(compact) as f32 };
+    (compact, rest < pxf(NARROW), rest > pxf(WIDE))
 }
 
 fn sidebar_width(compact: bool) -> i32 {
@@ -630,6 +841,15 @@ fn keep_position(content: &gtk::Box, fill: impl FnOnce()) {
         && position > 0.0
     {
         glib::idle_add_local_once(move || scroller.vadjustment().set_value(position));
+    }
+}
+
+/// Takes away the title of a page if it says no more than the name of the page, which is right above it in the side
+/// panel.
+fn hide_name(content: &gtk::Widget, page: Page) {
+    let first = std::iter::successors(content.first_child(), WidgetExt::first_child).take(4);
+    for title in first.filter_map(|widget| widget.downcast::<gtk::Label>().ok()) {
+        title.set_visible(!title.has_css_class("title") || title.label() != page.name());
     }
 }
 

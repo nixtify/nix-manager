@@ -12,7 +12,10 @@ use super::{
     widgets::{column, label, line, px, pxf},
     words,
 };
-use crate::theme::{Color, Palette};
+use crate::{
+    config::{Side, WindowMode},
+    theme::{Color, Palette},
+};
 
 /// A part of a bar: what it is, how much, and its color.
 pub struct Part {
@@ -183,4 +186,52 @@ impl Graph {
             self.area.queue_draw();
         }
     }
+}
+
+/// A small screen that shows where the window is in one of its forms.
+pub fn form(form: WindowMode, side: Side) -> gtk::DrawingArea {
+    let area =
+        gtk::DrawingArea::builder().content_height(px(if super::narrow() { 66.0 } else { 84.0 })).build();
+    area.set_draw_func(move |_, context, width, height| {
+        let look = look();
+        let palette = &look.palette;
+        let height = f64::from(height);
+        let wide = (height * 1.6).min(f64::from(width)).round();
+        let tall = (wide / 1.6).round();
+        let (left, top) = (((f64::from(width) - wide) / 2.0).round(), ((height - tall) / 2.0).round());
+        // Everything is a part of the screen.
+        let place = |x: f64, y: f64, w: f64, h: f64| {
+            let at = |start: f64, part: f64, whole: f64| start + (part * whole).round();
+            (at(left, x, wide), at(top, y, tall), (w * wide).round(), (h * tall).round())
+        };
+        let fill = |place, radius: f32, color, alpha| {
+            rounded(context, place, f64::from(pxf(radius) * look.corners));
+            paint(context, color, alpha);
+            let _ = context.fill();
+        };
+        fill((left, top, wide, tall), 5.0, palette.surface_highest, 1.0);
+        let other = palette.on_surface_variant;
+        let (behind, rest) = match form {
+            // The others make room for an ordinary window.
+            WindowMode::Window => (vec![(0.06, 0.1, 0.42, 0.8)], (0.52, 0.1, 0.42, 0.8)),
+            WindowMode::Overlay => {
+                (vec![(0.06, 0.1, 0.42, 0.8), (0.52, 0.1, 0.42, 0.8)], (0.2, 0.18, 0.6, 0.64))
+            }
+            WindowMode::Panel => {
+                let x = if side == Side::Left { 0.04 } else { 0.7 };
+                (vec![(0.06, 0.1, 0.42, 0.8), (0.52, 0.1, 0.42, 0.8)], (x, 0.06, 0.26, 0.88))
+            }
+        };
+        for (x, y, w, h) in behind {
+            fill(place(x, y, w, h), 3.0, other, 0.25);
+        }
+        let (x, y, w, h) = place(rest.0, rest.1, rest.2, rest.3);
+        if form != WindowMode::Window {
+            // An edge, so that it stands out from what is behind it.
+            let edge = f64::from(pxf(2.0)).round();
+            fill((x - edge, y - edge, w + 2.0 * edge, h + 2.0 * edge), 5.0, palette.surface_highest, 1.0);
+        }
+        fill((x, y, w, h), 3.0, palette.primary, 1.0);
+    });
+    area
 }

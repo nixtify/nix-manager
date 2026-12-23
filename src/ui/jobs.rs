@@ -25,6 +25,7 @@ use crate::{
         preview::{self, Preview},
         profiles, pull,
         root::{self, Done},
+        status,
         storage::{self, Store},
         switches::Values,
     },
@@ -304,13 +305,21 @@ impl App {
                     app.look_ahead();
                     return;
                 }
-                app.preview.replace(Some(guess));
+                app.show_preview(guess);
                 app.refresh_if(&[Page::Overview, Page::Updates]);
                 if app.settings.borrow().updates.exact {
                     app.look_closer();
                 }
             },
         );
+    }
+
+    fn show_preview(&self, preview: Preview) {
+        let is_whole = preview.updates.len() == self.data.borrow().news().len();
+        if is_whole && (preview.exact.is_some() || !preview.changes.list.is_empty()) {
+            status::remember(&preview.updates, preview.changes.list.len());
+        }
+        self.preview.replace(Some(preview));
     }
 
     /// Lets Nix work out the exact list.
@@ -344,9 +353,7 @@ impl App {
                 app.busy.ahead.replace(None);
                 if app.chosen_updates() == wanted {
                     match result {
-                        Ok(exact) => {
-                            app.preview.replace(Some(exact));
-                        }
+                        Ok(exact) => app.show_preview(exact),
                         // The update would fail in the same way, so it is good to know that early.
                         Err(error) => {
                             app.busy.problem.replace(Some(Problem::of(&error)));
