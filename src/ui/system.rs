@@ -8,7 +8,7 @@ use super::{
     App,
     widgets::{
         Section, badge, button, chips, choice, clear, column, columns, dock, empty, insert, label, line,
-        paragraph, setting, text_button, toggle,
+        paragraph, px, setting, text_button, toggle,
     },
     words,
 };
@@ -261,6 +261,7 @@ fn feature_row(app: &Rc<App>, catalog: &Catalog, feature: &Feature) -> gtk::Box 
     if is_on && !feature.parts.is_empty() {
         let parts = column(10.0);
         parts.add_css_class("details");
+        parts.set_margin_top(px(4.0));
         for part in &feature.parts {
             let key = format!("{}.{}", feature.name, part.name);
             parts.append(&switch_row(app, catalog, &key, &title(&part.name), &part.description));

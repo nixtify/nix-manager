@@ -235,6 +235,10 @@ fn show_results(app: &Rc<App>) {
 }
 
 fn result(app: &Rc<App>, one: &Found) -> gtk::Box {
+    let data = app.data.borrow();
+    let is_mine = data.programs.iter().any(|program| program.short() == one.attribute);
+    let is_in_system =
+        app.slow.borrow().installed.as_ref().is_some_and(|packages| packages.1.contains(&one.attribute));
     let row = line(12.0);
     row.add_css_class("line");
     let words = column(2.0);
@@ -244,6 +248,9 @@ fn result(app: &Rc<App>, one: &Found) -> gtk::Box {
     head.append(&label(&one.version, &["caption", "version"]));
     if !one.is_free {
         head.append(&badge("Not free software", ""));
+    }
+    if is_in_system && !is_mine {
+        head.append(&badge("In your system", "mild"));
     }
     words.append(&head);
     if !one.description.is_empty() {
@@ -255,10 +262,6 @@ fn result(app: &Rc<App>, one: &Found) -> gtk::Box {
         row.append(&icon_button("link", "Open its web page", move || opening.open_page(&page)));
     }
 
-    let data = app.data.borrow();
-    let is_mine = data.programs.iter().any(|program| program.short() == one.attribute);
-    let is_in_system =
-        app.slow.borrow().installed.as_ref().is_some_and(|packages| packages.1.contains(&one.attribute));
     let busy =
         app.job.borrow().as_ref().is_some_and(|job| job.title == format!("Installing {}", one.attribute));
     if busy {
@@ -268,9 +271,6 @@ fn result(app: &Rc<App>, one: &Found) -> gtk::Box {
     } else if one.is_blocked {
         row.append(&badge("Broken or unsafe", "stale"));
     } else {
-        if is_in_system {
-            row.append(&badge("In your system", "mild"));
-        }
         let (adding, wanted) = (Rc::clone(app), one.clone());
         let add = button("plus", "Install", &[], move || install(&adding, &wanted));
         add.set_sensitive(!app.is_working());

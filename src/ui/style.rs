@@ -49,6 +49,8 @@ button.sample:checked .caption {{ color: {primary}; opacity: 1; font-weight: 600
 .slim .scrim {{ border-radius: {r_panel}; }}
 .slim .page {{ padding: {card}; }}
 .slim .dock, .slim .status {{ padding: {space_m} {card}; }}
+.slim .dock button {{ padding: 0 {space_m}; }}
+.slim .dock button.primary {{ min-width: 0; padding: 0 {card}; }}
 .strip {{ background: {low}; border-bottom: 1px solid {outline}; padding: {space_s}; }}
 .strip button.nav {{ padding: 0 {space_s}; }}
 
