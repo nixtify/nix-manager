@@ -20,8 +20,6 @@ pub struct Vitals {
     /// Bytes per second.
     pub read: f64,
     pub written: f64,
-    pub received: f64,
-    pub sent: f64,
     /// Degrees of the processor.
     pub temperature: Option<f64>,
 }
@@ -33,8 +31,6 @@ struct Counters {
     processor: (u64, u64),
     /// Read and written.
     disks: (u64, u64),
-    /// Received and sent.
-    network: (u64, u64),
 }
 
 /// Compares every look with the one before.
@@ -51,8 +47,7 @@ impl Watch {
         let read = |path: &str| fs::read_to_string(path).unwrap_or_default();
         let counters = Counters {
             processor: processor(&read("/proc/stat")),
-            disks: disks(&read("/proc/diskstats"), has_device("/sys/block")),
-            network: network(&read("/proc/net/dev"), has_device("/sys/class/net")),
+            disks: disks(&read("/proc/diskstats"), is_disk()),
         };
         let (since, before) = self.before.replace((Instant::now(), counters))?;
         let seconds = since.elapsed().as_secs_f64().max(0.001);
@@ -67,8 +62,6 @@ impl Watch {
             memory: facts::memory(&read("/proc/meminfo")).unwrap_or_default(),
             read: speed(counters.disks.0, before.disks.0),
             written: speed(counters.disks.1, before.disks.1),
-            received: speed(counters.network.0, before.network.0),
-            sent: speed(counters.network.1, before.network.1),
             temperature: sensor.as_deref().and_then(degrees),
         })
     }
@@ -88,16 +81,13 @@ fn processor(stat: &str) -> (u64, u64) {
     (all - idle, all)
 }
 
-/// Says which names in a folder of the kernel are real hardware. Parts of disks, bridges and tunnels would count
-/// everything twice. Where nothing is real, as in some containers, everything counts.
-fn has_device(folder: &str) -> impl Fn(&str) -> bool + use<> {
-    let is_real = |path: &Path| path.join("device").exists();
-    let entries: Vec<PathBuf> =
-        fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path()).collect();
+/// Says which names are real disks. Their parts, and what lies above them, would count everything twice. Where nothing
+/// is real, as in some containers, everything counts.
+fn is_disk() -> impl Fn(&str) -> bool {
+    let entries = fs::read_dir("/sys/block").into_iter().flatten().flatten();
     let real: Vec<String> = entries
-        .iter()
-        .filter(|path| is_real(path))
-        .filter_map(|path| Some(path.file_name()?.to_str()?.to_string()))
+        .filter(|entry| entry.path().join("device").exists())
+        .filter_map(|entry| entry.file_name().into_string().ok())
         .collect();
     move |name| real.is_empty() || real.iter().any(|one| one == name)
 }
@@ -108,17 +98,6 @@ fn disks(stats: &str, is_real: impl Fn(&str) -> bool) -> (u64, u64) {
         let bytes = |place: usize| number(line.get(place).copied()) * SECTOR;
         (sum.0 + bytes(5), sum.1 + bytes(9))
     })
-}
-
-fn network(stats: &str, is_real: impl Fn(&str) -> bool) -> (u64, u64) {
-    let lines = stats.lines().filter_map(|line| line.split_once(':'));
-    lines
-        .map(|(name, numbers)| (name.trim(), numbers))
-        .filter(|(name, _)| *name != "lo" && is_real(name))
-        .fold((0, 0), |sum, (_, numbers)| {
-            let bytes = |place: usize| number(numbers.split_whitespace().nth(place));
-            (sum.0 + bytes(0), sum.1 + bytes(8))
-        })
 }
 
 /// The sensor of the processor. Others would say something about a disk or a battery.
@@ -162,9 +141,6 @@ mod tests {
         assert_eq!(processor(""), (0, 0));
         let stats = " 259 0 nvme0n1 5 0 100 1 6 0 200 2 0 1 3\n 259 1 nvme0n1p1 5 0 100 1 6 0 200 2 0 1 3\n";
         assert_eq!(disks(stats, |name| name == "nvme0n1"), (100 * SECTOR, 200 * SECTOR));
-        let stats = "Inter-|   Receive\n face |bytes\n    lo: 9 1 0 0 0 0 0 0 9 1 0 0 0 0 0 0\n  eth0:1000 5 0 0 0 0 0 0 50 1 0 0 0 0 0 0\n";
-        assert_eq!(network(stats, |_| true), (1000, 50));
-        assert_eq!(network(stats, |name| name == "wlan0"), (0, 0));
     }
 
     #[test]

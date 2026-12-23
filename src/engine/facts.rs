@@ -5,6 +5,7 @@ use std::{fs, os::unix::fs::MetadataExt, path::Path, process::Command, time::Dur
 use super::{
     run,
     storage::{self, Disk},
+    store,
 };
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -43,8 +44,8 @@ impl Facts {
             host: word("/proc/sys/kernel/hostname"),
             kernel: word("/proc/sys/kernel/osrelease"),
             // Several names mean that later ones are close relatives.
-            desktop: variable("XDG_CURRENT_DESKTOP").split(':').next().unwrap_or_default().into(),
-            shell: shell.rsplit('/').next().unwrap_or_default().into(),
+            desktop: with_version(variable("XDG_CURRENT_DESKTOP").split(':').next().unwrap_or_default()),
+            shell: with_version(shell.rsplit('/').next().unwrap_or_default()),
             model: model(|name| word(&format!("/sys/class/dmi/id/{name}")))
                 .unwrap_or_else(|| word("/proc/device-tree/model").trim_end_matches('\0').into()),
             processor: processor(&read("/proc/cpuinfo")),
@@ -54,6 +55,16 @@ impl Facts {
             user,
         }
     }
+}
+
+/// "fish" → "fish 4.3", from the name of the program in the store, so that nothing has to be started.
+fn with_version(name: &str) -> String {
+    let programs = Path::new("/run/current-system/sw/bin");
+    let names = [name.to_string(), name.to_lowercase()];
+    let found =
+        names.iter().filter(|name| !name.is_empty()).find_map(|name| store::target(programs.join(name)));
+    let version = found.map(|path| store::split_name(&path).1.to_string()).unwrap_or_default();
+    format!("{name} {version}").trim().to_string()
 }
 
 /// Seconds since the start.
@@ -116,6 +127,8 @@ fn model(field: impl Fn(&str) -> String) -> Option<String> {
         "LENOVO" => "Lenovo",
         first => first,
     };
+    // "(AMD Ryzen 7040Series)" says something about the processor, which has a line of its own.
+    let name = name.split(" (").next().unwrap_or_default();
     Some(format!("{short} {name}").trim().to_string())
 }
 
@@ -223,7 +236,7 @@ mod tests {
         ];
         assert_eq!(name(&own), some("ASUS PRIME B650"));
         assert_eq!(
-            name(&[("sys_vendor", "Framework"), ("product_name", "Laptop 13")]),
+            name(&[("sys_vendor", "Framework"), ("product_name", "Laptop 13 (AMD Ryzen 7040Series)")]),
             some("Framework Laptop 13")
         );
         assert_eq!(

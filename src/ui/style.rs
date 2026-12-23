@@ -176,36 +176,46 @@ flowbox, flowboxchild {{ padding: 0; margin: 0; background: transparent; }}
 .excerpt {{ font-family: monospace; font-size: {caption}; color: {variant}; }}
 .empty {{ padding: {space_xl} 0; color: {variant}; }}
 .empty .heading {{ color: {on_surface}; }}
-.hero {{ padding: {space_l}; }}
-.number {{ font-size: {huge}; font-weight: 700; font-variant-numeric: tabular-nums; }}
 .figure {{ font-size: {header}; font-weight: 700; font-variant-numeric: tabular-nums; }}
 logo {{ color: {primary}; }}
 
 /* Overview */
-.module, button.module {{
-  background: {container}; border: 1px solid {card_border}; border-radius: {r_xl}; padding: {card}; font-weight: 400;
-}}
-button.module:hover {{ background: {hover}; color: {on_hover}; border-color: transparent; }}
-button.module.primary {{ background: {primary}; color: {on_primary}; border-color: transparent; font-weight: 400; }}
-button.module.primary:hover {{ background: {hover}; color: {on_hover}; }}
-.module.wrong {{ color: {error}; background: {error_tint}; border-color: {error}; padding: {space_s} {card}; }}
 .key {{ font-size: {caption}; font-weight: 600; }}
-.reading {{ font-size: {title}; font-weight: 700; font-variant-numeric: tabular-nums; }}
+.data {{ color: {variant}; }}
 .fact {{ color: {secondary}; font-weight: 600; }}
-.second {{ color: {secondary}; }}
-.strip, .sign.news {{ color: {primary}; }}
-.sign {{ font-family: monospace; font-size: {caption}; }}
-button.module:hover .strip, button.module.primary .strip, button.module:hover .sign, button.module.primary .sign {{ color: inherit; }}
-button.shortcut, .module button.shortcut {{ background: {surface}; border-color: transparent; padding: {space_s} {space_m}; }}
-.module button.shortcut:hover {{ background: {hover}; color: {on_hover}; }}
-.module button.shortcut.primary {{ background: {primary}; color: {on_primary}; }}
-.module button.shortcut.primary:hover {{ background: {hover}; color: {on_hover}; }}
-.keys {{ font-family: monospace; font-size: {mini}; opacity: 0.7; }}
+.second, .lamps {{ color: {secondary}; }}
+.title.large {{ font-size: {huge}; }}
+button.way {{ background: transparent; border: none; padding: 0; font-weight: 400; border-radius: {r_md}; }}
+button.way:hover {{ background: transparent; color: {on_surface}; }}
+button.way:hover .framed {{ background: {container}; border-color: {hover}; }}
+button.way:hover .head > .section {{ color: {hover}; }}
+button.way.primary {{ background: transparent; color: {on_surface}; font-weight: 400; }}
+.way.primary .framed {{ border-color: {primary}; }}
+.way.primary .head > .section {{ color: {primary}; }}
+button.way.filled {{
+  background: {container}; border: 1px solid {card_border}; border-radius: {r_xl}; padding: {card};
+}}
+button.way.filled.primary {{ background: {primary}; color: {on_primary}; border-color: transparent; }}
+button.way.filled:hover {{ background: {hover}; color: {on_hover}; border-color: transparent; }}
+.way.filled.primary .dim, .way.filled.primary .data, .way.filled:hover .dim, .way.filled:hover .data {{ color: inherit; opacity: 0.75; }}
+.way.filled.primary .mono, .way.filled.primary .lamps, .way.filled:hover .mono, .way.filled:hover .lamps, .way.filled.primary .fact, .way.filled:hover .fact {{ color: inherit; }}
+.block {{ background: {highest}; color: {on_surface}; border-radius: {r_md}; min-height: {control}; font-size: {caption}; font-weight: 600; font-variant-numeric: tabular-nums; }}
+.framed .block {{ font-family: monospace; }}
+.block.running {{ background: {secondary}; color: {surface}; }}
+.block.next {{ box-shadow: inset 0 0 0 1px {secondary}; }}
+.block.rest {{ background: transparent; color: {variant}; }}
+.block.none {{ background: transparent; }}
+button.shortcut {{ background: {container}; border-color: transparent; }}
+.card.keyboard {{ padding-left: {space_s}; padding-right: {space_s}; }}
+.card button.shortcut {{ background: transparent; padding: 0 {space_s}; }}
+.card button.shortcut:hover {{ background: {hover}; color: {on_hover}; }}
+.card button.shortcut.primary {{ background: {primary}; color: {on_primary}; }}
+.card button.shortcut.primary:hover {{ background: {hover}; color: {on_hover}; }}
+.keys {{ font-family: monospace; font-size: {caption}; opacity: 0.6; }}
+.head.wrong > .section {{ color: {error}; }}
+.card.wrong {{ color: {error}; border-color: {error}; background: {error_tint}; }}
 verses {{ color: {on_surface}; }}
 
-.card button.tile, button.tile {{ background: {container}; border: 1px solid {card_border}; border-radius: {r_xl}; padding: {card}; font-weight: 400; }}
-button.tile:hover {{ background: {hover}; color: {on_hover}; border-color: transparent; }}
-button.tile:hover .caption, button.tile:hover .bad, button.tile:hover .accent {{ color: inherit; }}
 .card button.open, button.open {{ background: transparent; border-color: transparent; padding: 0; font-weight: 400; outline-offset: {space_xs}; }}
 .card button.open:hover {{ background: transparent; color: {primary}; border-color: transparent; }}
 .card button.open:active {{ background: transparent; color: {primary}; }}

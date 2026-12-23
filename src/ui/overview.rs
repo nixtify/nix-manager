@@ -1,5 +1,5 @@
-//! How the system is doing, in one look. The page is made of modules that stand on their own: `PLANS` says where they
-//! are, and every module is a function or a type that gives one widget.
+//! How the system is doing, in one look. The page is made of modules that stand on their own, and a map for each style
+//! and width says where they are.
 
 use std::{
     cell::{Cell, OnceCell, RefCell},
@@ -10,21 +10,21 @@ use std::{
 use gtk::{Align, glib, pango, prelude::*};
 
 use super::{
-    App, Page, activity,
-    drawings::{Strip, paint, rounded},
+    App, Page, activity, diff,
+    drawings::{Lamps, paint, rounded},
     logo::{Logo, Mode, decoded},
     look,
-    mosaic::{Mosaic, Plan},
+    mosaic::{Air, Mosaic, Plan},
     motion,
     pulse::Live,
     sheets,
-    widgets::{background, clear, column, describe, icon, label, line, px, pxf},
+    widgets::{background, card, clear, column, describe, icon, label, line, px, pxf, separator, titled},
     words,
 };
 use crate::{
+    config::Style,
     engine::{
         facts::{self, Facts},
-        prepare::Prepared,
         store::Kind,
         switches::Values,
     },
@@ -32,21 +32,46 @@ use crate::{
     theme::{Color, Palette},
 };
 
-/// Where the modules are: i(dentity), l(ive), h(ealth), u(pdates), g(enerations), s(torage), c(onfiguration),
-/// k(eys). Health is only there when something is wrong.
-const PLANS: [Plan; 3] = [
-    Plan { from: 960.0, map: &["iiiiiiiillll", "hhhhhhhhhhhh", "uuugggsssccc", "kkkkkkkkkkkk"] },
-    Plan { from: 480.0, map: &["ii", "ll", "hh", "ug", "sc", "kk"] },
-    Plan { from: 0.0, map: &["i", "h", "u", "c", "g", "s", "l", "k"] },
+/// Where the modules are: i(dentity), c(pu), m(emory), d(isk), h(ealth), u(pdates), s(tore), g(enerations),
+/// f(older of the configuration), k(eys). Health is only there when something is wrong.
+const CONSOLE: [Plan; 4] = [
+    Plan { from: 1180.0, map: &["iiiicc", "iiiimm", "iiiidd", "hhhhhh", "uussgg", "fffkkk"] },
+    Plan { from: 960.0, map: &["iiiicc", "iiiimm", "iiiidd", "hhhhhh", "uussgg", "ffkkkk"] },
+    Plan { from: 480.0, map: &["ii", "cm", "dd", "hh", "us", "gf", "kk"] },
+    Plan { from: 0.0, map: &["i", "h", "u", "s", "g", "f", "c", "m", "d", "k"] },
+];
+const OPEN: [Plan; 3] = [
+    Plan {
+        from: 960.0,
+        map: &["iiiiiiiiiiii", "ccccmmmmdddd", "hhhhhhhhhhhh", "uuusssgggfff", "kkkkkkkkkkkk"],
+    },
+    Plan { from: 480.0, map: &["iiiiii", "ccmmdd", "hhhhhh", "uuusss", "gggfff", "kkkkkk"] },
+    Plan { from: 0.0, map: &["i", "h", "u", "s", "g", "f", "c", "m", "d", "k"] },
 ];
 const GAP: f32 = 16.0;
 
-/// The logo beside the facts, or above them.
-const IDENTITY: [Plan; 2] = [Plan { from: 500.0, map: &["llllfffff"] }, Plan { from: 0.0, map: &["l", "f"] }];
-const KEYS: [Plan; 3] = [
-    Plan { from: 900.0, map: &["abcdef"] },
-    Plan { from: 420.0, map: &["abc", "def"] },
-    Plan { from: 0.0, map: &["ab", "cd", "ef"] },
+/// The logo beside the facts, or above them. Without a frame both stand in the middle of the page.
+const FRAMED: [Plan; 3] = [
+    Plan { from: 740.0, map: &["lllllffff"] },
+    Plan { from: 520.0, map: &["lf"] },
+    Plan { from: 0.0, map: &["l", "f"] },
+];
+const CENTERED: [Plan; 3] = [
+    Plan { from: 1100.0, map: &["..llllllfffffff."] },
+    Plan { from: 520.0, map: &["lf"] },
+    Plan { from: 0.0, map: &["l", "f"] },
+];
+
+const KEYS: [Plan; 2] = [
+    Plan { from: 400.0, map: &["ab", "cd", "ef"] },
+    Plan { from: 0.0, map: &["a", "b", "c", "d", "e", "f"] },
+];
+/// The same without a frame. One row has no room for the way to the generations, which stand right above it.
+const BAR: [Plan; 4] = [
+    Plan { from: 1180.0, map: &["abcdf"] },
+    Plan { from: 700.0, map: &["abc", "dfe"] },
+    Plan { from: 400.0, map: &["ab", "cd", "fe"] },
+    Plan { from: 0.0, map: &["a", "b", "c", "d", "f", "e"] },
 ];
 
 /// Seconds after which the sizes of the store are weighed again.
@@ -56,8 +81,8 @@ const FULL: f64 = 0.05;
 
 /// What stays the same while the page is written anew, because it moves on its own.
 pub struct Scene {
-    /// The interface size it was made for.
-    scale: f32,
+    /// The interface size and the style it was made for.
+    made_for: (f32, Style),
     page: Mosaic,
     identity: Rc<Identity>,
     _live: Rc<Live>,
@@ -68,21 +93,23 @@ pub struct Scene {
 impl App {
     fn scene(self: &Rc<Self>) -> Rc<Scene> {
         if let Some(scene) = &*self.overview.borrow()
-            && scene.scale == super::scale()
+            && scene.made_for == (super::scale(), look().style)
         {
             return Rc::clone(scene);
         }
         let live = Live::new();
         let scene = Rc::new(Scene {
-            scale: super::scale(),
-            page: Mosaic::new(&PLANS, GAP),
+            made_for: (super::scale(), look().style),
+            page: Mosaic::new(if is_console() { &CONSOLE } else { &OPEN }, GAP),
             identity: Rc::new(Identity::new()),
             _live: Rc::clone(&live),
             has_weighed: Cell::default(),
         });
         scene.page.set_vexpand(true);
         scene.page.put('i', &scene.identity.widget);
-        scene.page.put('l', &module(&Head::new("cpu", "Right now"), &live.widget));
+        for (letter, widget) in "cmd".chars().zip(live.widgets()) {
+            scene.page.put(letter, widget);
+        }
         self.overview.replace(Some(Rc::clone(&scene)));
         let app = Rc::clone(self);
         // Uptime goes on while somebody looks at it.
@@ -124,6 +151,10 @@ impl App {
     }
 }
 
+fn is_console() -> bool {
+    look().style == Style::Console
+}
+
 pub fn fill(app: &Rc<App>, content: &gtk::Box) {
     let scene = app.scene();
     let page = &scene.page;
@@ -144,9 +175,9 @@ pub fn fill(app: &Rc<App>, content: &gtk::Box) {
         None => page.take('h'),
     }
     page.put('u', &updates(app, first));
+    page.put('s', &store(app, first));
     page.put('g', &generations(app));
-    page.put('s', &storage(app, first));
-    page.put('c', &configuration(app, first));
+    page.put('f', &configuration(app, first));
     page.put('k', &shortcuts(app, first));
     if is_new {
         page.arrive();
@@ -197,69 +228,75 @@ impl Need {
 
 // The frame that all modules share
 
-/// The first line of a module: what it is about, and something short on the right.
-struct Head {
-    row: gtk::Box,
-    aside: gtk::Label,
+/// Small words of data, which the console writes in monospace.
+fn data(text: &str) -> gtk::Label {
+    label(text, &["data", if is_console() { "mono" } else { "caption" }])
 }
 
-impl Head {
-    fn new(symbol: &str, name: &str) -> Self {
-        let row = line(8.0);
-        row.append(&icon(symbol));
-        let name = label(name, &["key"]);
-        name.set_ellipsize(pango::EllipsizeMode::None);
-        row.append(&name);
-        let aside = label("", &["caption"]);
-        aside.set_hexpand(true);
-        aside.set_xalign(1.0);
-        row.append(&aside);
-        Self { row, aside }
+/// Two texts at both ends of a line.
+fn ends(left: &impl IsA<gtk::Widget>, right: &impl IsA<gtk::Widget>) -> gtk::Box {
+    let row = line(12.0);
+    left.set_hexpand(true);
+    left.set_halign(Align::Start);
+    row.append(left);
+    row.append(right);
+    row
+}
+
+/// "3 sources have news": the number is what somebody sees from far away.
+fn figure(large: &str, rest: &str) -> gtk::Box {
+    let row = line(8.0);
+    let large = label(large, &["title", "version"]);
+    // The number stays whole, and words give way to it.
+    if !rest.is_empty() {
+        large.set_ellipsize(pango::EllipsizeMode::None);
     }
-
-    fn say(self, aside: &str) -> Self {
-        self.aside.set_label(aside);
-        self
+    for part in [large, label(rest, &["dim"])] {
+        part.set_valign(Align::Baseline);
+        row.append(&part);
     }
+    row
 }
 
-/// A module that is only looked at.
-fn module(head: &Head, body: &impl IsA<gtk::Widget>) -> gtk::Box {
-    let whole = column(12.0);
-    whole.add_css_class("module");
-    whole.append(&head.row);
-    whole.append(body);
-    whole
-}
-
-/// A module that leads to a page: a large word, a picture, and what there is to know about it. The words stand at the
-/// bottom, so that they line up with those of its neighbours.
+/// A module that leads to a page. What matters stands at the top and the details at the bottom, so that both line up
+/// with those of the neighbours.
 fn way(
-    head: Head,
-    figure: &gtk::Label,
-    picture: &impl IsA<gtk::Widget>,
-    detail: &gtk::Label,
+    title: &str,
+    aside: &str,
+    top: &[gtk::Widget],
+    foot: Option<&gtk::Widget>,
     is_first: bool,
     action: impl Fn() + 'static,
 ) -> gtk::Button {
-    let whole = column(0.0);
-    whole.append(&head.row);
-    figure.add_css_class("figure");
-    figure.set_vexpand(true);
-    figure.set_valign(Align::End);
-    figure.set_margin_top(px(10.0));
-    whole.append(figure);
-    // As tall as a line of text, because for some it is one.
-    picture.set_height_request(px(18.0));
-    picture.set_margin_top(px(4.0));
-    picture.set_margin_bottom(px(6.0));
-    whole.append(picture);
-    detail.add_css_class("caption");
-    whole.append(detail);
-    let button = gtk::Button::builder().child(&whole).css_classes(["module"]).build();
+    let whole = card(4.0);
+    top.iter().for_each(|part| whole.append(part));
+    if let Some(foot) = foot {
+        foot.set_vexpand(true);
+        foot.set_valign(Align::End);
+        foot.set_margin_top(px(if is_console() { 12.0 } else { 24.0 }));
+        whole.append(foot);
+    }
+    let has_aside = !aside.is_empty();
+    let aside = data(aside);
+    let content = if is_console() {
+        titled(title, has_aside.then_some(aside.upcast_ref()), &whole)
+    } else {
+        // The title is a part of the card here, because all of it is one button.
+        whole.remove_css_class("card");
+        let head = ends(&label(title, &["key"]), &aside);
+        head.set_margin_bottom(px(8.0));
+        whole.prepend(&head);
+        whole.upcast()
+    };
+    let button = gtk::Button::builder().child(&content).css_classes(["way"]).build();
+    if !is_console() {
+        button.add_css_class("filled");
+    }
     if is_first {
         button.add_css_class("primary");
     }
+    // Without frames, the room that is left belongs to the logo.
+    button.set_vexpand(is_console());
     button.connect_clicked(move |_| action());
     button
 }
@@ -268,11 +305,14 @@ fn way(
 
 /// Logo and facts, as programs like fastfetch show them.
 struct Identity {
-    widget: gtk::Box,
+    widget: gtk::Widget,
     logo: Logo,
-    title: [gtk::Label; 3],
+    /// User and computer, or both in one title.
+    names: Vec<gtk::Label>,
+    /// The version, in the line of the frame.
+    release: gtk::Label,
     /// The value of every fact, with everything in its row.
-    rows: Vec<(gtk::Label, [gtk::Widget; 2])>,
+    rows: Vec<(gtk::Label, [gtk::Widget; 3])>,
     list: gtk::Box,
     facts: OnceCell<Facts>,
     values: RefCell<Vec<String>>,
@@ -281,22 +321,23 @@ struct Identity {
     arrives: Cell<bool>,
 }
 
-const FACTS: [(&str, &str); 14] = [
-    ("flake", "OS"),
-    ("laptop", "Host"),
-    ("kernel", "Kernel"),
-    ("clock", "Uptime"),
-    ("box", "Packages"),
-    ("terminal", "Shell"),
-    ("monitor", "Desktop"),
-    ("cpu", "CPU"),
-    ("graphics", "GPU"),
-    ("graphics", "GPU"),
-    ("memory", "Memory"),
-    ("drive", "Disk"),
-    ("layers", "Generation"),
-    ("restore", "Last change"),
+const FACTS: [&str; 13] = [
+    "OS",
+    "Host",
+    "Kernel",
+    "Uptime",
+    "Packages",
+    "Shell",
+    "Desktop",
+    "CPU",
+    "GPU",
+    "GPU",
+    "Memory",
+    "Disk",
+    "Generation",
 ];
+/// The least height of a line of the list, and the one it takes where there is room.
+const LINE: (f32, f32) = (22.0, 32.0);
 /// How long a value takes to be decoded, and how much later the next one begins, in seconds.
 const DECODES: (f64, f64) = (0.5, 0.045);
 
@@ -306,49 +347,69 @@ impl Identity {
         logo.set_vexpand(true);
         logo.set_has_tooltip(false);
         logo.update_property(&[gtk::accessible::Property::Label("NixOS")]);
-        let list = column(10.0);
+        let list = column(0.0);
         list.set_valign(Align::Center);
-        let head = line(0.0);
-        let title = [
-            label("", &["title", "accent"]),
-            label("@", &["title", "quiet"]),
-            label("", &["title", "second"]),
-        ];
-        title.iter().for_each(|part| head.append(part));
-        list.append(&head);
-        list.append(&super::widgets::separator());
-        let table = gtk::Grid::builder().column_spacing(px(18.0)).row_spacing(px(5.0)).build();
-        let rows = FACTS.iter().enumerate().map(|(at, (symbol, name))| {
-            let key = line(10.0);
-            key.add_css_class("fact");
-            key.append(&icon(symbol));
-            key.append(&label(name, &[]));
-            let value = label("", &["version"]);
+        let mut names = Vec::new();
+        if !is_console() {
+            let name = line(0.0);
+            for (text, color) in [("", "accent"), ("@", "quiet"), ("", "second")] {
+                let part = label(text, &["title", "large", color]);
+                part.set_ellipsize(pango::EllipsizeMode::None);
+                name.append(&part);
+                if text.is_empty() {
+                    names.push(part);
+                }
+            }
+            name.set_margin_bottom(px(10.0));
+            list.append(&name);
+            let line = separator();
+            line.set_margin_bottom(px(10.0));
+            list.append(&line);
+        }
+        let table = gtk::Grid::builder().column_spacing(px(20.0)).build();
+        let rows = FACTS.iter().enumerate().map(|(at, name)| {
+            let classes: &[&str] = if is_console() { &["fact", "mono"] } else { &["fact"] };
+            let key = label(name, classes);
+            let value = label("", if is_console() { &["mono"] } else { &["version"] });
             value.set_hexpand(true);
             // Two lines where there is little room, and never more.
             value.set_wrap(true);
+            value.set_wrap_mode(pango::WrapMode::WordChar);
             value.set_lines(2);
-            key.set_valign(Align::Start);
-            value.set_valign(Align::Start);
             whole_on_hover(&value);
-            table.attach(&key, 0, at as i32, 1, 1);
-            table.attach(&value, 1, at as i32, 1, 1);
-            (value.clone(), [key.upcast(), value.upcast()])
+            let air = Air::new(LINE);
+            for (column, widget) in [&key, &value].into_iter().enumerate() {
+                widget.set_valign(Align::Center);
+                table.attach(widget, column as i32, at as i32, 1, 1);
+            }
+            table.attach(&air, 2, at as i32, 1, 1);
+            (value.clone(), [key.upcast(), value.upcast(), air.upcast()])
         });
         let rows = rows.collect();
         list.append(&table);
         list.append(&swatches());
-        let sides = Mosaic::new(&IDENTITY, 28.0);
+        let sides = Mosaic::new(if is_console() { &FRAMED } else { &CENTERED }, 28.0);
         sides.set_vexpand(true);
         sides.put('l', &logo);
         sides.put('f', &list);
-        let widget = column(0.0);
-        widget.add_css_class("module");
-        widget.append(&sides);
+        let release = data("");
+        let widget = if is_console() {
+            let card = card(0.0);
+            card.append(&sides);
+            let whole = titled("", Some(release.upcast_ref()), &card);
+            // Who this is becomes known a moment later.
+            let head = whole.first_child().and_then(|head| head.first_child());
+            names.extend(head.and_downcast::<gtk::Label>());
+            whole
+        } else {
+            sides.upcast()
+        };
+        widget.set_vexpand(true);
         Self {
             widget,
             logo,
-            title,
+            names,
+            release,
             rows,
             list,
             facts: OnceCell::new(),
@@ -371,43 +432,44 @@ impl Identity {
         });
         self.logo.queue_draw();
         let Some(facts) = self.facts.get().filter(|_| data.is_loaded) else { return };
-        self.title[0].set_label(&facts.user);
-        self.title[2].set_label(&facts.host);
+        match &self.names[..] {
+            [user, host] => {
+                user.set_label(&facts.user);
+                host.set_label(&facts.host);
+            }
+            names => names.iter().for_each(|name| name.set_label(&format!("{}@{}", facts.user, facts.host))),
+        }
         self.list
             .update_property(&[gtk::accessible::Property::Label(&format!("{}@{}", facts.user, facts.host))]);
         let running = data.running();
         let card = |number: usize| facts.graphics.get(number).cloned().unwrap_or_default();
-        let known =
-            |number: usize, one: &str| if number > 0 { words::count(number, one) } else { String::new() };
-        let with = |name: &str, more: String| match (name, more.as_str()) {
-            ("", _) => String::new(),
-            (name, "") => name.to_string(),
-            (name, more) => format!("{name}, {more}"),
-        };
+        let some = |is_known: bool, text: String| if is_known { text } else { String::new() };
         let release = running.map(|one| words::release(&one.version)).unwrap_or_default();
+        self.release.set_label(&release);
         // The file knows the name that belongs to the number, but only as long as it is about the same system.
-        let system = match (&facts.system, release.as_str()) {
-            (system, "") => system.clone(),
-            (system, release) if system.contains(release) => system.clone(),
-            (_, release) => format!("NixOS {release}"),
-        };
-        let disk =
-            data.disk.map(|disk| format!("{} left of {}", words::size(disk.left), words::size(disk.size)));
+        let system =
+            if facts.system.contains(&release) { &facts.system } else { &format!("NixOS {release}") };
+        let threads = words::count(facts.threads, "thread").replace(' ', "\u{a0}");
+        let threads = some(facts.threads > 0, format!(", {threads}"));
+        let disk = data.disk;
+        let disk = disk.map(|disk| format!("{} free", words::part_of(disk.left, disk.size)));
+        let packages = data.usage.packages;
         let values = [
-            system,
+            some(!system.is_empty(), format!("{system} {}", std::env::consts::ARCH)),
             facts.model.clone(),
-            if facts.kernel.is_empty() { String::new() } else { format!("Linux {}", facts.kernel) },
+            some(!facts.kernel.is_empty(), format!("Linux {}", facts.kernel)),
             words::span(facts::uptime()),
-            if data.usage.packages > 0 { data.usage.packages.to_string() } else { String::new() },
+            some(packages > 0, words::thousands(packages)),
             facts.shell.clone(),
             facts.desktop.clone(),
-            with(&facts.processor, known(facts.threads, "thread")),
+            some(!facts.processor.is_empty(), format!("{}{threads}", facts.processor)),
             card(0),
             card(1),
-            if facts.memory > 0 { words::size(facts.memory) } else { String::new() },
+            some(facts.memory > 0, words::size(facts.memory)),
             disk.unwrap_or_default(),
-            running.map(|one| format!("{} of {}", one.number, data.generations.len())).unwrap_or_default(),
-            running.map(|one| words::ago(one.created)).unwrap_or_default(),
+            running
+                .map(|one| format!("{}, made {}", one.number, words::ago(one.created)))
+                .unwrap_or_default(),
         ];
         for ((_, row), value) in self.rows.iter().zip(&values) {
             row.iter().for_each(|widget| widget.set_visible(!value.is_empty()));
@@ -458,7 +520,7 @@ impl Identity {
 
 /// The colors of the theme, as every program of this kind shows them at the end.
 fn swatches() -> gtk::DrawingArea {
-    let colors: [fn(&Palette) -> Color; 8] = [
+    let colors: [fn(&Palette) -> Color; 7] = [
         |palette| palette.primary,
         |palette| palette.secondary,
         |palette| palette.tertiary,
@@ -466,19 +528,18 @@ fn swatches() -> gtk::DrawingArea {
         |palette| palette.on_surface,
         |palette| palette.on_surface_variant,
         |palette| palette.outline,
-        |palette| palette.surface_highest,
     ];
-    let (side, gap) = (px(14.0), px(6.0));
+    let (side, tall, gap) = (px(24.0), px(12.0), px(6.0));
     let width = (side + gap) * colors.len() as i32 - gap;
-    let area = gtk::DrawingArea::builder().content_width(width).content_height(side).build();
+    let area = gtk::DrawingArea::builder().content_width(width).content_height(tall).build();
     area.set_halign(Align::Start);
-    area.set_margin_top(px(4.0));
+    area.set_margin_top(px(10.0));
     area.set_accessible_role(gtk::AccessibleRole::Presentation);
     area.set_draw_func(move |_, context, _, _| {
         let look = look();
         for (at, color) in colors.iter().enumerate() {
-            let place = (f64::from(at as i32 * (side + gap)), 0.0, f64::from(side), f64::from(side));
-            rounded(context, place, f64::from(pxf(4.0) * look.corners));
+            let place = (f64::from(at as i32 * (side + gap)), 0.0, f64::from(side), f64::from(tall));
+            rounded(context, place, f64::from(pxf(3.0) * look.corners));
             paint(context, color(&look.palette), 1.0);
             let _ = context.fill();
         }
@@ -511,270 +572,346 @@ fn repeat<W: IsA<gtk::Widget>>(widget: &W, every: Duration, step: impl Fn(&W) + 
 
 /// What the job, the sources or the system that waits have to say, whichever matters most.
 fn updates(app: &Rc<App>, first: Need) -> gtk::Button {
-    let data = app.data.borrow();
-    let head = Head::new("refresh", "Updates");
-    let (figure, detail, strip) = (label("", &[]), label("", &[]), Strip::new());
     let is_first = matches!(first, Need::Updates | Need::Restart);
     let going = Rc::clone(app);
     let go = |page: Page| move || going.go(page);
-    let checked = if data.check.time > 0 { words::ago(data.check.time) } else { String::new() };
     if let Some(job) = &*app.job.borrow() {
-        let live = job.live.clone();
-        let show = move |figure: &gtk::Label, detail: &gtk::Label, strip: &Strip| {
-            let state = live.lock();
-            figure.set_label(&format!("{:.0} %", state.progress() * 100.0));
-            detail.set_label(&activity::sentence(&state));
-            strip.fill(state.progress());
-        };
-        show(&figure, &detail, &strip);
-        let (words, picture) = (detail.clone(), strip.clone());
-        repeat(&figure, Duration::from_millis(250), move |figure| show(figure, &words, &picture));
-        return way(head.say(&job.title), &figure, &strip.area, &detail, is_first, go(Page::Activity));
+        return progress(job, is_first, go(Page::Activity));
     }
-    // One block for every source, and those with something new are lit.
-    let news = data.news();
-    let is_new = |name: &String| news.iter().any(|(new, _)| new == name);
-    strip.blocks(data.inputs.iter().map(|input| if is_new(&input.name) { 1.0 } else { 0.25 }).collect());
-    let say = |title: &str, text: String| {
-        figure.set_label(title);
-        detail.set_label(&text);
+    let known = app.data.borrow();
+    let news = known.news();
+    let sources = words::count(known.inputs.len(), "source");
+    let names = |list: &mut dyn Iterator<Item = &String>| list.cloned().collect::<Vec<_>>().join(", ");
+    let all = names(&mut known.inputs.iter().map(|input| &input.name));
+    let checked = if known.check.time > 0 && !known.inputs.is_empty() {
+        words::ago(known.check.time)
+    } else {
+        String::new()
     };
-    if let Some(prepared) = data.prepared.as_ref().filter(|_| data.is_loaded) {
-        say("Ready to switch", ready(prepared));
-        return way(head, &figure, &strip.area, &detail, is_first, go(Page::Activity));
+    let say = |large: &str, rest: &str, detail: &str, foot: &gtk::Box, action: Box<dyn Fn()>| {
+        let top = [figure(large, rest).upcast(), data(detail).upcast()];
+        way("Updates", &checked, &top, Some(foot.upcast_ref()), is_first, action)
+    };
+    let plain = |text: &str| ends(&data(text), &data(""));
+    if let Some(prepared) = known.prepared.as_ref().filter(|_| known.is_loaded) {
+        let (large, detail) = if prepared.is_same {
+            ("Nothing changes", "The build is the system you have")
+        } else {
+            ("Ready", "The new system is built")
+        };
+        let foot = if prepared.is_same {
+            plain("There is nothing to switch to")
+        } else if prepared.changes.list.iter().all(|change| change.kind == Kind::Rebuilt) {
+            plain("The same packages, with other settings")
+        } else {
+            ends(&diff::counts(&prepared.changes), &data(&words::growth(prepared.changes.growth)))
+        };
+        let rest = if prepared.is_same { "" } else { "to switch" };
+        return say(large, rest, detail, &foot, Box::new(go(Page::Activity)));
     }
     if first == Need::Restart {
-        say("Restart needed", "The new kernel starts with the computer".into());
         let asking = Rc::clone(app);
-        return way(head, &figure, &strip.area, &detail, is_first, move || asking.ask_restart());
+        let detail = "The new kernel starts with the computer";
+        return say(
+            "Restart",
+            "to finish",
+            detail,
+            &plain("Ask to restart"),
+            Box::new(move || asking.ask_restart()),
+        );
     }
-    let preview = app.preview.borrow();
-    let changes = preview.as_ref().map(|preview| &preview.changes.list[..]).unwrap_or_default();
-    let sources = words::count(data.inputs.len(), "source");
+    let count = news.len();
+    let go = Box::new(go(Page::Updates));
     match () {
-        _ if !data.is_loaded => say("Reading", "The state of your system".into()),
-        _ if app.busy.checking.get() => say("Looking", format!("Asking {sources}")),
-        _ if data.inputs.is_empty() => say("No sources", "They come with a configuration".into()),
-        _ if data.check.time == 0 => say("Not checked yet", sources),
-        _ if news.is_empty() => say("Up to date", format!("All {sources} are at their newest")),
-        _ if changes.is_empty() => {
-            say(&words::count(news.len(), "source"), "Something new, not known in detail yet".into());
+        _ if !known.is_loaded => say("Reading", "", "The state of your system", &plain(""), go),
+        _ if app.busy.checking.get() => say("Looking", "", &all, &plain(&format!("Asking {sources}")), go),
+        _ if known.inputs.is_empty() => {
+            say("No sources", "", "They come with a configuration", &plain(""), go)
         }
+        _ if known.check.time == 0 => say("Not checked", "yet", &all, &plain(&sources), go),
+        _ if count == 0 => say("Up to date", "", &all, &plain(&format!("{sources}, nothing newer")), go),
         _ => {
-            let known = |one: &&crate::engine::store::Change| one.is_chosen && one.kind != Kind::Rebuilt;
-            let names: Vec<&str> =
-                changes.iter().filter(known).take(2).map(|one| one.name.as_str()).collect();
-            let rest = changes.len() - names.len();
-            let text = match rest {
-                _ if names.is_empty() => format!("From {}", words::count(news.len(), "source")),
-                0 => names.join(" and "),
-                _ => format!("{} and {rest} more", names.join(", ")),
+            let preview = app.preview.borrow();
+            let preview = preview.as_ref().filter(|preview| !preview.changes.list.is_empty());
+            let foot = match preview {
+                Some(preview) => {
+                    let size = preview.exact.as_ref().filter(|exact| exact.download > 0);
+                    let size = size.map(|exact| format!("{} to load", words::size(exact.download)));
+                    ends(&diff::counts(&preview.changes), &data(&size.unwrap_or_default()))
+                }
+                None => plain("The packages are not known yet"),
             };
-            say(&words::count(changes.len(), "package"), text);
+            let rest = if count == 1 { "source has news" } else { "sources have news" };
+            say(&count.to_string(), rest, &names(&mut news.iter().map(|(name, _)| name)), &foot, go)
         }
     }
-    way(head.say(&checked), &figure, &strip.area, &detail, is_first, go(Page::Updates))
 }
 
-fn ready(prepared: &Prepared) -> String {
-    if prepared.is_same {
-        return "The new build is the system you have".into();
-    }
-    format!("{} change", words::count(prepared.changes.list.len(), "package"))
+/// A job that is running. It keeps itself up to date.
+fn progress(job: &super::jobs::Job, is_first: bool, action: impl Fn() + 'static) -> gtk::Button {
+    let (percent, lamps) = (label("", &["title", "version"]), Lamps::new());
+    percent.set_ellipsize(pango::EllipsizeMode::None);
+    let words = data("");
+    let live = job.live.clone();
+    let show = {
+        let (words, lamps) = (words.clone(), lamps.clone());
+        move |percent: &gtk::Label| {
+            let state = live.lock();
+            percent.set_label(&format!("{:.0} %", state.progress() * 100.0));
+            words.set_label(&activity::sentence(&state));
+            lamps.show(&[(state.progress(), 1.0)]);
+        }
+    };
+    show(&percent);
+    repeat(&percent, Duration::from_millis(250), show);
+    way(&job.title, "", &[percent.upcast(), words.upcast()], Some(lamps.area.upcast_ref()), is_first, action)
 }
 
-/// One block for every generation that exists. The running one is lit.
-fn generations(app: &Rc<App>) -> gtk::Button {
-    let data = app.data.borrow();
-    let head = Head::new("layers", "Generations");
-    let strip = Strip::new();
-    let list = &data.generations;
-    let light = |one: &crate::engine::generations::Generation| match () {
-        _ if one.is_running => 1.0,
-        _ if one.is_next => 0.6,
-        _ => 0.25,
-    };
-    // In the order in which they were made.
-    strip.blocks(list.iter().rev().map(light).collect());
-    let next = list.iter().find(|one| one.is_next && !one.is_running);
-    let detail = match (next, list.last()) {
-        (Some(next), _) => format!("{} starts next", next.number),
-        (_, Some(oldest)) if list.len() > 1 => format!("The oldest is from {}", words::ago(oldest.created)),
-        (_, Some(_)) => "Nothing to go back to yet".into(),
-        _ if !data.is_loaded => String::new(),
-        _ => "None found on this computer".into(),
-    };
-    let head = match data.running() {
-        Some(running) => head.say(&format!("{} is running", running.number)),
-        None => head,
-    };
-    let figure = if data.is_loaded { list.len().to_string() } else { "Reading".into() };
+/// How much of the disk Nix has, and how much of that could go.
+fn store(app: &Rc<App>, first: Need) -> gtk::Button {
+    let known = app.data.borrow();
+    let usage = &known.usage;
+    let is_first = first == Need::Storage;
     let going = Rc::clone(app);
-    let (figure, detail) = (label(&figure, &[]), label(&detail, &[]));
-    way(head, &figure, &strip.area, &detail, false, move || going.go(Page::Generations))
-}
-
-fn storage(app: &Rc<App>, first: Need) -> gtk::Button {
-    let data = app.data.borrow();
-    let head = Head::new("drive", "Storage");
-    let usage = &data.usage;
-    let strip = Strip::new();
-    let (figure, detail) = if usage.total > 0 {
-        // From what is needed most to what nothing needs.
-        let parts = [
-            (usage.system, 1.0),
-            (usage.older, 0.7),
-            (usage.profiles + usage.other, 0.45),
-            (usage.free, 0.2),
-        ];
-        strip.shares(parts.iter().map(|(size, light)| (*size as f64, *light)).collect());
-        let detail = match usage.free {
-            ..1_000_000 => "All of it is in use".to_string(),
-            free => format!("{} not needed", words::size(free)),
+    let go = move || going.go(Page::Storage);
+    let title = "Nix store";
+    let left = known.disk.map(|disk| format!("{} free", words::size(disk.left))).unwrap_or_default();
+    if usage.total == 0 {
+        let (large, detail) = match () {
+            _ if !known.is_loaded => ("Reading", ""),
+            _ if app.busy.weighing.get() => ("Weighing", "Reading the whole store once"),
+            _ => ("Not weighed", "The page Storage reads the whole store"),
         };
-        (words::size(usage.total), detail)
-    } else if app.busy.weighing.get() {
-        ("Weighing".into(), "Reading the whole store once".into())
-    } else {
-        let text = if data.is_loaded { "Not weighed yet" } else { "" };
-        (if data.is_loaded { "Store" } else { "Reading" }.to_string(), text.to_string())
+        let top = [figure(large, "").upcast(), data(detail).upcast()];
+        return way(title, "", &top, Some(ends(&data(""), &data(&left)).upcast_ref()), is_first, go);
+    }
+    let size = words::size(usage.total);
+    let (number, unit) = size.split_once(' ').unwrap_or((&size, ""));
+    let detail = format!("{} packages in use", words::thousands(usage.packages));
+    let foot = column(6.0);
+    let mut aside = String::new();
+    if let Some(disk) = known.disk.filter(|disk| disk.size > 0) {
+        let part = |bytes: u64| bytes as f64 / disk.size as f64;
+        let lamps = Lamps::new();
+        // What could go is darker than what is needed.
+        lamps.show(&[(part(usage.total.saturating_sub(usage.free)), 1.0), (part(usage.free), 0.45)]);
+        foot.append(&lamps.area);
+        aside = format!("{:.0} %", part(usage.total) * 100.0);
+    }
+    let free = match usage.free {
+        ..1_000_000 => "all of it is needed".to_string(),
+        free => format!("{} can go", words::size(free)),
     };
-    let part = data.disk.filter(|disk| usage.total > 0 && disk.size > 0);
-    let head = match part {
-        Some(disk) if first == Need::Storage => head.say(&format!("{} left", words::size(disk.left))),
-        Some(disk) => {
-            head.say(&format!("{:.0} % of the disk", usage.total as f64 / disk.size as f64 * 100.0))
-        }
-        None => head,
-    };
+    foot.append(&ends(&data(&free), &data(&left)));
+    way(
+        title,
+        &aside,
+        &[figure(number, unit).upcast(), data(&detail).upcast()],
+        Some(foot.upcast_ref()),
+        is_first,
+        go,
+    )
+}
+
+/// One block for every generation that exists. The running one stands out.
+fn generations(app: &Rc<App>) -> gtk::Button {
+    let known = app.data.borrow();
+    let list = &known.generations;
     let going = Rc::clone(app);
-    let (figure, detail) = (label(&figure, &[]), label(&detail, &[]));
-    way(head, &figure, &strip.area, &detail, first == Need::Storage, move || going.go(Page::Storage))
+    let go = move || going.go(Page::Generations);
+    let title = "Generations";
+    let Some(newest) = list.first() else {
+        let (large, detail) =
+            if known.is_loaded { ("None", "This system has no list of them") } else { ("Reading", "") };
+        let top = [figure(large, "").upcast(), data(detail).upcast()];
+        return way(title, "", &top, None, false, go);
+    };
+    let blocks = line(6.0);
+    blocks.set_homogeneous(true);
+    let block = |text: &str, classes: &[&str]| {
+        let block = label(text, &["block"]);
+        block.set_ellipsize(pango::EllipsizeMode::None);
+        block.set_xalign(0.5);
+        classes.iter().for_each(|class| block.add_css_class(class));
+        blocks.append(&block);
+    };
+    // Only as many as there is room for. The newest matter the most.
+    let shown = if is_console() { 7 } else { 6 };
+    let hidden = if list.len() > shown { list.len() - shown + 1 } else { 0 };
+    if hidden > 0 {
+        block(&format!("+{hidden}"), &["rest"]);
+    }
+    // In the order in which they were made.
+    for one in list[..list.len() - hidden].iter().rev() {
+        let class = match () {
+            _ if one.is_running => "running",
+            _ if one.is_next => "next",
+            _ => "old",
+        };
+        block(&one.number.to_string(), &[class]);
+    }
+    for _ in list.len()..shown {
+        // A few of them do not have to fill the whole width.
+        block("", &["none"]);
+    }
+    let detail = match list.iter().find(|one| one.is_next && !one.is_running) {
+        Some(next) => format!("{} starts next", next.number),
+        None => format!("Changed {}", words::ago(newest.created)),
+    };
+    let aside = known.running().map(|one| format!("{} is running", one.number)).unwrap_or_default();
+    let top = [figure(&list.len().to_string(), "on this computer").upcast(), data(&detail).upcast()];
+    way(title, &aside, &top, Some(blocks.upcast_ref()), false, go)
 }
 
 fn configuration(app: &Rc<App>, first: Need) -> gtk::Button {
-    let data = app.data.borrow();
-    let head = Head::new("folder", "Configuration");
+    let known = app.data.borrow();
     let is_first = first == Need::Configuration;
-    let signs = line(12.0);
-    let sign = |text: &str, class: &str| signs.append(&label(text, &["sign", class]));
+    let title = "Configuration";
     let going = Rc::clone(app);
     let go = |page: Page| move || going.go(page);
-    let Some(place) = &data.place else {
-        let (figure, detail) = if data.is_loaded {
+    let Some(place) = &known.place else {
+        let (large, detail) = if known.is_loaded {
             ("Not found", "Choose the folder with your flake.nix")
         } else {
             ("Reading", "")
         };
-        let (figure, detail) = (label(figure, &[]), label(detail, &[]));
-        return way(head, &figure, &signs, &detail, is_first, go(Page::Settings));
+        let top = [figure(large, "").upcast(), data(detail).upcast()];
+        return way(title, "", &top, None, is_first, go(Page::Settings));
     };
-    let pending = data.pending();
-    let switches = words::count(pending, "changed switch").replace("switchs", "switches");
-    let mut detail = "No changes that wait".to_string();
-    let mut page = if data.catalog.is_some() { Page::System } else { Page::Settings };
-    match &data.remote {
-        Some(remote) => {
-            sign(if remote.branch.is_empty() { "no branch" } else { &remote.branch }, "branch");
-            let numbers = [
-                (remote.waiting.len(), "↓", "new commit", "on the server"),
-                (remote.ahead, "↑", "commit", "that only you have"),
-                (remote.changed, "~", "changed file", "in no commit yet"),
-            ];
-            for (count, letter, _, _) in numbers.iter().filter(|(count, ..)| *count > 0) {
-                sign(&format!("{letter}{count}"), if *letter == "↓" { "news" } else { "" });
-            }
-            let words = |(count, _, one, rest): &(usize, &str, &str, &str)| {
-                format!("{} {rest}", words::count(*count, one))
-            };
-            let all: Vec<String> = numbers.iter().filter(|(count, ..)| *count > 0).map(words).collect();
-            describe(&signs, &if all.is_empty() { "No changes".into() } else { all.join(", ") });
-            if pending > 0 && remote.waiting.is_empty() {
-                detail = format!("{switches} not in use yet");
-            } else if let Some(most) = all.into_iter().next() {
-                detail = most;
-            }
-            if !remote.waiting.is_empty() {
-                page = Page::Updates;
-            }
+    let pending = known.pending();
+    let mut page = if known.catalog.is_some() { Page::System } else { Page::Settings };
+    // What waits for somebody comes first, and what is only good to know fills the rest.
+    let mut lines: Vec<(&str, String)> = Vec::new();
+    let mut calm: Vec<(&str, String)> = Vec::new();
+    let mut branch = "not a Git folder".to_string();
+    if pending > 0 {
+        lines.push(("Switches", format!("{pending} not in use yet")));
+    }
+    if let Some(remote) = &known.remote {
+        branch.clone_from(&remote.branch);
+        if let Some(newest) = remote.waiting.first() {
+            page = Page::Updates;
+            let count = words::count(remote.waiting.len(), "new commit");
+            lines.push(("Server", format!("{count}, {}", words::ago(newest.time))));
         }
-        None => {
-            sign("no Git", "branch");
-            if pending > 0 {
-                detail = format!("{switches} not in use yet");
-            }
+        if remote.ahead > 0 {
+            let count = words::count(remote.ahead, "commit");
+            lines.push(("Server", format!("{count} not there yet")));
+        }
+        if remote.changed > 0 {
+            let count = words::count(remote.changed, "file");
+            lines.push(("Changes", format!("{count} in no commit")));
+        } else {
+            calm.push(("Changes", "none".into()));
+        }
+        if let Some(last) = &remote.last {
+            calm.push(("Commit", format!("{}, {}", words::ago(last.time), last.title)));
         }
     }
-    let figure = label(&paths::display(&place.folder), &[]);
-    figure.set_ellipsize(pango::EllipsizeMode::Start);
-    way(head.say(&place.host), &figure, &signs, &label(&detail, &[]), is_first, go(page))
+    let nixpkgs = known.inputs.iter().find(|input| input.origin.is_nixpkgs() && input.modified > 0);
+    calm.extend(nixpkgs.map(|input| ("Nixpkgs", words::age(input.modified))));
+    lines.extend(calm);
+    let folder = label(&paths::display(&place.folder), &[if is_console() { "mono" } else { "heading" }]);
+    folder.set_ellipsize(pango::EllipsizeMode::Start);
+    let rest = column(8.0);
+    rest.append(&separator());
+    let table = gtk::Grid::builder().column_spacing(px(16.0)).row_spacing(px(6.0)).build();
+    let mono = if is_console() { "mono" } else { "version" };
+    for (row, (key, value)) in (0..).zip(lines.iter().take(3)) {
+        let (key, value) = (label(key, &["fact", mono]), label(value, &[mono]));
+        key.set_ellipsize(pango::EllipsizeMode::None);
+        value.set_hexpand(true);
+        whole_on_hover(&value);
+        table.attach(&key, 0, row, 1, 1);
+        table.attach(&value, 1, row, 1, 1);
+    }
+    rest.append(&table);
+    let top = [ends(&folder, &data(&branch)).upcast(), rest.upcast()];
+    let module = way(title, &place.host, &top, None, is_first, go(page));
+    // It stands beside the shortcuts, and neither has a use for more room.
+    module.set_vexpand(false);
+    module
 }
 
 /// What people do often, each with its keys.
-fn shortcuts(app: &Rc<App>, first: Need) -> gtk::Box {
-    let grid = Mosaic::new(&KEYS, 8.0);
+fn shortcuts(app: &Rc<App>, first: Need) -> gtk::Widget {
+    let grid = if is_console() { Mosaic::new(&KEYS, 4.0) } else { Mosaic::new(&BAR, 8.0) };
     let has_place = app.data.borrow().place.is_some();
     let is_free = !app.is_working() && !app.busy.checking.get();
     let number = |page: Page| Page::ALL.iter().position(|one| *one == page).unwrap_or_default() + 1;
     let add = |letter: char, symbol: &str, name: &str, keys: &str, action: fn(&Rc<App>)| {
-        let inside = line(12.0);
+        let inside = line(10.0);
         inside.append(&icon(symbol));
-        let words = column(0.0);
-        words.append(&label(name, &[]));
-        words.append(&label(keys, &["keys"]));
+        let words = label(name, if is_console() { &["mono"] } else { &[] });
+        words.set_hexpand(true);
         inside.append(&words);
+        let keys = label(keys, &["keys"]);
+        keys.set_ellipsize(pango::EllipsizeMode::None);
+        inside.append(&keys);
         let button = gtk::Button::builder().child(&inside).css_classes(["shortcut"]).build();
         let app = Rc::clone(app);
         button.connect_clicked(move |_| action(&app));
         grid.put(letter, &button);
         button
     };
-    let build = add('a', "play", "Build", "Ctrl B", App::build_again);
+    let build = add('a', "play", "Rebuild", "Ctrl B", App::build_again);
     describe(&build, "Builds what the configuration says, without updates");
     build.set_sensitive(is_free && has_place);
-    let look = add('b', "refresh", "Look for updates", "Ctrl R", App::check);
-    look.set_sensitive(is_free);
+    let check = add('b', "refresh", "Check for updates", "Ctrl R", App::check);
+    check.set_sensitive(is_free && has_place);
     if first == Need::Look {
-        look.add_css_class("primary");
+        check.add_css_class("primary");
     }
     add('c', "search", "Search programs", "Ctrl F", App::search_programs);
     let folder = add('d', "folder", "Open the folder", "Ctrl O", App::open_configuration);
     describe(&folder, "Opens the folder of the configuration");
     folder.set_sensitive(has_place);
+    let keys = format!("Ctrl {}", number(Page::Generations));
+    let back = add('e', "restore", "Go back", &keys, |app| app.go(Page::Generations));
+    describe(&back, "Choose an older generation");
     let keys = format!("Ctrl {}", number(Page::Storage));
-    add('e', "delete", "Clean up", &keys, |app| app.go(Page::Storage));
-    add('f', "settings", "Settings", "Ctrl ,", |app| app.go(Page::Settings));
-    let whole = module(&Head::new("sparkles", "Shortcuts"), &grid);
-    whole.set_vexpand(false);
-    whole
+    add('f', "delete", "Clean up", &keys, |app| app.go(Page::Storage));
+    if !is_console() {
+        return grid.upcast();
+    }
+    let card = card(0.0);
+    card.add_css_class("keyboard");
+    card.append(&grid);
+    titled("Shortcuts", None, &card)
 }
 
 /// One line about what is wrong with the computer, or nothing on a good day.
-fn health(app: &App, first: Need) -> Option<gtk::Box> {
-    let data = app.data.borrow();
+fn health(app: &App, first: Need) -> Option<gtk::Widget> {
+    let known = app.data.borrow();
     let mut wrong = Vec::new();
-    if let failed @ [_, ..] = &data.health.failed[..] {
+    if let failed @ [_, ..] = &known.health.failed[..] {
         wrong.push(format!("{} failed: {}", words::count(failed.len(), "service"), failed.join(", ")));
     }
-    if let Some(boot) = data.health.boot {
+    if let Some(boot) = known.health.boot {
         wrong.push(format!("Only {} left on /boot, too little for one more kernel", words::size(boot.left)));
     }
-    if data.needs_restart && first != Need::Restart {
+    if known.needs_restart && first != Need::Restart {
         wrong.push("The kernel from before the last update still runs".into());
     }
     if wrong.is_empty() {
         return None;
     }
     let row = line(28.0);
-    row.add_css_class("module");
-    row.add_css_class("wrong");
     for text in wrong {
         let part = line(10.0);
-        let words = label(&text, &[]);
+        let words = label(&text, if is_console() { &["mono"] } else { &[] });
         whole_on_hover(&words);
         part.append(&icon("alert"));
         part.append(&words);
         row.append(&part);
     }
-    Some(row)
+    let card = card(0.0);
+    card.add_css_class("wrong");
+    card.append(&row);
+    if !is_console() {
+        return Some(card.upcast());
+    }
+    let whole = titled("Attention", None, &card);
+    whole.first_child().inspect(|head| head.add_css_class("wrong"));
+    Some(whole)
 }

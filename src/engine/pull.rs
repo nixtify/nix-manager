@@ -29,6 +29,8 @@ pub struct Remote {
     pub waiting: Vec<Commit>,
     /// Files that were changed here and are in no commit.
     pub changed: usize,
+    /// The last commit that is here.
+    pub last: Option<Commit>,
 }
 
 impl Remote {
@@ -38,13 +40,14 @@ impl Remote {
         let branch = ask(&["branch", "--show-current"])?.trim().to_string();
         let upstream = format!("origin/{branch}");
         let changed = ask(&["status", "--porcelain"])?.lines().count();
+        let format = "--format=%h%x1f%s%x1f%an%x1f%ct";
+        let last = ask(&["log", "--max-count=1", format]).and_then(|line| commit(line.trim()));
         if branch.is_empty() || ask(&["rev-parse", "--verify", "--quiet", &upstream]).is_none() {
-            return Some(Self { branch, changed, ..Self::default() });
+            return Some(Self { branch, changed, last, ..Self::default() });
         }
         let ahead = ask(&["rev-list", "--count", &format!("{upstream}..HEAD")])?.trim().parse().unwrap_or(0);
-        let format = "--format=%h%x1f%s%x1f%an%x1f%ct";
         let log = ask(&["log", "--max-count=100", format, &format!("HEAD..{upstream}")])?;
-        Some(Self { branch, ahead, waiting: log.lines().filter_map(commit).collect(), changed })
+        Some(Self { branch, ahead, waiting: log.lines().filter_map(commit).collect(), changed, last })
     }
 
     pub fn is_split(&self) -> bool {

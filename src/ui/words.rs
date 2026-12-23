@@ -40,6 +40,27 @@ fn length(seconds: i64) -> String {
     count(number as usize, unit)
 }
 
+/// "9.4 / 32 GB", with the unit only once where both have the same.
+pub fn part_of(part: u64, whole: u64) -> String {
+    let (part, whole) = (size(part), size(whole));
+    match (part.rsplit_once(' '), whole.rsplit_once(' ')) {
+        (Some((number, unit)), Some((_, other))) if unit == other => format!("{number} / {whole}"),
+        _ => format!("{part} / {whole}"),
+    }
+}
+
+/// "1,204"
+pub fn thousands(number: usize) -> String {
+    let digits = number.to_string();
+    let groups: Vec<&str> = digits
+        .as_bytes()
+        .rchunks(3)
+        .rev()
+        .map(|group| std::str::from_utf8(group).unwrap_or_default())
+        .collect();
+    groups.join(",")
+}
+
 /// "1.2 MB/s"
 pub fn rate(bytes: f64) -> String {
     // Single bytes are nothing that anybody wants to read about.
@@ -124,6 +145,9 @@ mod tests {
         assert_eq!(length(20 * 86_400), "2 weeks");
         assert_eq!((span(59), span(11_520)), ("0 min".into(), "3 hours, 12 min".into()));
         assert_eq!((span(90_000), span(172_800)), ("1 day, 1 hour".into(), "2 days".into()));
+        assert_eq!((thousands(204), thousands(1_204_000)), ("204".into(), "1,204,000".into()));
+        assert_eq!(part_of(9_400_000_000, 32_000_000_000), "9.4 / 32.0 GB");
+        assert_eq!(part_of(900_000_000, 32_000_000_000), "900.0 MB / 32.0 GB");
         assert_eq!((rate(12.0), rate(1_200_000.0)), ("0 kB/s".into(), "1.2 MB/s".into()));
         assert_eq!((growth(0), growth(-2_000_000)), (String::new(), "−2.0 MB".into()));
         assert_eq!(release("27.05.20261216.23bf328"), "27.05");

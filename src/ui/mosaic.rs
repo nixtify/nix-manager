@@ -37,6 +37,25 @@ mod imp {
     use super::*;
 
     #[derive(Default)]
+    pub struct Air(pub(super) Cell<(i32, i32)>);
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for Air {
+        const NAME: &'static str = "NixManagerAir";
+        type Type = super::Air;
+        type ParentType = gtk::Widget;
+    }
+
+    impl ObjectImpl for Air {}
+
+    impl WidgetImpl for Air {
+        fn measure(&self, orientation: Orientation, _: i32) -> (i32, i32, i32, i32) {
+            let (least, wanted) = if orientation == Orientation::Vertical { self.0.get() } else { (0, 0) };
+            (least, wanted, -1, -1)
+        }
+    }
+
+    #[derive(Default)]
     pub struct Mosaic {
         pub(super) plans: Cell<&'static [Plan]>,
         pub(super) gap: Cell<f32>,
@@ -70,6 +89,13 @@ mod imp {
             gtk::SizeRequestMode::HeightForWidth
         }
 
+        fn compute_expand(&self, wide: &mut bool, tall: &mut bool) {
+            for part in &*self.parts.borrow() {
+                *wide |= part.widget.compute_expand(Orientation::Horizontal);
+                *tall |= part.widget.compute_expand(Orientation::Vertical);
+            }
+        }
+
         fn measure(&self, orientation: Orientation, size: i32) -> (i32, i32, i32, i32) {
             let own = self.obj();
             if orientation == Orientation::Horizontal {
@@ -77,7 +103,7 @@ mod imp {
                 return (least, least, -1, -1);
             }
             let width = if size < 0 { own.width().max(own.least_width()) } else { size };
-            let rows = own.rows(width);
+            let (rows, _) = own.rows(width);
             let gaps = own.gaps(&rows);
             let sum = |of: fn(&(i32, i32)) -> i32| rows.iter().map(of).sum::<i32>() + gaps;
             (sum(|row| row.0), sum(|row| row.1), -1, -1)
@@ -93,6 +119,22 @@ glib::wrapper! {
     pub struct Mosaic(ObjectSubclass<imp::Mosaic>)
         @extends gtk::Widget,
         @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+}
+
+glib::wrapper! {
+    /// Nothing but height: the least there has to be, and what is taken where there is room. Lines of a list with this
+    /// beside them move apart in a tall window.
+    pub struct Air(ObjectSubclass<imp::Air>)
+        @extends gtk::Widget,
+        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+}
+
+impl Air {
+    pub fn new((least, wanted): (f32, f32)) -> Self {
+        let air: Self = glib::Object::new();
+        air.imp().0.set((px(least), px(wanted)));
+        air
+    }
 }
 
 impl Mosaic {
@@ -193,7 +235,7 @@ impl Mosaic {
     /// Everything that is visible and has a place in this map.
     fn visible<T>(&self, map: &[&str], mut with: impl FnMut(&Part, Place) -> T) -> Vec<T> {
         let parts = self.imp().parts.borrow();
-        let shown = parts.iter().filter(|part| part.widget.should_layout());
+        let shown = parts.iter().filter(|part| part.widget.is_visible());
         shown.filter_map(|part| Some(with(part, place(map, part.letter)?))).collect()
     }
 
@@ -209,42 +251,42 @@ impl Mosaic {
         widths.into_iter().max().unwrap_or(0)
     }
 
-    /// The least and the wanted height of every row.
-    fn rows(&self, width: i32) -> Vec<(i32, i32)> {
+    /// The least and the wanted height of every row, and whether it takes the room that is left.
+    fn rows(&self, width: i32) -> (Vec<(i32, i32)>, Vec<bool>) {
         let map = self.map(width);
         let count = map.first().map_or(1, |row| row.len());
         let gap = self.gap();
         let mut rows = vec![(0, 0); map.len()];
+        let mut grows = vec![false; map.len()];
         let mut tall = self.visible(map, |part, (columns, rows)| {
             let (_, wide) = self.side(&columns, count, width);
             let (least, wanted, ..) = part.widget.measure(Orientation::Vertical, wide);
-            (rows, least, wanted)
+            (rows, least, wanted, part.widget.compute_expand(Orientation::Vertical))
         });
         // Parts with one row say how tall it is. Those with several only add what is still missing.
         tall.sort_by_key(|(rows, ..)| rows.len());
-        for (range, least, wanted) in tall {
+        for (range, least, wanted, is_growing) in tall {
+            if is_growing && !grows[range.clone()].contains(&true) {
+                grows[range.clone()].fill(true);
+            }
             let inside = gap * (range.len() as i32 - 1);
             let have = rows[range.clone()].iter().fold((0, 0), |sum, row| (sum.0 + row.0, sum.1 + row.1));
             let missing = ((least - inside - have.0).max(0), (wanted - inside - have.1).max(0));
-            for (at, row) in rows[range.clone()].iter_mut().enumerate() {
-                row.0 += share(missing.0, at, range.len());
-                row.1 = (row.1 + share(missing.1, at, range.len())).max(row.0);
+            let growing: Vec<usize> = range.clone().filter(|row| grows[*row]).collect();
+            let taking = if growing.is_empty() { range.collect() } else { growing };
+            for (at, row) in taking.iter().enumerate() {
+                let row = &mut rows[*row];
+                row.0 += share(missing.0, at, taking.len());
+                row.1 = (row.1 + share(missing.1, at, taking.len())).max(row.0);
             }
         }
-        rows
+        (rows, grows)
     }
 
     fn arrange(&self, width: i32, height: i32) {
         let map = self.map(width);
         let count = map.first().map_or(1, |row| row.len());
-        let rows = self.rows(width);
-        // Rows with something that wants to grow take the room that is left, or all of them where nothing does.
-        let mut grows = vec![false; rows.len()];
-        self.visible(map, |part, (_, rows)| {
-            if part.widget.compute_expand(Orientation::Vertical) {
-                grows[rows].fill(true);
-            }
-        });
+        let (rows, grows) = self.rows(width);
         let heights = spread(&rows, &grows, height - self.gaps(&rows));
         let gap = self.gap();
         let mut starts = Vec::new();
@@ -254,6 +296,10 @@ impl Mosaic {
             start += if *height > 0 { height + gap } else { 0 };
         }
         let far = pxf(48.0);
+        // A map can leave something out.
+        for part in &*self.imp().parts.borrow() {
+            part.widget.set_child_visible(place(map, part.letter).is_some());
+        }
         self.visible(map, |part, (columns, rows)| {
             let (x, wide) = self.side(&columns, count, width);
             let y = starts[rows.start];
@@ -293,7 +339,7 @@ fn share(whole: i32, at: usize, count: usize) -> i32 {
     whole * (at + 1) / count - whole * at / count
 }
 
-/// Gives every row what it needs, then what it wants, and the rest to those that grow.
+/// Gives every row what it needs, then what it wants, and the rest to those that grow, or to all where none does.
 fn spread(rows: &[(i32, i32)], grows: &[bool], height: i32) -> Vec<i32> {
     let sum = |of: &dyn Fn(usize) -> i32| f64::from((0..rows.len()).map(of).sum::<i32>());
     let least = sum(&|row| rows[row].0);
