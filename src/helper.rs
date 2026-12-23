@@ -3,7 +3,7 @@
 
 use std::{
     env, fs,
-    io::{BufRead, BufReader},
+    io::{BufRead, BufReader, Write},
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::{Command, ExitCode, Stdio},
@@ -34,8 +34,9 @@ fn main() -> ExitCode {
     }
 }
 
+/// Nobody has to listen. A switch goes on even if the window is gone, for example because the desktop started again.
 fn say(line: serde_json::Value) {
-    eprintln!("{line}");
+    let _ = writeln!(std::io::stderr(), "{line}");
 }
 
 fn run(words: &[&str]) -> Result<i32> {
@@ -162,12 +163,23 @@ fn forward(mut command: Command) -> Result<i32> {
 
 /// Removes generations. The boot menu is written again afterwards, because it would still offer them.
 fn clean(numbers: &[&str]) -> Result<i32> {
-    let current = fs::canonicalize(format!("{PROFILES}/system"))?;
-    let in_use = [Some(current.clone()), real("/run/current-system"), real("/run/booted-system")];
-    for number in numbers {
-        let link = generation(number)?;
-        if in_use.contains(&fs::canonicalize(&link).ok()) {
-            bail!("Generation {number} is in use");
+    let profile = Path::new(PROFILES).join("system");
+    let current = fs::canonicalize(&profile)?;
+    let next = fs::read_link(&profile)?;
+    let links = numbers.iter().map(|number| generation(number)).collect::<Result<Vec<_>>>()?;
+    // The same system can be there twice. One of them has to stay if it is in use.
+    let staying: Vec<PathBuf> = fs::read_dir(PROFILES)?
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_symlink() && *path != profile && !links.contains(path))
+        .filter_map(|path| fs::canonicalize(path).ok())
+        .collect();
+    for link in &links {
+        let system = fs::canonicalize(link).ok();
+        let in_use = [real("/run/current-system"), real("/run/booted-system")];
+        let is_last = system.as_ref().is_some_and(|system| !staying.contains(system));
+        if link.file_name() == next.file_name() || (is_last && in_use.contains(&system)) {
+            bail!("{} is in use", link.display());
         }
     }
     say(json!({ "step": "delete" }));

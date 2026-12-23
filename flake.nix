@@ -40,6 +40,11 @@
           }).config.system.path;
       });
 
+      # Needs a computer that can run virtual machines, so it is not part of the checks.
+      legacyPackages = eachSystem (pkgs: {
+        vm-test = import ./nix/test.nix { inherit self pkgs; };
+      });
+
       devShells = eachSystem (pkgs: {
         default = pkgs.mkShell {
           inputsFrom = [ self.packages.${pkgs.stdenv.hostPlatform.system}.default ];

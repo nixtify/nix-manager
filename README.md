@@ -12,13 +12,13 @@ use it.
 - **Choose what to update**: everything, a group, or single sources of your flake.
 - **Look before you switch.** A new system is built first. Then you see every change, and switch now, after a restart, or
   not at all.
-- **Watch it grow.** A snowflake shows what is being downloaded and built. If something fails, you read what is wrong and
+- **Watch it grow.** The logo of NixOS fills up while packages are downloaded and built. If something fails, you read what is wrong and
   where, not a log.
 - **Go back.** Compare generations, return to one, keep the newest ten and remove the rest.
 - **Make room.** See what takes how much, and clean up.
 - **Programs just for you.** Search all of Nixpkgs while you type, and install, update or remove without a password.
 
-<p align="center"><img src="data/progress.png" alt="A snowflake that grows with every finished package"></p>
+<p align="center"><img src="data/progress.png" alt="The logo of NixOS, which fills up with every finished package"></p>
 
 ## Install
 
@@ -106,4 +106,6 @@ cargo run
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The [NixOS logo](https://github.com/NixOS/branding) is by Simon Frankau, Tim Cuthbertson and
+Daniel Baker, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), and shown here in other colors.
+Nix Manager is not an official part of NixOS.

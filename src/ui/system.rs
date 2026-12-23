@@ -26,7 +26,9 @@ pub fn title(key: &str) -> String {
         SPLASH => return "Boot splash".into(),
         _ => {}
     }
-    words::sentence(&key.replace('.', ": ").replace('-', " "))
+    let words = key.replace('.', ": ").replace('-', " ");
+    let words: Vec<&str> = words.split(' ').map(|word| if word == "ai" { "AI" } else { word }).collect();
+    words::sentence(&words.join(" "))
 }
 
 pub fn fill(app: &Rc<App>, content: &gtk::Box) {
@@ -299,7 +301,7 @@ fn switch_row(app: &Rc<App>, catalog: &Catalog, key: &str, name: &str, text: &st
     words.set_valign(Align::Center);
     words.append(&label(name, &[]));
     if !text.is_empty() {
-        words.append(&paragraph(&words::sentence(text), &["caption"]));
+        words.append(&paragraph(&words::sentence(&text.replace('`', "")), &["caption"]));
     }
     row.append(&words);
     row.append(&switch);

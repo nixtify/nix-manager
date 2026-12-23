@@ -17,7 +17,7 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
   - `root.rs`: starts the helper. `run.rs`: starts everything else.
 - `src/ui/`: the window. `mod.rs` holds the state, `data.rs` what the pages show, `jobs.rs` runs everything that takes
   time, `window.rs` builds both window modes, `style.rs` writes the CSS, `widgets.rs` has the building blocks,
-  `crystal.rs` draws the snowflake, `drawings.rs` the rest, `words.rs` has numbers and times as text, and each page has
+  `logo.rs` draws the logo of NixOS, `drawings.rs` the rest, `words.rs` has numbers and times as text, and each page has
   its own file.
 - `src/theme.rs`: colors and shape from Noctalia.
 - `src/config.rs`: settings in `~/.config/nix-manager/config.toml`.
@@ -54,4 +54,7 @@ cargo test
 cargo clippy --all-targets -- -D warnings
 cargo fmt
 nix flake check
+nix build .#legacyPackages.x86_64-linux.vm-test   # switches for real, in a virtual machine
 ```
+
+Run the last one after every change to `src/helper.rs` or `nix/nixos.nix`.

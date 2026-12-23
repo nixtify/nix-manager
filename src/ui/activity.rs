@@ -6,8 +6,8 @@ use gtk::{Align, prelude::*};
 
 use super::{
     App, Page,
-    crystal::{Crystal, Mode},
     jobs::Finished,
+    logo::{Logo, Mode},
     look, sheets, updates,
     widgets::{
         badge, button, card, clear, column, copy_text, empty, icon, label, line, paragraph, px, sides,
@@ -28,7 +28,7 @@ const LANES: usize = 5;
 
 /// What changes on the page while a job runs. Everything else stays, so that nothing flickers.
 pub struct Parts {
-    crystal: Crystal,
+    logo: Logo,
     now: gtk::Label,
     steps: Vec<gtk::Box>,
     states: std::cell::RefCell<Vec<StepState>>,
@@ -98,12 +98,12 @@ fn running(app: &Rc<App>, content: &gtk::Box) {
     content.append(&rail);
 
     let body = sides(24.0);
-    let crystal = Crystal::new();
-    crystal.set_vexpand(true);
-    crystal.set_hexpand(true);
-    crystal.set_margin_top(px(12.0));
-    crystal.set_margin_bottom(px(12.0));
-    body.append(&crystal);
+    let logo = Logo::new();
+    logo.set_vexpand(true);
+    logo.set_hexpand(true);
+    logo.set_margin_top(px(12.0));
+    logo.set_margin_bottom(px(12.0));
+    body.append(&logo);
 
     let side = column(12.0);
     side.set_valign(Align::Center);
@@ -135,7 +135,7 @@ fn running(app: &Rc<App>, content: &gtk::Box) {
     content.append(&body);
 
     app.activity.replace(Some(Parts {
-        crystal,
+        logo,
         now,
         steps,
         states: std::cell::RefCell::default(),
@@ -266,9 +266,9 @@ fn picture(parts: &Parts, state: &State) {
         _ => Mode::Looking,
     };
     if mode == Mode::Growing {
-        parts.crystal.show(&state.items);
+        parts.logo.show(&state.items);
     }
-    parts.crystal.set_mode(mode);
+    parts.logo.set_mode(mode);
 }
 
 fn figures(parts: &Parts, state: &State) {
@@ -346,11 +346,11 @@ fn dismiss(app: &Rc<App>, page: Page) {
 }
 
 fn done(app: &Rc<App>, content: &gtk::Box, text: &str, state: &State) {
-    let crystal = Crystal::new();
-    crystal.set_mode(Mode::Done);
-    crystal.set_height_request(px(300.0));
-    crystal.set_margin_top(px(32.0));
-    content.append(&crystal);
+    let logo = Logo::new();
+    logo.set_mode(Mode::Done);
+    logo.set_height_request(px(300.0));
+    logo.set_margin_top(px(32.0));
+    content.append(&logo);
     let words = column(6.0);
     let title = paragraph(text, &["title"]);
     let time: std::time::Duration = state.steps.iter().filter_map(Step::time).sum();

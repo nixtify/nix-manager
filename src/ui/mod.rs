@@ -1,11 +1,11 @@
 //! The interface: one process that keeps working while its window is closed.
 
 mod activity;
-mod crystal;
 mod data;
 mod drawings;
 mod generations;
 mod jobs;
+mod logo;
 mod overview;
 mod programs;
 mod settings;

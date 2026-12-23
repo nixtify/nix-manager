@@ -157,7 +157,7 @@ flowbox, flowboxchild {{ padding: 0; margin: 0; background: transparent; }}
 .hero {{ padding: {space_l}; }}
 .number {{ font-size: {huge}; font-weight: 700; font-variant-numeric: tabular-nums; }}
 .figure {{ font-size: {header}; font-weight: 700; font-variant-numeric: tabular-nums; }}
-crystal {{ color: {primary}; }}
+logo {{ color: {primary}; }}
 
 .card button.tile, button.tile {{ background: {container}; border: 1px solid {card_border}; border-radius: {r_xl}; padding: {card}; font-weight: 400; }}
 button.tile:hover {{ background: {hover}; color: {on_hover}; border-color: transparent; }}

@@ -18,7 +18,9 @@ pub fn growth(bytes: i64) -> String {
 
 /// "1 package", "2 packages"
 pub fn count(number: usize, one: &str) -> String {
-    let (start, end) = one.strip_suffix('y').map_or((one, "s"), |start| (start, "ies"));
+    // "entry" becomes "entries", but "day" becomes "days".
+    let is_short = |start: &&str| !start.ends_with(['a', 'e', 'o', 'u']);
+    let (start, end) = one.strip_suffix('y').filter(is_short).map_or((one, "s"), |start| (start, "ies"));
     match number {
         1 => format!("1 {one}"),
         _ => format!("{number} {start}{end}"),
@@ -97,6 +99,7 @@ mod tests {
 
     #[test]
     fn numbers_have_the_right_words() {
+        assert_eq!((count(6, "day"), count(2, "entry")), ("6 days".into(), "2 entries".into()));
         assert_eq!((count(1, "entry"), count(3, "entry")), ("1 entry".into(), "3 entries".into()));
         assert_eq!(length(7200), "2 hours");
         assert_eq!(length(20 * 86_400), "2 weeks");

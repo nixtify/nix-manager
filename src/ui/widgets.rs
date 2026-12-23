@@ -22,10 +22,6 @@ fn icon_path(name: &str) -> &'static str {
         "download" => "M12 4v11 M7 10l5 5l5 -5 M5 20h14",
         "drive" => "M3 14h18v4a1 1 0 0 1 -1 1h-16a1 1 0 0 1 -1 -1z M3 14l3 -9h12l3 9 M17 16.5h0.5",
         "folder" => "M3 6a1 1 0 0 1 1 -1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1 -1 1h-16a1 1 0 0 1 -1 -1z",
-        "flake" => {
-            "M12 3v18 M4.2 7.5l15.6 9 M4.2 16.5l15.6 -9 M9.5 4.5l2.5 2.5l2.5 -2.5 M9.5 19.5l2.5 -2.5l2.5 2.5 \
-             M4.4 11l3.4 -0.9l-0.9 -3.4 M17.1 17.3l-0.9 -3.4l3.4 -0.9 M4.4 13l3.4 0.9l-0.9 3.4 M17.1 6.7l-0.9 3.4l3.4 0.9"
-        }
         "home" => "M4 11l8 -7l8 7 M6 10v10h12v-10",
         "info" => "M12 11v5 M12 8h0.1 M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0 -18",
         "layers" => "M12 4l9 5l-9 5l-9 -5z M3 14l9 5l9 -5",
@@ -57,7 +53,8 @@ fn icon_path(name: &str) -> &'static str {
 
 pub fn icon(name: &str) -> gtk::DrawingArea {
     let area = gtk::DrawingArea::builder().valign(Align::Center).halign(Align::Center).build();
-    let path = gsk::Path::parse(icon_path(name)).expect("icon paths are valid");
+    // The logo is the only one that is filled.
+    let path = (name != "flake").then(|| gsk::Path::parse(icon_path(name)).expect("icon paths are valid"));
     resize_icon(&area, crate::ui::scale());
     area.set_draw_func(move |area, context, width, height| {
         let side = f64::from(width.min(height));
@@ -73,8 +70,13 @@ pub fn icon(name: &str) -> gtk::DrawingArea {
         context.set_line_width(1.8);
         context.set_line_cap(gtk::cairo::LineCap::Round);
         context.set_line_join(gtk::cairo::LineJoin::Round);
-        path.to_cairo(context);
-        let _ = context.stroke();
+        let _ = if let Some(path) = &path {
+            path.to_cairo(context);
+            context.stroke()
+        } else {
+            super::logo::icon(context, 24.0);
+            context.fill()
+        };
     });
     area
 }

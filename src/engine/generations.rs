@@ -57,27 +57,32 @@ pub fn links(folder: &Path, profile: &str) -> Vec<(u32, i64, PathBuf)> {
 /// All versions of the system, newest first. Only reads links, so it takes no time.
 pub fn system() -> Vec<Generation> {
     let profiles = Path::new(PROFILES);
-    let next = store::target(profiles.join("system"));
-    let running = store::target(RUNNING);
-    let booted = store::target(BOOTED);
-    links(profiles, "system")
+    let mut list: Vec<Generation> = links(profiles, "system")
         .into_iter()
         .filter_map(|(number, created, link)| {
             let path = store::target(&link)?;
             let (version, kernel) = describe(&path);
-            let is = |other: &Option<String>| other.as_ref() == Some(&path);
-            Some(Generation {
-                number,
-                created,
-                version,
-                kernel,
-                is_running: is(&running),
-                is_booted: is(&booted),
-                is_next: is(&next),
-                path,
-            })
+            Some(Generation { number, created, version, kernel, path, ..Default::default() })
         })
-        .collect()
+        .collect();
+    let next = fs::read_link(profiles.join("system")).ok().and_then(|link| {
+        link.file_name()?.to_str()?.strip_prefix("system-")?.strip_suffix("-link")?.parse().ok()
+    });
+    mark(&mut list, next, store::target(RUNNING).as_deref(), store::target(BOOTED).as_deref());
+    list
+}
+
+/// Several generations can be the same system. Only one of them counts as the one in use.
+fn mark(list: &mut [Generation], next: Option<u32>, running: Option<&str>, booted: Option<&str>) {
+    let find = |path: Option<&str>| {
+        let same = || list.iter().filter(|one| Some(one.path.as_str()) == path).map(|one| one.number);
+        same().find(|&number| Some(number) == next).or_else(|| same().next())
+    };
+    let (running, booted) = (find(running), find(booted));
+    for one in list {
+        let is = |other: Option<u32>| other == Some(one.number);
+        (one.is_running, one.is_booted, one.is_next) = (is(running), is(booted), is(next));
+    }
 }
 
 /// The version of NixOS and of the kernel in a built system.
@@ -115,6 +120,18 @@ mod tests {
         assert!(older_than(&list, 14).is_empty());
         // Nobody can end up without any system.
         assert_eq!(older_than(&some(3), 0).len(), 2);
+    }
+
+    #[test]
+    fn the_same_system_twice_is_in_use_once() {
+        let mut list = some(4);
+        for (one, path) in list.iter_mut().zip(["b", "a", "b", "a"]) {
+            one.path = path.into();
+        }
+        mark(&mut list, Some(2), Some("b"), Some("a"));
+        let marks: Vec<_> = list.iter().map(|one| (one.is_running, one.is_booted, one.is_next)).collect();
+        let nothing = (false, false, false);
+        assert_eq!(marks, [nothing, (false, true, false), (true, false, true), nothing]);
     }
 
     #[test]

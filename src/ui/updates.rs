@@ -159,14 +159,25 @@ fn sources(app: &Rc<App>, content: &gtk::Box, news: &[(String, String)]) {
     let mut inputs: Vec<&Input> = data.inputs.iter().collect();
     // What has news comes first.
     inputs.sort_by_key(|input| !matches!(data.state(input), State::New(_)));
-    let mut quiet = Vec::new();
+    let (mut quiet, mut rows) = (Vec::new(), Vec::new());
     for input in inputs {
         let state = data.state(input);
         if !matches!(state, State::New(_) | State::Failed(_)) {
             quiet.push((input, state));
             continue;
         }
-        section.add(&source_row(app, input, &state));
+        rows.push(source_row(app, input, &state));
+    }
+    // Many of them would push the packages out of sight.
+    let is_double = super::wide() && rows.len() > 3;
+    for part in rows.chunks(if is_double { 2 } else { 1 }) {
+        let both = line(40.0);
+        both.set_homogeneous(true);
+        part.iter().for_each(|row| both.append(row));
+        if is_double && part.len() == 1 {
+            both.append(&line(0.0));
+        }
+        section.add(&both);
     }
     // The rest is one line, because there is nothing to decide.
     if !quiet.is_empty() {
