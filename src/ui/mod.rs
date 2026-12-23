@@ -10,6 +10,7 @@ mod logo;
 mod motion;
 mod overview;
 mod programs;
+mod rail;
 mod settings;
 mod sheets;
 mod storage;
@@ -182,6 +183,10 @@ struct Choices {
     shows_all: bool,
     /// The only kind of change that is shown.
     filter: Option<Kind>,
+    /// What is typed to find a package among the changes, and the title of the list that this is for.
+    sought: (String, String),
+    /// The source whose news are shown.
+    source: Option<String>,
 }
 
 /// Work that goes on by itself and shows in one place only.
@@ -190,6 +195,7 @@ struct Busy {
     checking: Cell<bool>,
     weighing: Cell<bool>,
     loading: Cell<bool>,
+    comparing: Cell<bool>,
     /// The search for the exact list of packages.
     ahead: RefCell<Option<Cancel>>,
     /// Why it found nothing.
@@ -207,6 +213,8 @@ pub struct App {
     choices: RefCell<Choices>,
     busy: Busy,
     differences: RefCell<BTreeMap<u32, generations::Difference>>,
+    /// What happened in the sources that somebody looked at, by name and newest revision.
+    ways: RefCell<BTreeMap<(String, String), updates::Way>>,
     job: RefCell<Option<jobs::Job>>,
     /// The end of the last large job, until somebody has seen it.
     finished: RefCell<Option<jobs::Finished>>,
@@ -358,6 +366,7 @@ impl App {
             choices: RefCell::default(),
             busy: Busy::default(),
             differences: RefCell::default(),
+            ways: RefCell::default(),
             job: RefCell::default(),
             finished: RefCell::default(),
             again: RefCell::default(),

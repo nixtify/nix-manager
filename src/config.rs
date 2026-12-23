@@ -110,11 +110,13 @@ pub struct Updates {
     pub check: bool,
     /// Work out the exact list of packages without being asked.
     pub exact: bool,
+    /// Sources by name that nobody wants to hear about. The configuration does not know about this.
+    pub ignored: Vec<String>,
 }
 
 impl Default for Updates {
     fn default() -> Self {
-        Self { check: true, exact: true }
+        Self { check: true, exact: true, ignored: Vec::new() }
     }
 }
 

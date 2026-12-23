@@ -448,10 +448,11 @@ impl App {
         if view.form != WindowMode::Panel {
             set_compact(&view.navigation, compact);
         }
-        if super::NARROW.replace(narrow) != narrow {
+        let is_other = super::NARROW.replace(narrow) != narrow;
+        if is_other {
             set_narrow(view.stack.upcast_ref(), narrow);
         }
-        if super::WIDE.replace(wide) != wide {
+        if super::WIDE.replace(wide) != wide || is_other {
             // Later, because this runs while the window is being laid out.
             let app = Rc::clone(self);
             glib::idle_add_local_once(move || app.refresh());

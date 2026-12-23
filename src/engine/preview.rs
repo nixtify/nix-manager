@@ -33,6 +33,8 @@ pub struct Exact {
     pub unpacked: u64,
     pub fetches: usize,
     pub builds: usize,
+    /// Packages that no server has, so that this computer has to build them. Settings are built as well, but quickly.
+    pub built_here: Vec<String>,
 }
 
 impl Preview {
@@ -95,7 +97,23 @@ fn summary(worked: &Worked) -> Exact {
         unpacked: worked.unpacked,
         fetches: worked.fetches.len(),
         builds: worked.builds.len(),
+        built_here: built_here(&worked.builds),
     }
+}
+
+/// Names of real packages. Most of what is built are settings, with names that only look as if they had a version.
+fn built_here(recipes: &[String]) -> Vec<String> {
+    let names = recipes.iter().filter_map(|path| {
+        let path = path.trim_end_matches(".drv");
+        let (name, version) = store::split_name(path);
+        let is_setting =
+            ["nixos-", "initrd", "etc-", "fc-", "unit-"].iter().any(|start| name.starts_with(start))
+                || [".conf", ".rules", store::COMPLETIONS, "-man"].iter().any(|end| path.ends_with(end));
+        // The modules of a kernel are only gathered, and "dbus-1" are its settings.
+        let is_package = version.len() > 1 && !store::is_archive(version) && !path.contains("-modules");
+        (is_package && !is_setting).then(|| name.to_string())
+    });
+    names.collect::<BTreeSet<_>>().into_iter().collect()
 }
 
 /// Compares what will arrive with what is there.
@@ -135,5 +153,22 @@ mod tests {
         let list = changes(&installed, &worked).list;
         let list: Vec<_> = list.iter().map(|one| (one.name.as_str(), one.after.as_str())).collect();
         assert_eq!(list, [("mesa", "26.3"), ("mpv", "0.42")]);
+    }
+
+    #[test]
+    fn only_real_packages_are_built() {
+        let recipes = [
+            "etc",
+            "unit-dbus.service",
+            "own-1.2",
+            "own-1.2.tar.gz",
+            "linux-7.2-modules",
+            "btop-1.4_fish-completions",
+            "dbus-1",
+            "etc-x.d-10-a.rules",
+            "nixos-system-x-26.11",
+        ]
+        .map(|name| format!("/nix/store/00qyr7b83jxs7chgnazgzlncj36812jr-{name}.drv"));
+        assert_eq!(built_here(&recipes), ["own"]);
     }
 }

@@ -223,7 +223,7 @@ impl App {
         self.refresh();
         let (place, mut origins, channels) = {
             let data = self.data.borrow();
-            let origins: Vec<Origin> = data.inputs.iter().map(|input| input.origin.clone()).collect();
+            let origins: Vec<Origin> = data.watched().map(|input| input.origin.clone()).collect();
             let channels = data.channels(&self.settings.borrow().programs.address());
             (data.place.clone(), origins, channels)
         };

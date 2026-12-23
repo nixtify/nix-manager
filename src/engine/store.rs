@@ -20,6 +20,8 @@ const OUTPUTS: [&str; 18] = [
     "modules", "out", "static", "terminfo", "tools",
 ];
 
+pub const COMPLETIONS: &str = "_fish-completions";
+
 const ARCHIVES: [&str; 7] = [".tar.xz", ".tar.gz", ".tar.bz2", ".tar.zst", ".tgz", ".zip", ".crate"];
 
 /// Splits the name of a store path into the package and its version, as Nix does: the version starts at the first dash
@@ -32,6 +34,8 @@ pub fn split_name(path: &str) -> (&str, &str) {
         _ => name,
     };
     let name = name.strip_suffix(".drv").unwrap_or(name);
+    // Made from the manual of a package for the shell fish, and called after its version.
+    let name = name.strip_suffix(COMPLETIONS).unwrap_or(name);
     let bytes = name.as_bytes();
     let start = (1..bytes.len()).find(|&at| bytes[at - 1] == b'-' && !bytes[at].is_ascii_alphabetic());
     let Some(start) = start.filter(|&at| bytes[at].is_ascii_digit()) else { return (strip_output(name), "") };
@@ -51,6 +55,11 @@ fn strip_output(name: &str) -> &str {
         Some((rest, end)) if OUTPUTS.contains(&end) && !rest.is_empty() => rest,
         _ => name,
     }
+}
+
+/// Whether a version ends like something that was downloaded to build from.
+pub fn is_archive(version: &str) -> bool {
+    ARCHIVES.iter().any(|end| version.ends_with(end))
 }
 
 struct Node {
@@ -435,6 +444,7 @@ mod tests {
             ("python3.13-requests-2.32.5", ("python3.13-requests", "2.32.5")),
             ("etc", ("etc", "")),
             ("btop-1.4.7.drv", ("btop", "1.4.7")),
+            ("btop-1.4.8_fish-completions.drv", ("btop", "1.4.8")),
             ("bash-interactive-5.3p20-man", ("bash-interactive", "5.3p20")),
         ] {
             assert_eq!(split_name(&format!("{STORE}{hash}-{name}")), wanted, "{name}");

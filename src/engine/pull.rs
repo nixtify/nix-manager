@@ -3,6 +3,7 @@
 use std::fs;
 
 use anyhow::{Result, bail};
+use serde::{Deserialize, Serialize};
 
 use super::{
     explain::Problem,
@@ -11,7 +12,7 @@ use super::{
     run::{self, git},
 };
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Commit {
     pub id: String,
     pub title: String,

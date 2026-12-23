@@ -100,6 +100,36 @@ pub fn meter(part: f64) -> gtk::ProgressBar {
     meter
 }
 
+/// New, gone and changed things as small blocks, so many that the largest of all rows fills its place.
+pub fn amounts(counts: [usize; 3], most: usize) -> gtk::DrawingArea {
+    let area = gtk::DrawingArea::builder().hexpand(true).content_height(px(8.0)).build();
+    area.set_valign(Align::Center);
+    area.set_accessible_role(gtk::AccessibleRole::Presentation);
+    area.set_draw_func(move |_, context, width, height| {
+        let look = look();
+        let step = f64::from(pxf(8.0)).round();
+        let wide = step - f64::from(pxf(2.0)).round();
+        if f64::from(width) < step * 12.0 {
+            // Too few to say anything.
+            return;
+        }
+        let each = most.max(1) as f64 / ((f64::from(width) / step).floor() - 2.0).clamp(1.0, 40.0);
+        let colors = [look.palette.tertiary, look.palette.error, look.palette.secondary];
+        let mut at = 0;
+        for (count, color) in counts.iter().zip(colors) {
+            // Even a single one gets a block, which can make two more than there would be.
+            for _ in 0..(*count as f64 / each).ceil() as usize {
+                let place = (f64::from(at) * step, 0.0, wide, f64::from(height));
+                rounded(context, place, f64::from(pxf(2.0) * look.corners));
+                paint(context, color, 0.75);
+                let _ = context.fill();
+                at += 1;
+            }
+        }
+    });
+    area
+}
+
 /// A bar of small blocks, for something that people watch while it fills up. The next block glows.
 pub struct Blocks {
     pub area: gtk::DrawingArea,

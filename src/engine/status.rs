@@ -43,8 +43,7 @@ pub fn remember(updates: &BTreeMap<String, String>, packages: usize) {
 
 impl Status {
     pub fn read(settings: &Settings) -> Self {
-        let place = Place::find(&settings.configuration.folder, &settings.configuration.host);
-        let inputs = place.and_then(|place| lock::read(&place.lock()).ok()).unwrap_or_default();
+        let inputs = watched(settings);
         let check = Check::recall();
         let news: BTreeMap<String, String> = check.news(&inputs).into_iter().collect();
         let counted: Option<Counted> = place::recall(&place::cache(COUNTED));
@@ -67,10 +66,17 @@ impl Status {
     }
 }
 
+/// The sources of the configuration, without those that somebody does not want to hear about.
+fn watched(settings: &Settings) -> Vec<lock::Input> {
+    let place = Place::find(&settings.configuration.folder, &settings.configuration.host);
+    let mut inputs = place.and_then(|place| lock::read(&place.lock()).ok()).unwrap_or_default();
+    inputs.retain(|input| !settings.updates.ignored.contains(&input.name));
+    inputs
+}
+
 /// Asks all sources, as the button in the window does. Says whether anybody answered.
 pub fn check(settings: &Settings) -> bool {
-    let place = Place::find(&settings.configuration.folder, &settings.configuration.host);
-    let inputs = place.and_then(|place| lock::read(&place.lock()).ok()).unwrap_or_default();
+    let inputs = watched(settings);
     let programs = profiles::read();
     let origins = inputs.iter().map(|input| &input.origin).chain(programs.iter().map(|one| &one.origin));
     !Check::run(origins).newest.is_empty()
