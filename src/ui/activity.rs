@@ -173,11 +173,6 @@ fn dismiss(app: &Rc<App>, page: Page) {
     app.go(page);
 }
 
-pub fn restart_button(app: &Rc<App>) -> gtk::Button {
-    let asking = Rc::clone(app);
-    button("power", "Restart now", &[], move || asking.ask_restart())
-}
-
 /// Something that people should know, in a box of its own.
 pub fn notice(symbol: &str, title: &str, text: &str, is_bad: bool) -> gtk::Box {
     let row = line(12.0);

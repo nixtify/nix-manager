@@ -8,8 +8,8 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
 (`src/helper.rs`) runs as root, started through Polkit.
 
 - `src/engine/`: everything about Nix, without GTK.
-  - `place.rs`, `lock.rs`, `check.rs`, `commits.rs`, `pull.rs`: the configuration, its sources, and what is
-    new.
+  - `place.rs`, `lock.rs`, `check.rs`, `commits.rs`, `pull.rs`: the configuration, its sources, and
+    what is new.
   - `prepare.rs`: update and build. `nixlog.rs` reads what Nix says about it into `live.rs`, `explain.rs` turns errors
     into something that people understand.
   - `store.rs`: the graph of the store, and the difference between two systems. `preview.rs` guesses the difference
@@ -23,7 +23,8 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
   the building blocks, `logo.rs` draws the logo of NixOS, `drawings.rs` the rest, `diff.rs` lists what changes, `rail.rs`
   draws the line of a timeline, `motion.rs` has the springs, `words.rs` numbers and times as text, and each page has its
   own file. The Overview is made of modules: `mosaic.rs` puts them where a map of letters says, one map for each
-  style and width, and `pulse.rs` has those that show live numbers.
+  style and width, and `pulse.rs` has those that show live numbers. A job is shown by `activity.rs`: `stage.rs` while it
+  runs, with `verses.rs` for its steps and `ticker.rs` for lines that move up.
 - `src/theme.rs`: colors and shape from Noctalia.
 - `src/config.rs`: settings in `~/.config/nix-manager/config.toml`.
 - `nix/`, `data/`: packages.
@@ -44,6 +45,8 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
   knows.
 - The helper trusts nothing it is given, and does as little as possible. Think twice before you add a command.
 - Things put into a `FlowBox` go through `insert`, or the keyboard gets stuck on them.
+- What can be done with a page stands in the bar below it (`App::dock`), the best action last. Titled cards go through
+  `Section` or `titled`.
 - One `primary` button per page. The window stays usable at half and a third of a monitor, and at the 460 px of the side
   panel.
 - Check a page in both styles, Console first.

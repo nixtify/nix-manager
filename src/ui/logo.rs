@@ -101,6 +101,9 @@ struct Grid {
     rows: usize,
 }
 
+/// The corners of something that is drawn.
+type Shape = Vec<(f64, f64)>;
+
 /// How a piece looks right now.
 struct Look {
     color: gdk::RGBA,
@@ -452,7 +455,7 @@ impl Logo {
                 return;
             }
         }
-        let mut groups: Vec<(gdk::RGBA, Vec<Vec<(f64, f64)>>)> = Vec::new();
+        let mut groups: Vec<(gdk::RGBA, Vec<Shape>)> = Vec::new();
         for (piece, look) in pieces.iter().zip(looks) {
             let Some(look) = look else { continue };
             let at = groups.iter().position(|(other, _)| *other == look.color).unwrap_or_else(|| {
@@ -669,14 +672,14 @@ fn swing(part: f64) -> f64 {
 }
 
 impl Piece {
-    fn triangle(&self, part: f64) -> Vec<(f64, f64)> {
+    fn triangle(&self, part: f64) -> Shape {
         let size = self.size * part;
         let (side, tip) = (size * 0.75_f64.sqrt(), if self.points_down { size } else { -size });
         let base = self.y - tip / 2.0;
         vec![(self.x, self.y + tip), (self.x + side, base), (self.x - side, base)]
     }
 
-    fn square(&self, part: f64) -> Vec<(f64, f64)> {
+    fn square(&self, part: f64) -> Shape {
         let half = self.size * part * 0.5_f64.sqrt();
         [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
             .map(|(x, y)| (self.x + x * half, self.y + y * half))

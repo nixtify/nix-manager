@@ -323,13 +323,6 @@ impl Section {
         Self(card)
     }
 
-    /// With something small on the right of the title.
-    pub fn with(page: &gtk::Box, title: &str, aside: &impl IsA<gtk::Widget>) -> Self {
-        let card = card(0.0);
-        page.append(&titled(title, Some(aside.upcast_ref()), &card));
-        Self(card)
-    }
-
     pub fn add(&self, row: &impl IsA<gtk::Widget>) {
         if self.0.first_child().is_some() {
             self.0.append(&separator());
