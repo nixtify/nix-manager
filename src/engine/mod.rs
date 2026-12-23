@@ -19,6 +19,7 @@ pub mod splash;
 pub mod storage;
 pub mod store;
 pub mod switches;
+pub mod vitals;
 
 /// Runs against a real Nix. Set `NIX_MANAGER_DEMO` to the folder of a configuration whose host is `demo`, and run
 /// `cargo test -- --ignored`.

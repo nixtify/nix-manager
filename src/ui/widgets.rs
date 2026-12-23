@@ -22,11 +22,15 @@ fn icon_path(name: &str) -> &'static str {
         "download" => "M12 4v11 M7 10l5 5l5 -5 M5 20h14",
         "drive" => "M3 14h18v4a1 1 0 0 1 -1 1h-16a1 1 0 0 1 -1 -1z M3 14l3 -9h12l3 9 M17 16.5h0.5",
         "folder" => "M3 6a1 1 0 0 1 1 -1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1 -1 1h-16a1 1 0 0 1 -1 -1z",
+        "graphics" => "M3 7h18v10h-18z M8 12a2 2 0 1 0 4 0a2 2 0 1 0 -4 0 M16 10v4 M6 17v3 M3 4v3",
         "home" => "M4 11l8 -7l8 7 M6 10v10h12v-10",
         "info" => "M12 11v5 M12 8h0.1 M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0 -18",
+        "kernel" => "M12 3l8 4.5v9l-8 4.5l-8 -4.5v-9z M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0",
+        "laptop" => "M5 5h14v11h-14z M2 19h20",
         "layers" => "M12 4l9 5l-9 5l-9 -5z M3 14l9 5l9 -5",
         "link" => "M9 15l6 -6 M11 7l2 -2a4 4 0 0 1 6 6l-2 2 M13 17l-2 2a4 4 0 0 1 -6 -6l2 -2",
         "lock" => "M6 11h12v9h-12z M8 11v-3a4 4 0 0 1 8 0v3",
+        "memory" => "M3 7h18v8h-18z M7 7v5 M12 7v5 M17 7v5 M5 15v3 M10 15v3 M14 15v3 M19 15v3",
         "minus" => "M5 12h14",
         "monitor" => "M3 5h18v11h-18z M12 16v4 M8 20h8",
         "next" => "M9 5l7 7l-7 7",
@@ -46,6 +50,7 @@ fn icon_path(name: &str) -> &'static str {
         "switches" => {
             "M8 5h8a3.5 3.5 0 0 1 0 7h-8a3.5 3.5 0 0 1 0 -7z M8 8.5h0.1 M8 15h8a3 3 0 0 1 0 6h-8a3 3 0 0 1 0 -6z M16 18h0.1"
         }
+        "terminal" => "M5 7l5 5l-5 5 M12 18h7",
         "up" => "M12 20v-14 M6 11l6 -6l6 6",
         _ => "M12 11v5 M12 8h0.1",
     }

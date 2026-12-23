@@ -376,11 +376,7 @@ fn done(app: &Rc<App>, content: &gtk::Box, text: &str, state: &State) {
 
 pub fn restart_button(app: &Rc<App>) -> gtk::Button {
     let asking = Rc::clone(app);
-    button("power", "Restart now", &[], move || {
-        let restarting = Rc::clone(&asking);
-        let text = "Everything that is open closes. Save your work first.";
-        sheets::confirm(&asking, "Restart the computer?", text, "Restart", move || restarting.restart());
-    })
+    button("power", "Restart now", &[], move || asking.ask_restart())
 }
 
 /// Something that people should know, in a box of its own.

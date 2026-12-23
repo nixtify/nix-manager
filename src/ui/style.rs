@@ -176,6 +176,27 @@ flowbox, flowboxchild {{ padding: 0; margin: 0; background: transparent; }}
 .number {{ font-size: {huge}; font-weight: 700; font-variant-numeric: tabular-nums; }}
 .figure {{ font-size: {header}; font-weight: 700; font-variant-numeric: tabular-nums; }}
 logo {{ color: {primary}; }}
+
+/* Overview */
+.module, button.module {{
+  background: {container}; border: 1px solid {card_border}; border-radius: {r_xl}; padding: {card}; font-weight: 400;
+}}
+button.module:hover {{ background: {hover}; color: {on_hover}; border-color: transparent; }}
+button.module.primary {{ background: {primary}; color: {on_primary}; border-color: transparent; font-weight: 400; }}
+button.module.primary:hover {{ background: {hover}; color: {on_hover}; }}
+.module.wrong {{ color: {error}; background: {error_tint}; border-color: {error}; padding: {space_s} {card}; }}
+.key {{ font-size: {caption}; font-weight: 600; }}
+.reading {{ font-size: {title}; font-weight: 700; font-variant-numeric: tabular-nums; }}
+.fact {{ color: {secondary}; font-weight: 600; }}
+.second {{ color: {secondary}; }}
+.strip, .sign.news {{ color: {primary}; }}
+.sign {{ font-family: monospace; font-size: {caption}; }}
+button.module:hover .strip, button.module.primary .strip, button.module:hover .sign, button.module.primary .sign {{ color: inherit; }}
+button.shortcut, .module button.shortcut {{ background: {surface}; border-color: transparent; padding: {space_s} {space_m}; }}
+.module button.shortcut:hover {{ background: {hover}; color: {on_hover}; }}
+.module button.shortcut.primary {{ background: {primary}; color: {on_primary}; }}
+.module button.shortcut.primary:hover {{ background: {hover}; color: {on_hover}; }}
+.keys {{ font-family: monospace; font-size: {mini}; opacity: 0.7; }}
 verses {{ color: {on_surface}; }}
 
 .card button.tile, button.tile {{ background: {container}; border: 1px solid {card_border}; border-radius: {r_xl}; padding: {card}; font-weight: 400; }}

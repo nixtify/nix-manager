@@ -1,0 +1,343 @@
+//! A page made of modules: parts of different sizes in one grid, with the same gaps and flush edges. How they stand is
+//! written down as a small map for each width, so another arrangement is only another map.
+
+use std::{
+    cell::{Cell, RefCell},
+    ops::Range,
+};
+
+use gtk::{Orientation, glib, graphene, gsk, prelude::*, subclass::prelude::*};
+
+use super::{
+    look,
+    motion::{self, Spring},
+    widgets::{px, pxf},
+};
+
+/// One arrangement. Every module has a letter, and takes the rectangle that its letters fill. All columns are equally
+/// wide, rows are as tall as what is in them.
+pub struct Plan {
+    /// The least width of the grid that this is for, at 100%. The first plan that fits is used, so the widest comes
+    /// first and the last one starts at 0.
+    pub from: f32,
+    pub map: &'static [&'static str],
+}
+
+struct Part {
+    letter: char,
+    widget: gtk::Widget,
+    /// How far it has arrived.
+    arrived: Spring,
+}
+
+/// Where a part is: columns and rows.
+type Place = (Range<usize>, Range<usize>);
+
+mod imp {
+    use super::*;
+
+    #[derive(Default)]
+    pub struct Mosaic {
+        pub(super) plans: Cell<&'static [Plan]>,
+        pub(super) gap: Cell<f32>,
+        pub(super) parts: RefCell<Vec<Part>>,
+        /// Seconds since the parts began to arrive.
+        pub(super) passed: Cell<f64>,
+        pub(super) arrives: Cell<bool>,
+    }
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for Mosaic {
+        const NAME: &'static str = "NixManagerMosaic";
+        type Type = super::Mosaic;
+        type ParentType = gtk::Widget;
+
+        fn class_init(class: &mut Self::Class) {
+            class.set_css_name("mosaic");
+        }
+    }
+
+    impl ObjectImpl for Mosaic {
+        fn dispose(&self) {
+            for part in self.parts.take() {
+                part.widget.unparent();
+            }
+        }
+    }
+
+    impl WidgetImpl for Mosaic {
+        fn request_mode(&self) -> gtk::SizeRequestMode {
+            gtk::SizeRequestMode::HeightForWidth
+        }
+
+        fn measure(&self, orientation: Orientation, size: i32) -> (i32, i32, i32, i32) {
+            let own = self.obj();
+            if orientation == Orientation::Horizontal {
+                let least = own.least_width();
+                return (least, least, -1, -1);
+            }
+            let width = if size < 0 { own.width().max(own.least_width()) } else { size };
+            let rows = own.rows(width);
+            let gaps = own.gaps(&rows);
+            let sum = |of: fn(&(i32, i32)) -> i32| rows.iter().map(of).sum::<i32>() + gaps;
+            (sum(|row| row.0), sum(|row| row.1), -1, -1)
+        }
+
+        fn size_allocate(&self, width: i32, height: i32, _: i32) {
+            self.obj().arrange(width, height);
+        }
+    }
+}
+
+glib::wrapper! {
+    pub struct Mosaic(ObjectSubclass<imp::Mosaic>)
+        @extends gtk::Widget,
+        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+}
+
+impl Mosaic {
+    /// The gap is between columns and between rows.
+    pub fn new(plans: &'static [Plan], gap: f32) -> Self {
+        let mosaic: Self = glib::Object::new();
+        mosaic.imp().plans.set(plans);
+        mosaic.imp().gap.set(gap);
+        mosaic.set_hexpand(true);
+        mosaic
+    }
+
+    /// Puts a module in the place with this letter, instead of what was there. The keyboard goes through them in the
+    /// order in which they came.
+    pub fn put(&self, letter: char, widget: &impl IsA<gtk::Widget>) {
+        let widget: &gtk::Widget = widget.upcast_ref();
+        let mut parts = self.imp().parts.borrow_mut();
+        if let Some(part) = parts.iter_mut().find(|part| part.letter == letter) {
+            if part.widget != *widget {
+                widget.insert_after(self, Some(&part.widget));
+                widget.set_opacity(part.widget.opacity());
+                part.widget.unparent();
+                part.widget = widget.clone();
+            }
+        } else {
+            widget.insert_before(self, gtk::Widget::NONE);
+            let arrived = Spring::default();
+            arrived.jump(1.0);
+            parts.push(Part { letter, widget: widget.clone(), arrived });
+        }
+    }
+
+    /// Takes a module away. The others close the gap.
+    pub fn take(&self, letter: char) {
+        let mut parts = self.imp().parts.borrow_mut();
+        if let Some(at) = parts.iter().position(|part| part.letter == letter) {
+            parts.remove(at).widget.unparent();
+        }
+    }
+
+    /// Lets all modules come in from below, one after another. Unlike `motion::rise`, this moves only the picture:
+    /// the page keeps its size, and nothing beside a module has to make room for it.
+    pub fn arrive(&self) {
+        let own = self.imp();
+        if !look().animations {
+            return;
+        }
+        own.passed.set(0.0);
+        for part in &*own.parts.borrow() {
+            part.arrived.jump(0.0);
+            part.widget.set_opacity(0.0);
+        }
+        if own.arrives.replace(true) {
+            return;
+        }
+        motion::run(self, |mosaic, seconds| {
+            let own = mosaic.imp();
+            own.passed.set(own.passed.get() + seconds);
+            let mut moves = false;
+            for (turn, part) in own.parts.borrow().iter().enumerate() {
+                if own.passed.get() < turn as f64 * 0.05 {
+                    moves = true;
+                    continue;
+                }
+                moves |= part.arrived.step(1.0, seconds, 190.0, 0.3);
+                part.widget.set_opacity(part.arrived.at().clamp(0.0, 1.0));
+            }
+            mosaic.queue_allocate();
+            own.arrives.set(moves);
+            moves
+        });
+    }
+
+    fn map(&self, width: i32) -> &'static [&'static str] {
+        let plans = self.imp().plans.get();
+        let fits = plans.iter().find(|plan| width >= px(plan.from)).or(plans.last());
+        fits.map_or(&[], |plan| plan.map)
+    }
+
+    fn gap(&self) -> i32 {
+        px(self.imp().gap.get())
+    }
+
+    /// The space between all rows. Rows without anything in them have none.
+    fn gaps(&self, rows: &[(i32, i32)]) -> i32 {
+        self.gap() * (rows.iter().filter(|row| row.1 > 0).count() as i32 - 1).max(0)
+    }
+
+    /// Where every column begins and ends. Computed from the whole, so that rounding never adds up.
+    fn side(&self, columns: &Range<usize>, count: usize, width: i32) -> (i32, i32) {
+        let gap = f64::from(self.gap());
+        let step = (f64::from(width) + gap) / count as f64;
+        let start = (columns.start as f64 * step).round() as i32;
+        let end = (columns.end as f64 * step - gap).round() as i32;
+        (start, (end - start).max(0))
+    }
+
+    /// Everything that is visible and has a place in this map.
+    fn visible<T>(&self, map: &[&str], mut with: impl FnMut(&Part, Place) -> T) -> Vec<T> {
+        let parts = self.imp().parts.borrow();
+        let shown = parts.iter().filter(|part| part.widget.should_layout());
+        shown.filter_map(|part| Some(with(part, place(map, part.letter)?))).collect()
+    }
+
+    fn least_width(&self) -> i32 {
+        let map = self.map(0);
+        let count = map.first().map_or(1, |row| row.len());
+        let gap = self.gap();
+        let widths = self.visible(map, |part, (columns, _)| {
+            let (least, ..) = part.widget.measure(Orientation::Horizontal, -1);
+            // What the whole grid needs so that this part gets enough.
+            (least + gap) * count as i32 / columns.len() as i32 - gap
+        });
+        widths.into_iter().max().unwrap_or(0)
+    }
+
+    /// The least and the wanted height of every row.
+    fn rows(&self, width: i32) -> Vec<(i32, i32)> {
+        let map = self.map(width);
+        let count = map.first().map_or(1, |row| row.len());
+        let gap = self.gap();
+        let mut rows = vec![(0, 0); map.len()];
+        let mut tall = self.visible(map, |part, (columns, rows)| {
+            let (_, wide) = self.side(&columns, count, width);
+            let (least, wanted, ..) = part.widget.measure(Orientation::Vertical, wide);
+            (rows, least, wanted)
+        });
+        // Parts with one row say how tall it is. Those with several only add what is still missing.
+        tall.sort_by_key(|(rows, ..)| rows.len());
+        for (range, least, wanted) in tall {
+            let inside = gap * (range.len() as i32 - 1);
+            let have = rows[range.clone()].iter().fold((0, 0), |sum, row| (sum.0 + row.0, sum.1 + row.1));
+            let missing = ((least - inside - have.0).max(0), (wanted - inside - have.1).max(0));
+            for (at, row) in rows[range.clone()].iter_mut().enumerate() {
+                row.0 += share(missing.0, at, range.len());
+                row.1 = (row.1 + share(missing.1, at, range.len())).max(row.0);
+            }
+        }
+        rows
+    }
+
+    fn arrange(&self, width: i32, height: i32) {
+        let map = self.map(width);
+        let count = map.first().map_or(1, |row| row.len());
+        let rows = self.rows(width);
+        // Rows with something that wants to grow take the room that is left, or all of them where nothing does.
+        let mut grows = vec![false; rows.len()];
+        self.visible(map, |part, (_, rows)| {
+            if part.widget.compute_expand(Orientation::Vertical) {
+                grows[rows].fill(true);
+            }
+        });
+        let heights = spread(&rows, &grows, height - self.gaps(&rows));
+        let gap = self.gap();
+        let mut starts = Vec::new();
+        let mut start = 0;
+        for height in &heights {
+            starts.push(start);
+            start += if *height > 0 { height + gap } else { 0 };
+        }
+        let far = pxf(48.0);
+        self.visible(map, |part, (columns, rows)| {
+            let (x, wide) = self.side(&columns, count, width);
+            let y = starts[rows.start];
+            let last = rows.end - 1;
+            let tall = starts[last] + heights[last] - y;
+            // GTK complains about parts that are given less than they need.
+            let (least_wide, ..) = part.widget.measure(Orientation::Horizontal, -1);
+            let wide = wide.max(least_wide);
+            let (least_tall, ..) = part.widget.measure(Orientation::Vertical, wide);
+            let below = far * (1.0 - part.arrived.at() as f32);
+            let place = graphene::Point::new(x as f32, y as f32 + below);
+            part.widget.allocate(
+                wide,
+                tall.max(least_tall),
+                -1,
+                Some(gsk::Transform::new().translate(&place)),
+            );
+        });
+    }
+}
+
+/// The rectangle of a letter.
+fn place(map: &[&str], letter: char) -> Option<Place> {
+    let range = |found: &mut dyn Iterator<Item = usize>| {
+        found.fold(None, |range: Option<Range<usize>>, at| {
+            Some(range.map_or(at..at + 1, |range| range.start.min(at)..range.end.max(at + 1)))
+        })
+    };
+    let rows = range(&mut (0..map.len()).filter(|row| map[*row].contains(letter)))?;
+    let columns = range(&mut map[rows.start].match_indices(letter).map(|(at, _)| at))?;
+    Some((columns, rows))
+}
+
+/// One of `count` equal parts of a whole number, so that all of them add up again.
+fn share(whole: i32, at: usize, count: usize) -> i32 {
+    let (at, count) = (at as i32, count as i32);
+    whole * (at + 1) / count - whole * at / count
+}
+
+/// Gives every row what it needs, then what it wants, and the rest to those that grow.
+fn spread(rows: &[(i32, i32)], grows: &[bool], height: i32) -> Vec<i32> {
+    let sum = |of: &dyn Fn(usize) -> i32| f64::from((0..rows.len()).map(of).sum::<i32>());
+    let least = sum(&|row| rows[row].0);
+    let wanted = sum(&|row| rows[row].1);
+    let spare = (f64::from(height) - least).max(0.0);
+    let rest = (spare - (wanted - least)).max(0.0);
+    let is_even = !grows.contains(&true);
+    let grown = |row: usize| if grows[row] || is_even { rows[row].1 } else { 0 };
+    let growing = sum(&grown).max(1.0);
+    let (mut given, mut end) = (0, 0.0);
+    let height_of = |(at, &(low, high)): (usize, &(i32, i32))| {
+        let wish = f64::from(high - low) * (spare / (wanted - least).max(1.0)).min(1.0);
+        // Rounded as a sum, so that the last row ends where the page does.
+        end += f64::from(low) + wish + rest * f64::from(grown(at)) / growing;
+        let row = f64::round(end) as i32 - given;
+        given += row;
+        row
+    };
+    rows.iter().enumerate().map(height_of).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn letters_say_where_things_are() {
+        let map = ["aaab", "aaab", "ccdd"];
+        assert_eq!(place(&map, 'a'), Some((0..3, 0..2)));
+        assert_eq!(place(&map, 'b'), Some((3..4, 0..2)));
+        assert_eq!(place(&map, 'd'), Some((2..4, 2..3)));
+        assert_eq!(place(&map, 'x'), None);
+    }
+
+    #[test]
+    fn rows_fill_the_height() {
+        let rows = [(100, 200), (0, 0), (50, 50)];
+        let all = [true; 3];
+        assert_eq!(spread(&rows, &all, 150), [100, 0, 50]);
+        assert_eq!(spread(&rows, &all, 200), [150, 0, 50]);
+        // More than anybody wanted goes to those that grow, and empty rows stay empty.
+        assert_eq!(spread(&rows, &all, 500), [400, 0, 100]);
+        assert_eq!(spread(&rows, &[false, false, true], 500), [200, 0, 300]);
+        assert_eq!(spread(&rows, &[false; 3], 500), [400, 0, 100]);
+        assert_eq!((0..3).map(|at| share(10, at, 3)).sum::<i32>(), 10);
+    }
+}

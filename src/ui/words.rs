@@ -40,6 +40,25 @@ fn length(seconds: i64) -> String {
     count(number as usize, unit)
 }
 
+/// "1.2 MB/s"
+pub fn rate(bytes: f64) -> String {
+    // Single bytes are nothing that anybody wants to read about.
+    if bytes < 1000.0 { "0 kB/s".into() } else { format!("{}/s", size(bytes as u64)) }
+}
+
+/// "3 hours, 12 min", for something that goes on.
+pub fn span(seconds: i64) -> String {
+    let (days, hours, minutes) = (seconds / 86_400, seconds / 3600 % 24, seconds / 60 % 60);
+    let of = |number: i64, one: &str| count(number as usize, one);
+    match (days, hours, minutes) {
+        (0, 0, minutes) => format!("{minutes} min"),
+        (0, hours, 0) => of(hours, "hour"),
+        (0, hours, minutes) => format!("{}, {minutes} min", of(hours, "hour")),
+        (days, 0, _) => of(days, "day"),
+        (days, hours, _) => format!("{}, {}", of(days, "day"), of(hours, "hour")),
+    }
+}
+
 /// "5 minutes ago"
 pub fn ago(time: i64) -> String {
     match now() - time {
@@ -103,6 +122,9 @@ mod tests {
         assert_eq!((count(1, "entry"), count(3, "entry")), ("1 entry".into(), "3 entries".into()));
         assert_eq!(length(7200), "2 hours");
         assert_eq!(length(20 * 86_400), "2 weeks");
+        assert_eq!((span(59), span(11_520)), ("0 min".into(), "3 hours, 12 min".into()));
+        assert_eq!((span(90_000), span(172_800)), ("1 day, 1 hour".into(), "2 days".into()));
+        assert_eq!((rate(12.0), rate(1_200_000.0)), ("0 kB/s".into(), "1.2 MB/s".into()));
         assert_eq!((growth(0), growth(-2_000_000)), (String::new(), "−2.0 MB".into()));
         assert_eq!(release("27.05.20261216.23bf328"), "27.05");
     }

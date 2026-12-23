@@ -440,6 +440,8 @@ impl App {
                 gdk::Key::comma if control => app.go(Page::Settings),
                 gdk::Key::r if control => app.check(),
                 gdk::Key::f if control => app.search_programs(),
+                gdk::Key::b if control => app.build_again(),
+                gdk::Key::o if control => app.open_configuration(),
                 _ if control && number.is_some_and(|number| (1..Page::ALL.len()).contains(&number)) => {
                     app.go(Page::ALL[number.unwrap_or(1) - 1]);
                 }

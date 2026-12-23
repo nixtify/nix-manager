@@ -21,7 +21,7 @@ pub struct Part {
     pub color: fn(&Palette) -> Color,
 }
 
-fn paint(context: &cairo::Context, color: Color, alpha: f32) {
+pub fn paint(context: &cairo::Context, color: Color, alpha: f32) {
     let color = color.rgba(alpha);
     context.set_source_rgba(
         color.red().into(),
@@ -31,7 +31,7 @@ fn paint(context: &cairo::Context, color: Color, alpha: f32) {
     );
 }
 
-fn rounded(context: &cairo::Context, (x, y, width, height): (f64, f64, f64, f64), radius: f64) {
+pub fn rounded(context: &cairo::Context, (x, y, width, height): (f64, f64, f64, f64), radius: f64) {
     use std::f64::consts::PI;
     let radius = radius.min(width / 2.0).min(height / 2.0);
     context.new_sub_path();
@@ -182,5 +182,89 @@ impl Graph {
             self.values.replace(values.to_vec());
             self.area.queue_draw();
         }
+    }
+}
+
+/// Height of a `Strip` at 100%.
+const STRIP: f32 = 10.0;
+
+/// A row of small blocks or shares below a large number. It takes the color of the text around it, so it stays visible on
+/// every background. Each part has its share of the width and its light, from 0 to 1.
+#[derive(Clone)]
+pub struct Strip {
+    pub area: gtk::DrawingArea,
+    parts: Rc<RefCell<Vec<(f64, f32)>>>,
+    /// Blocks are all alike and never wider than this at 100%. Shares fill the whole width.
+    widest: Rc<Cell<Option<f32>>>,
+}
+
+impl Strip {
+    pub fn new() -> Self {
+        let area = gtk::DrawingArea::builder().hexpand(true).content_height(px(STRIP)).build();
+        area.add_css_class("strip");
+        // The words beside it say the same.
+        area.set_accessible_role(gtk::AccessibleRole::Presentation);
+        let parts: Rc<RefCell<Vec<(f64, f32)>>> = Rc::default();
+        let widest: Rc<Cell<Option<f32>>> = Rc::default();
+        let (shown, most) = (Rc::clone(&parts), Rc::clone(&widest));
+        area.set_draw_func(move |area, context, width, height| {
+            let parts = shown.borrow();
+            let radius = f64::from(pxf(3.0) * look().corners);
+            let gap = f64::from(pxf(3.0)).round();
+            let (width, tall) = (f64::from(width) + gap, f64::from(px(STRIP)));
+            let top = ((f64::from(height) - tall) / 2.0).round();
+            // Where there are too many, the last ones are the most interesting.
+            let least = gap * 2.0;
+            let parts = parts.iter().filter(|(share, _)| *share > 0.0).collect::<Vec<_>>();
+            let parts = &parts[parts.len().saturating_sub((width / least) as usize)..];
+            let total: f64 = parts.iter().map(|(share, _)| share).sum();
+            let limit = most.get().map_or(f64::MAX, |widest| f64::from(pxf(widest)) + gap);
+            let mut wide: Vec<f64> =
+                parts.iter().map(|(share, _)| (share / total * width).min(limit).max(least)).collect();
+            // Small parts are drawn larger than they are, and the largest one makes room for them.
+            let over = (wide.iter().sum::<f64>() - width).max(0.0);
+            if let Some(largest) = wide.iter_mut().max_by(|one, other| one.total_cmp(other)) {
+                *largest = (*largest - over).max(least);
+            }
+            let color = area.color();
+            let mut start = 0.0;
+            for ((_, light), wide) in parts.iter().zip(wide) {
+                let (from, to) = (f64::round(start), f64::round(start + wide));
+                rounded(context, (from, top, to - from - gap, tall), radius);
+                let alpha = color.alpha() * light;
+                context.set_source_rgba(
+                    color.red().into(),
+                    color.green().into(),
+                    color.blue().into(),
+                    alpha.into(),
+                );
+                let _ = context.fill();
+                start += wide;
+            }
+        });
+        Self { area, parts, widest }
+    }
+
+    fn show(&self, parts: Vec<(f64, f32)>, widest: Option<f32>) {
+        self.widest.set(widest);
+        self.parts.replace(parts);
+        self.area.queue_draw();
+    }
+
+    /// One small block for each thing.
+    pub fn blocks(&self, lights: Vec<f32>) {
+        self.show(lights.into_iter().map(|light| (1.0, light)).collect(), Some(14.0));
+    }
+
+    /// Parts of a whole.
+    pub fn shares(&self, parts: Vec<(f64, f32)>) {
+        self.show(parts, None);
+    }
+
+    /// How much of something is done.
+    pub fn fill(&self, part: f64) {
+        const COUNT: usize = 28;
+        let light = |at: usize| (part * COUNT as f64 - at as f64).clamp(0.0, 1.0) as f32;
+        self.show((0..COUNT).map(|at| (1.0, 0.2 + 0.8 * light(at))).collect(), None);
     }
 }
