@@ -1,0 +1,273 @@
+//! The live numbers of the computer: processor, memory and disk. In the console they are graphs in frames of their own,
+//! in the open style slim bars. They only look at the computer while somebody can see them.
+
+use std::{
+    cell::{Cell, RefCell},
+    collections::VecDeque,
+    rc::Rc,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use gtk::{cairo, glib, prelude::*};
+
+use super::{
+    drawings::{Blocks, paint, rounded},
+    look,
+    motion::{self, Spring},
+    widgets::{background, card, column, label, line, px, pxf, titled},
+    words,
+};
+use crate::{
+    config::Style,
+    engine::vitals::{Vitals, Watch},
+    theme::{Color, Palette},
+};
+
+type Paint = fn(&Palette) -> Color;
+
+const EVERY: Duration = Duration::from_secs(1);
+/// Two looks shortly after each other, so that the first numbers do not take a second.
+const FIRST: Duration = Duration::from_millis(300);
+/// More columns than this fit on no monitor.
+const KEPT: usize = 240;
+/// From here on a part of the computer is close to its limit. Disks are meant to be full of something.
+const HIGH: f64 = 0.85;
+const FULL: f64 = 0.95;
+/// A column with its gap, and the gap.
+const COLUMN: (f32, f32) = (10.0, 3.0);
+
+/// What it shows, and how it gets there.
+#[derive(Default)]
+struct State {
+    /// Parts of 1, the newest last.
+    values: RefCell<VecDeque<f64>>,
+    /// The newest one, which moves. In a graph it comes up from the ground, a bar goes on from where it was.
+    newest: Spring,
+    moves: Cell<bool>,
+}
+
+impl State {
+    fn last(&self) -> f64 {
+        self.values.borrow().back().copied().unwrap_or(0.0)
+    }
+
+    fn push(self: &Rc<Self>, value: f64, area: &gtk::DrawingArea, show: impl Fn(&Self) + 'static) {
+        {
+            let mut values = self.values.borrow_mut();
+            values.push_back(value);
+            if values.len() > KEPT {
+                values.pop_front();
+            }
+        }
+        if !look().animations {
+            self.newest.jump(value);
+            show(self);
+        } else if !self.moves.replace(true) {
+            let state = Rc::downgrade(self);
+            motion::run(area, move |_, seconds| {
+                let Some(state) = state.upgrade() else { return false };
+                let value = state.last();
+                // Close to the limit it swings over the edge, so that nobody misses it.
+                let bounce = if value > HIGH { 0.65 } else { 0.15 };
+                let moves = state.newest.step(value, seconds, 240.0, bounce);
+                show(&state);
+                state.moves.set(moves);
+                moves
+            });
+        }
+    }
+}
+
+/// How something went over the last minute, one column for every second.
+fn graph(state: &Rc<State>, color: Paint) -> gtk::DrawingArea {
+    let area = gtk::DrawingArea::builder().hexpand(true).vexpand(true).content_height(px(44.0)).build();
+    // The number in the title says the same in words.
+    area.set_accessible_role(gtk::AccessibleRole::Presentation);
+    let shown = Rc::clone(state);
+    area.set_draw_func(move |_, context, width, height| {
+        columns(context, (f64::from(width), f64::from(height)), &shown, color);
+    });
+    area
+}
+
+fn columns(context: &cairo::Context, (width, height): (f64, f64), state: &State, color: Paint) {
+    let look = look();
+    let palette = &look.palette;
+    let gap = f64::from(pxf(COLUMN.1)).round();
+    let count = ((width + gap) / f64::from(pxf(COLUMN.0))).floor().max(1.0) as usize;
+    let step = (width + gap) / count as f64;
+    // What is above the edge is for columns that swing over it.
+    let top = height * 0.08;
+    let least = f64::from(pxf(3.0)).round();
+    let values = state.values.borrow();
+    for back in 0..count {
+        // From the right to the left, so the oldest ones fall out.
+        let value = values.iter().rev().nth(back).copied();
+        let value = if back == 0 { value.map(|_| state.newest.at()) } else { value };
+        let tall = value.map_or(0.0, |value| value * (height - top)).clamp(least, height);
+        let (start, end) =
+            ((width + gap - (back + 1) as f64 * step).round(), (width + gap - back as f64 * step).round());
+        rounded(context, (start, height - tall, end - start - gap, tall), f64::from(pxf(2.0) * look.corners));
+        let main = if value.is_some_and(|value| value > HIGH) { palette.error } else { color(palette) };
+        // Older columns fade, and the ground is always there, so that silence is a line and not a hole.
+        let fresh = 1.0 - 0.7 * (back as f32 / count as f32);
+        let shade =
+            if value.is_some() { palette.surface_highest.mix(main, fresh) } else { palette.surface_highest };
+        paint(context, shade, 1.0);
+        let _ = context.fill();
+    }
+}
+
+/// One number of the computer in the style of the window.
+struct Gauge {
+    widget: gtk::Widget,
+    figure: gtk::Label,
+    state: Rc<State>,
+    area: gtk::DrawingArea,
+    /// Only where it is a bar.
+    blocks: Option<Rc<Blocks>>,
+    color: Paint,
+    high: f64,
+}
+
+impl Gauge {
+    /// `more` stands below a bar, where there is room for it.
+    fn new(name: &str, color: Paint, is_graph: bool, more: Option<&gtk::Box>) -> Self {
+        let is_console = look().style == Style::Console;
+        let state = Rc::new(State::default());
+        let figure = label("", &["caption", if is_console { "mono" } else { "version" }]);
+        figure.set_ellipsize(gtk::pango::EllipsizeMode::None);
+        let blocks = (!is_graph || !is_console).then(|| Rc::new(Blocks::new(12.0)));
+        if let Some(blocks) = &blocks {
+            blocks.tint(color);
+            blocks.area.update_property(&[gtk::accessible::Property::Label(name)]);
+        }
+        let area = blocks.as_ref().map_or_else(|| graph(&state, color), |blocks| blocks.area.clone());
+        let widget = if is_console {
+            let card = card(10.0);
+            card.append(&area);
+            if let Some(more) = more {
+                card.append(more);
+            }
+            titled(name, Some(figure.upcast_ref()), &card)
+        } else {
+            let whole = column(8.0);
+            let head = line(8.0);
+            let title = label(name, &["key"]);
+            title.set_hexpand(true);
+            head.append(&title);
+            head.append(&figure);
+            whole.append(&head);
+            whole.append(&area);
+            whole.set_margin_bottom(px(6.0));
+            whole.upcast()
+        };
+        widget.set_vexpand(is_graph && is_console);
+        Self { widget, figure, state, area, blocks, color, high: if is_graph { HIGH } else { FULL } }
+    }
+
+    fn show(&self, value: f64, figure: &str) {
+        self.figure.set_label(figure);
+        if value > self.high {
+            self.figure.add_css_class("bad")
+        } else {
+            self.figure.remove_css_class("bad")
+        }
+        if let Some(blocks) = &self.blocks {
+            blocks.tint(if value > self.high { |palette| palette.error } else { self.color });
+        } else {
+            // The columns move on by one, and the new one starts at the ground.
+            self.state.newest.jump(0.0);
+        }
+        let (area, blocks) = (self.area.clone(), self.blocks.clone());
+        self.state.push(value, &self.area, move |state| match &blocks {
+            Some(blocks) => blocks.show(state.newest.at().clamp(0.0, 1.0)),
+            None => area.queue_draw(),
+        });
+    }
+}
+
+/// Processor, memory and disk, for as long as somebody can see them.
+pub struct Live {
+    processor: Gauge,
+    memory: Gauge,
+    disk: Gauge,
+    /// What the disk is doing.
+    traffic: [gtk::Label; 2],
+    watch: Arc<Mutex<Watch>>,
+    /// Grows whenever the widgets come or go, so that an older clock notices that it is no longer wanted.
+    turn: Cell<u32>,
+}
+
+impl Live {
+    pub fn new() -> Rc<Self> {
+        let traffic = [label("", &["mono", "quiet"]), label("", &["mono", "quiet"])];
+        traffic[0].set_hexpand(true);
+        let below = line(12.0);
+        traffic.iter().for_each(|one| below.append(one));
+        let live = Rc::new(Self {
+            processor: Gauge::new("CPU", |palette| palette.primary, true, None),
+            memory: Gauge::new("Memory", |palette| palette.secondary, true, None),
+            disk: Gauge::new("Disk", |palette| palette.secondary, false, Some(&below)),
+            traffic,
+            watch: Arc::default(),
+            turn: Cell::default(),
+        });
+        // All of them come and go together, so one is enough to ask.
+        let shown = Rc::downgrade(&live);
+        live.processor.widget.connect_map(move |_| {
+            if let Some(live) = shown.upgrade() {
+                live.watch.lock().map(|mut watch| *watch = Watch::default()).ok();
+                live.turn.set(live.turn.get() + 1);
+                live.look(live.turn.get(), true);
+            }
+        });
+        let hidden = Rc::downgrade(&live);
+        live.processor.widget.connect_unmap(move |_| {
+            if let Some(live) = hidden.upgrade() {
+                live.turn.set(live.turn.get() + 1);
+            }
+        });
+        live
+    }
+
+    pub fn widgets(&self) -> [&gtk::Widget; 3] {
+        [&self.processor.widget, &self.memory.widget, &self.disk.widget]
+    }
+
+    /// Looks once, and again after a while. Some sensors take their time, so this happens on another thread.
+    fn look(self: &Rc<Self>, turn: u32, is_first: bool) {
+        let watch = Arc::clone(&self.watch);
+        let live = Rc::downgrade(self);
+        background(
+            move || (watch.lock().ok().and_then(|mut watch| watch.look()), crate::engine::storage::disk()),
+            move |(vitals, disk)| {
+                let Some(live) = live.upgrade().filter(|live| live.turn.get() == turn) else { return };
+                if let Some(vitals) = vitals {
+                    live.show(&vitals);
+                }
+                if let Some(disk) = disk.filter(|disk| disk.size > 0) {
+                    let used = disk.size - disk.left.min(disk.size);
+                    live.disk
+                        .show(used as f64 / disk.size as f64, &words::part_of(used, disk.size, words::size));
+                }
+                let next = Rc::downgrade(&live);
+                glib::timeout_add_local_once(if is_first { FIRST } else { EVERY }, move || {
+                    if let Some(live) = next.upgrade().filter(|live| live.turn.get() == turn) {
+                        live.look(turn, false);
+                    }
+                });
+            },
+        );
+    }
+
+    fn show(&self, vitals: &Vitals) {
+        let warmth = vitals.temperature.map(|degrees| format!("{degrees:.0} °C  ")).unwrap_or_default();
+        self.processor.show(vitals.processor, &format!("{warmth}{:.0} %", vitals.processor * 100.0));
+        let (used, all) = vitals.memory;
+        self.memory.show(used as f64 / all.max(1) as f64, &words::part_of(used, all, words::memory));
+        self.traffic[0].set_label(&format!("read {}", words::rate(vitals.read)));
+        self.traffic[1].set_label(&format!("write {}", words::rate(vitals.written)));
+    }
+}

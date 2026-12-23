@@ -57,7 +57,12 @@ pub struct Disk {
 }
 
 pub fn disk() -> Option<Disk> {
-    let path = CString::new("/nix/store").ok()?;
+    room("/nix/store")
+}
+
+/// The room on the disk that a folder is on.
+pub fn room(path: &str) -> Option<Disk> {
+    let path = CString::new(path).ok()?;
     let mut data = std::mem::MaybeUninit::<libc::statvfs>::uninit();
     // SAFETY: The path ends with a zero, and the result is only read if the call says that it filled it in.
     let data = unsafe {

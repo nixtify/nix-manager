@@ -24,7 +24,7 @@ pub struct Part {
     pub color: fn(&Palette) -> Color,
 }
 
-fn paint(context: &cairo::Context, color: Color, alpha: f32) {
+pub fn paint(context: &cairo::Context, color: Color, alpha: f32) {
     let color = color.rgba(alpha);
     context.set_source_rgba(
         color.red().into(),
@@ -34,7 +34,7 @@ fn paint(context: &cairo::Context, color: Color, alpha: f32) {
     );
 }
 
-fn rounded(context: &cairo::Context, (x, y, width, height): (f64, f64, f64, f64), radius: f64) {
+pub fn rounded(context: &cairo::Context, (x, y, width, height): (f64, f64, f64, f64), radius: f64) {
     use std::f64::consts::PI;
     let radius = radius.min(width / 2.0).min(height / 2.0);
     context.new_sub_path();
@@ -134,31 +134,43 @@ pub fn amounts(counts: [usize; 3], most: usize) -> gtk::DrawingArea {
 pub struct Blocks {
     pub area: gtk::DrawingArea,
     part: Rc<Cell<f64>>,
+    color: Rc<Cell<Paint>>,
 }
+
+type Paint = fn(&Palette) -> Color;
 
 impl Blocks {
     pub fn new(height: f32) -> Self {
         let area = gtk::DrawingArea::builder().hexpand(true).content_height(px(height)).build();
         area.set_accessible_role(gtk::AccessibleRole::ProgressBar);
         let part = Rc::new(Cell::new(0.0));
-        let shown = Rc::clone(&part);
+        let color: Rc<Cell<Paint>> = Rc::new(Cell::new(|palette| palette.primary));
+        let (shown, main) = (Rc::clone(&part), Rc::clone(&color));
         area.set_draw_func(move |_, context, width, height| {
             let look = look();
-            let (width, height) = (f64::from(width), f64::from(height));
+            let main = main.get()(&look.palette);
+            // The last block ends where the bar does.
+            let (width, height) = (f64::from(width) + f64::from(pxf(3.0)), f64::from(height));
             let count = (width / f64::from(pxf(11.0))).floor().max(1.0);
             let step = width / count;
             let wide = (step - f64::from(pxf(3.0))).round();
             let done: f64 = shown.get() * count;
             for index in 0..count as usize {
                 let full = (done - index as f64).clamp(0.0, 1.0) as f32;
-                let color = look.palette.surface_highest.mix(look.palette.primary, full);
+                let color = look.palette.surface_highest.mix(main, full);
                 let x = (index as f64 * step).round();
                 rounded(context, (x, 0.0, wide, height), f64::from(pxf(2.0) * look.corners));
                 paint(context, color, 1.0);
                 let _ = context.fill();
             }
         });
-        Self { area, part }
+        Self { area, part, color }
+    }
+
+    /// Another color than the usual one.
+    pub fn tint(&self, color: Paint) {
+        self.color.set(color);
+        self.area.queue_draw();
     }
 
     pub fn show(&self, part: f64) {
@@ -356,4 +368,63 @@ pub fn form(form: WindowMode, side: Side) -> gtk::DrawingArea {
         fill((x, y, w, h), 3.0, palette.primary, 1.0);
     });
     area
+}
+
+/// A row of small lamps below a number. It takes the color of the text around it, so it stays visible on every
+/// background. Each lamp has its own light, from 0 to 1.
+#[derive(Clone)]
+pub struct Lamps {
+    pub area: gtk::DrawingArea,
+    lights: Rc<RefCell<Vec<f32>>>,
+}
+
+/// How many lamps a row has.
+const LAMPS: usize = 30;
+
+impl Lamps {
+    pub fn new() -> Self {
+        let area = gtk::DrawingArea::builder().hexpand(true).content_height(px(12.0)).build();
+        area.add_css_class("lamps");
+        // The words beside it say the same.
+        area.set_accessible_role(gtk::AccessibleRole::Presentation);
+        let lights: Rc<RefCell<Vec<f32>>> = Rc::default();
+        let shown = Rc::clone(&lights);
+        area.set_draw_func(move |area, context, width, height| {
+            let lights = shown.borrow();
+            let gap = f64::from(pxf(3.0)).round();
+            let step = (f64::from(width) + gap) / lights.len().max(1) as f64;
+            let color = area.color();
+            for (at, light) in lights.iter().enumerate() {
+                let (start, end) = ((at as f64 * step).round(), ((at + 1) as f64 * step).round());
+                let place = (start, 0.0, end - start - gap, f64::from(height));
+                rounded(context, place, f64::from(pxf(2.0) * look().corners));
+                let alpha = color.alpha() * (0.18 + 0.82 * light);
+                context.set_source_rgba(
+                    color.red().into(),
+                    color.green().into(),
+                    color.blue().into(),
+                    alpha.into(),
+                );
+                let _ = context.fill();
+            }
+        });
+        Self { area, lights }
+    }
+
+    /// Lights up parts of a whole, one after another from the left. Each has a size, where 1 is all lamps, and a light.
+    pub fn show(&self, parts: &[(f64, f32)]) {
+        let light = |lamp: usize| {
+            let (from, to) = (lamp as f64 / LAMPS as f64, (lamp + 1) as f64 / LAMPS as f64);
+            let mut start = 0.0;
+            let mut sum = 0.0;
+            for (size, light) in parts {
+                let inside = (to.min(start + size) - from.max(start)).max(0.0) * LAMPS as f64;
+                sum += inside as f32 * light;
+                start += size;
+            }
+            sum
+        };
+        self.lights.replace((0..LAMPS).map(light).collect());
+        self.area.queue_draw();
+    }
 }

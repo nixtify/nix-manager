@@ -8,18 +8,22 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
 (`src/helper.rs`) runs as root, started through Polkit.
 
 - `src/engine/`: everything about Nix, without GTK.
-  - `place.rs`, `lock.rs`, `check.rs`, `pull.rs`: the configuration, its sources, and what is new.
+  - `place.rs`, `lock.rs`, `check.rs`, `commits.rs`, `pull.rs`: the configuration, its sources, and what is
+    new.
   - `prepare.rs`: update and build. `nixlog.rs` reads what Nix says about it into `live.rs`, `explain.rs` turns errors
     into something that people understand.
   - `store.rs`: the graph of the store, and the difference between two systems. `preview.rs` guesses the difference
     before anything is downloaded, with the list of packages from `index.rs`.
   - `generations.rs`, `storage.rs`, `profiles.rs`, `switches.rs`, `splash.rs`: one page each.
   - `status.rs`: what `nix-manager status` and `check` print for bars and scripts.
+  - `facts.rs` says what computer this is and what is wrong with it, `vitals.rs` how busy it is right now.
   - `root.rs`: starts the helper. `run.rs`: starts everything else.
 - `src/ui/`: the window. `mod.rs` holds the state, `data.rs` what the pages show, `jobs.rs` runs everything that takes
-  time, `window.rs` builds the three forms (floating, window, side panel), `style.rs` writes the CSS, `widgets.rs` has the building blocks,
-  `logo.rs` draws the logo of NixOS, `drawings.rs` the rest, `words.rs` has numbers and times as text, and each page has
-  its own file.
+  time, `window.rs` builds the three forms (floating, window, side panel), `style.rs` writes the CSS, `widgets.rs` has
+  the building blocks, `logo.rs` draws the logo of NixOS, `drawings.rs` the rest, `diff.rs` lists what changes, `rail.rs`
+  draws the line of a timeline, `motion.rs` has the springs, `words.rs` numbers and times as text, and each page has its
+  own file. The Overview is made of modules: `mosaic.rs` puts them where a map of letters says, one map for each
+  style and width, and `pulse.rs` has those that show live numbers.
 - `src/theme.rs`: colors and shape from Noctalia.
 - `src/config.rs`: settings in `~/.config/nix-manager/config.toml`.
 - `nix/`, `data/`: packages.

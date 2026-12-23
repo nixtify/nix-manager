@@ -8,6 +8,11 @@ pub fn size(bytes: u64) -> String {
     glib::format_size(bytes).replace('\u{a0}', " ")
 }
 
+/// Memory is sold in powers of two. With the other units, 32 GB would read as 34.4 GB.
+pub fn memory(bytes: u64) -> String {
+    glib::format_size_full(bytes, glib::FormatSizeFlags::IEC_UNITS).replace('\u{a0}', " ")
+}
+
 /// "+12 MB" or "−3 MB". Changes that nobody would notice are left out.
 pub fn growth(bytes: i64) -> String {
     if bytes.unsigned_abs() < 100_000 {
@@ -38,6 +43,46 @@ fn length(seconds: i64) -> String {
         _ => (seconds / 31_536_000, "year"),
     };
     count(number as usize, unit)
+}
+
+/// "9.4 / 32 GB", with the unit only once where both have the same.
+pub fn part_of(part: u64, whole: u64, size: fn(u64) -> String) -> String {
+    let (part, whole) = (size(part), size(whole));
+    match (part.rsplit_once(' '), whole.rsplit_once(' ')) {
+        (Some((number, unit)), Some((_, other))) if unit == other => format!("{number} / {whole}"),
+        _ => format!("{part} / {whole}"),
+    }
+}
+
+/// "1,204"
+pub fn thousands(number: usize) -> String {
+    let digits = number.to_string();
+    let groups: Vec<&str> = digits
+        .as_bytes()
+        .rchunks(3)
+        .rev()
+        .map(|group| std::str::from_utf8(group).unwrap_or_default())
+        .collect();
+    groups.join(",")
+}
+
+/// "1.2 MB/s"
+pub fn rate(bytes: f64) -> String {
+    // Single bytes are nothing that anybody wants to read about.
+    if bytes < 1000.0 { "0 kB/s".into() } else { format!("{}/s", size(bytes as u64)) }
+}
+
+/// "3 hours, 12 min", for something that goes on.
+pub fn span(seconds: i64) -> String {
+    let (days, hours, minutes) = (seconds / 86_400, seconds / 3600 % 24, seconds / 60 % 60);
+    let of = |number: i64, one: &str| count(number as usize, one);
+    match (days, hours, minutes) {
+        (0, 0, minutes) => format!("{minutes} min"),
+        (0, hours, 0) => of(hours, "hour"),
+        (0, hours, minutes) => format!("{}, {minutes} min", of(hours, "hour")),
+        (days, 0, _) => of(days, "day"),
+        (days, hours, _) => format!("{}, {}", of(days, "day"), of(hours, "hour")),
+    }
 }
 
 /// "5 minutes ago"
@@ -109,6 +154,13 @@ mod tests {
         assert_eq!((count(1, "entry"), count(3, "entry")), ("1 entry".into(), "3 entries".into()));
         assert_eq!(length(7200), "2 hours");
         assert_eq!(length(20 * 86_400), "2 weeks");
+        assert_eq!((span(59), span(11_520)), ("0 min".into(), "3 hours, 12 min".into()));
+        assert_eq!((span(90_000), span(172_800)), ("1 day, 1 hour".into(), "2 days".into()));
+        assert_eq!((thousands(204), thousands(1_204_000)), ("204".into(), "1,204,000".into()));
+        assert_eq!(part_of(9_400_000_000, 32_000_000_000, size), "9.4 / 32.0 GB");
+        assert_eq!(part_of(900_000_000, 32_000_000_000, size), "900.0 MB / 32.0 GB");
+        assert_eq!(part_of(3 << 30, 32 << 30, memory), "3.0 / 32.0 GiB");
+        assert_eq!((rate(12.0), rate(1_200_000.0)), ("0 kB/s".into(), "1.2 MB/s".into()));
         assert_eq!((growth(0), growth(-2_000_000)), (String::new(), "−2.0 MB".into()));
         assert_eq!(release("27.05.20261216.23bf328"), "27.05");
     }

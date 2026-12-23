@@ -6,6 +6,7 @@ use crate::{
     config::Settings,
     engine::{
         check::{Check, State},
+        facts::Health,
         generations::{self, Generation},
         index::{self, Index},
         lock::{self, Input},
@@ -42,6 +43,7 @@ pub struct Data {
     pub is_current: bool,
     pub needs_restart: bool,
     pub unknown_files: Vec<String>,
+    pub health: Health,
 }
 
 impl Data {
@@ -57,6 +59,7 @@ impl Data {
         Self {
             is_loaded: true,
             ignored: settings.updates.ignored.clone(),
+            health: Health::read(),
             generations: generations::system(),
             catalog: Catalog::read(),
             switches: place.as_ref().and_then(|place| switches::read(place).ok()).unwrap_or_default(),

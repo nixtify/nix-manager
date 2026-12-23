@@ -7,9 +7,11 @@ mod drawings;
 mod generations;
 mod jobs;
 mod logo;
+mod mosaic;
 mod motion;
 mod overview;
 mod programs;
+mod pulse;
 mod rail;
 mod settings;
 mod sheets;
@@ -225,6 +227,7 @@ pub struct App {
     wanted: Cell<Option<WindowMode>>,
     activity: RefCell<Option<activity::Parts>>,
     search: OnceCell<programs::Search>,
+    overview: RefCell<Option<Rc<overview::Scene>>>,
     page: Cell<Page>,
     monitors: RefCell<Vec<gio::FileMonitor>>,
     reload_pending: Cell<bool>,
@@ -375,6 +378,7 @@ impl App {
             wanted: Cell::new(None),
             activity: RefCell::default(),
             search: OnceCell::new(),
+            overview: RefCell::default(),
             page: Cell::new(Page::ALL[0]),
             monitors: RefCell::default(),
             reload_pending: Cell::new(false),
