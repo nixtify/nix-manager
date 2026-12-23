@@ -8,7 +8,7 @@ use super::{
     App, Page,
     jobs::Finished,
     logo::{Logo, Mode},
-    look, sheets, updates,
+    look, sheets,
     widgets::{
         badge, button, card, clear, column, copy_text, empty, icon, label, line, paragraph, px, sides,
         text_button,
@@ -535,7 +535,7 @@ fn review(app: &Rc<App>, content: &gtk::Box, prepared: &Prepared) {
             section.add(&row);
         }
     }
-    updates::changes_section(app, content, "What changes", changes);
+    super::diff::section(app, content, "What changes", changes, if super::wide() { 2 } else { 1 });
 }
 
 pub fn figure(number: &str, name: &str) -> gtk::Box {

@@ -171,7 +171,9 @@ impl Reader {
             }
             number::FILE_TRANSFER => Work::Transfer(0),
             number::FETCH_TREE => {
-                self.live.now(source(&line.text));
+                let text = source(&line.text);
+                self.live.line(text.clone(), "");
+                self.live.now(format!("Getting {text}"));
                 Work::Source
             }
             number::OPTIMISE => Work::Other,
@@ -201,11 +203,15 @@ impl Reader {
                 let phase = phase(line.fields.first().map(Field::text).unwrap_or_default());
                 self.live.lock().item(path, ItemKind::Build).phase = phase;
             }
-            (number::LOG_LINE, Work::Build(_, tail)) => {
+            (number::LOG_LINE, Work::Build(path, tail)) => {
                 if tail.len() == TAIL {
                     tail.pop_front();
                 }
-                tail.push_back(explain::plain(line.fields.first().map(Field::text).unwrap_or_default()));
+                let text = explain::plain(line.fields.first().map(Field::text).unwrap_or_default());
+                if self.shows_plan && !text.trim().is_empty() {
+                    self.live.lock().item(path, ItemKind::Build).said = text.trim().to_string();
+                }
+                tail.push_back(text);
             }
             _ => {}
         }
@@ -256,6 +262,10 @@ impl Reader {
         self.listing = Listing::Nothing;
         if text.starts_with("evaluating file") {
             self.files += 1;
+            self.live.lock().counted = (self.files, self.files_expected);
+            if let Some(path) = text.split('\'').nth(1) {
+                self.live.line(short_path(path), "");
+            }
             if self.files_expected > 0 {
                 // The number only fits roughly, so the last bit is left open.
                 let share = self.files as f64 / self.files_expected as f64;
@@ -266,7 +276,8 @@ impl Reader {
         } else if text.contains("will be fetched") {
             self.listing = Listing::Fetches;
             (self.plan.download, self.plan.unpacked) = sizes(text);
-            self.live.lock().to_receive = self.plan.download;
+            let mut live = self.live.lock();
+            (live.to_receive, live.to_unpack) = (self.plan.download, self.plan.unpacked);
         } else if line.level == 0 {
             let text = explain::plain(text);
             if self.shows_plan
@@ -327,7 +338,14 @@ fn source(text: &str) -> String {
     let name = text.split('\'').nth(1).unwrap_or_default();
     let name = name.split_once(':').map_or(name, |(_, rest)| rest).trim_start_matches("https://");
     let short: Vec<&str> = name.split(['/', '?']).take(2).collect();
-    if short.concat().is_empty() { "Getting a source".into() } else { format!("Getting {}", short.join("/")) }
+    if short.concat().is_empty() { "a source".into() } else { short.join("/") }
+}
+
+/// The part of a path that people know: without the store, or without the folder of the configuration.
+fn short_path(path: &str) -> String {
+    let inside = path.strip_prefix(store::STORE).and_then(|rest| rest.split_once('/'));
+    let path = inside.map_or(path, |(_, rest)| rest);
+    path.trim_end_matches("/default.nix").to_string()
 }
 
 /// "3 min 20 s", for times that people wait for.
@@ -385,8 +403,9 @@ mod tests {
 
     #[test]
     fn words_for_people() {
-        assert_eq!(source("fetching github input 'github:NixOS/nixpkgs/23bf'"), "Getting NixOS/nixpkgs");
-        assert_eq!(source("fetching"), "Getting a source");
+        assert_eq!(source("fetching github input 'github:NixOS/nixpkgs/23bf'"), "NixOS/nixpkgs");
+        assert_eq!(source("fetching"), "a source");
+        assert_eq!(short_path("/nix/store/6wh9f09qafcnym5jy5r2jj7a2qp6yg1h-source/lib/default.nix"), "lib");
         assert_eq!(duration(Duration::from_secs(200)), "3 min 20 s");
         assert_eq!(phase("strangePhase"), "Finishing");
     }

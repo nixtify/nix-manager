@@ -128,6 +128,13 @@ pub fn work_out(
 ) -> Result<(Worked, String)> {
     let mut reader = Reader::new(live).without_tiles();
     let lock_text = new_lock(place, updates, cancel, &mut reader)?;
+    if !updates.is_empty() {
+        live.result(if updates.len() == 1 {
+            "1 source".into()
+        } else {
+            format!("{} sources", updates.len())
+        });
+    }
     let key = {
         let mut hasher = DefaultHasher::new();
         (place.fingerprint(), &lock_text).hash(&mut hasher);
@@ -149,6 +156,7 @@ pub fn work_out(
             let recipe = nixlog::follow(command, cancel, &mut reader);
             let _ = fs::remove_file(&lock_file);
             let recipe = recipe?;
+            live.result(format!("{} files", reader.files));
             // Without new files there was an old answer, and that says nothing about how long it takes.
             if reader.files > 500 {
                 let _ = place::remember(&counted, &reader.files);
@@ -217,6 +225,12 @@ fn build(order: &Order, edit: Option<Edit>, live: &Live, cancel: &Cancel) -> Res
     let lock_before = fs::read_to_string(place.lock()).unwrap_or_default();
     if !order.updates.is_empty() {
         live.now("Getting the new sources");
+        let inputs = lock::read(&place.lock()).unwrap_or_default();
+        for (name, revision) in &order.updates {
+            let old = inputs.iter().find(|input| input.name == *name).map(|input| input.revision.clone());
+            let short = |text: &str| text.get(..7).unwrap_or(text).to_string();
+            live.line(name, format!("{} → {}", short(&old.unwrap_or_default()), short(revision)));
+        }
     }
     let (worked, lock_after) = work_out(place, &order.updates, live, cancel, true)?;
 
@@ -227,6 +241,12 @@ fn build(order: &Order, edit: Option<Edit>, live: &Live, cancel: &Cancel) -> Res
     command.arg(&link).arg(format!("{}^out", worked.recipe));
     let mut reader = Reader::new(live);
     nixlog::follow(command, cancel, &mut reader)?;
+    let count = reader.plan.fetches.len().max(live.lock().items.len());
+    live.result(match count {
+        0 => "Everything was there".into(),
+        1 => "1 package".into(),
+        _ => format!("{count} packages"),
+    });
     let system = store::target(&link).context("The new system is missing")?;
 
     live.step(COMPARE, "Comparing it with the running system");
@@ -236,6 +256,11 @@ fn build(order: &Order, edit: Option<Edit>, live: &Live, cancel: &Cancel) -> Res
     } else {
         store::compare(&running, &system).unwrap_or_default()
     };
+    live.result(match changes.list.len() {
+        0 => "Nothing new".into(),
+        1 => "1 change".into(),
+        count => format!("{count} changes"),
+    });
     let is_same = running == system
         && store::target(Path::new(generations::PROFILES).join("system")).as_ref() == Some(&system);
     let prepared = Prepared {

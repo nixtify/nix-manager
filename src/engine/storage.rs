@@ -31,6 +31,8 @@ pub struct Usage {
     /// Not needed by anything.
     pub free: u64,
     pub paths: usize,
+    /// How many packages the running system has.
+    pub packages: usize,
     /// For each generation: the size of all it needs, and what would become free without it.
     pub generations: BTreeMap<u32, (u64, u64)>,
     /// The biggest packages of the running system.
@@ -147,6 +149,7 @@ impl Store {
                 (name, package.versions.into_iter().collect::<Vec<_>>().join(", "), package.size)
             })
             .collect();
+        let package_count = biggest.len();
         biggest.sort_by_key(|(_, _, size)| std::cmp::Reverse(*size));
         biggest.truncate(40);
 
@@ -165,6 +168,7 @@ impl Store {
             free: total.saturating_sub(needed),
             paths: store.graph.len(),
             generations: sizes.collect(),
+            packages: package_count,
             biggest,
             keepers,
         };
@@ -197,6 +201,7 @@ pub fn collect(expected: u64, live: &Live, cancel: &Cancel) -> Result<u64> {
     let mut count = 0_u64;
     let mut reader = Reader::new(live).without_tiles();
     let mut freed = None;
+    let shown = live;
     let outcome = run::follow(command, cancel, |line| {
         if let Some((_, rest)) = line.split_once("\"msg\":\"deleting '")
             && let Some((path, _)) = rest.split_once('\'')
@@ -208,12 +213,15 @@ pub fn collect(expected: u64, live: &Live, cancel: &Cancel) -> Result<u64> {
             let mut live = live.lock();
             let item = live.item(path, ItemKind::Delete);
             (item.state, item.ended) = (ItemState::Done, Some(Instant::now()));
+            let name = format!("{} {}", item.name, item.version);
             gone += store.as_ref().map_or(0, |store| store.size_of(path));
             live.received = gone;
             if expected > 0 {
                 live.to_receive = expected;
                 live.fraction = Some((gone as f64 / expected as f64).min(0.98));
             }
+            drop(live);
+            shown.line(name.trim(), "");
         } else {
             freed = freed.or_else(|| freed_bytes(line));
             reader.line(line);
@@ -253,7 +261,7 @@ pub fn optimise(live: &Live, cancel: &Cancel) -> Result<u64> {
         if let Some((done, all)) = optimised(line) {
             let mut live = live.lock();
             live.fraction = (all > 0).then(|| done as f64 / all as f64);
-            live.now = format!("Looked at {done} of {all} packages");
+            live.counted = (done as usize, all as usize);
         }
         reader.line(line);
     })?;

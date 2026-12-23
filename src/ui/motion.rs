@@ -1,0 +1,97 @@
+//! Movement for the parts that are drawn by hand.
+
+use std::{cell::Cell, time::Duration};
+
+use gtk::{glib, prelude::*};
+
+/// A number that runs after another one like something on a spring.
+#[derive(Default)]
+pub struct Spring {
+    at: Cell<f64>,
+    speed: Cell<f64>,
+}
+
+impl Spring {
+    pub fn at(&self) -> f64 {
+        self.at.get()
+    }
+
+    pub fn jump(&self, to: f64) {
+        self.at.set(to);
+        self.speed.set(0.0);
+    }
+
+    /// Moves on by some seconds. The higher the `pull`, the faster it is. A `bounce` of 0 stops right at the goal, 1
+    /// swings for long. Says whether it still moves.
+    pub fn step(&self, goal: f64, seconds: f64, pull: f64, bounce: f64) -> bool {
+        let brake = 2.0 * pull.sqrt() * (1.0 - bounce);
+        // Small steps, because one large one would throw the spring off after a pause.
+        let steps = (seconds / 0.004).ceil().clamp(1.0, 25.0);
+        let step = seconds.min(0.1) / steps;
+        for _ in 0..steps as u32 {
+            let speed = self.speed.get() + ((goal - self.at.get()) * pull - self.speed.get() * brake) * step;
+            self.speed.set(speed);
+            self.at.set(self.at.get() + speed * step);
+        }
+        let moves = (goal - self.at.get()).abs() > 0.001 || self.speed.get().abs() > 0.01;
+        if !moves {
+            self.jump(goal);
+        }
+        moves
+    }
+}
+
+/// Calls `step` before every picture with the time since the last one, for as long as it says that something moves.
+/// Nothing runs in between, so a window that stands still costs nothing.
+pub fn run<W: IsA<gtk::Widget>>(widget: &W, step: impl Fn(&W, f64) -> bool + 'static) {
+    let last = Cell::new(None::<i64>);
+    widget.add_tick_callback(move |widget, clock| {
+        let now = clock.frame_time();
+        let passed = last
+            .replace(Some(now))
+            .map_or(1.0 / 60.0, |last| Duration::from_micros((now - last).max(0) as u64).as_secs_f64());
+        if step(widget, passed) { glib::ControlFlow::Continue } else { glib::ControlFlow::Break }
+    });
+}
+
+/// Lets something come in from a little below, as if it was thrown there. Several of them come one after another.
+pub fn rise(widget: &impl IsA<gtk::Widget>, turn: usize) {
+    if !super::look().animations {
+        return;
+    }
+    let (spring, waited) = (Spring::default(), Cell::new(0.0));
+    let far = f64::from(super::widgets::px(56.0));
+    let margin = widget.margin_top();
+    widget.set_opacity(0.0);
+    widget.set_margin_top(margin + far as i32);
+    run(widget.upcast_ref::<gtk::Widget>(), move |widget, seconds| {
+        waited.set(waited.get() + seconds);
+        if waited.get() < turn as f64 * 0.06 {
+            return true;
+        }
+        let moves = spring.step(1.0, seconds, 170.0, 0.38);
+        widget.set_opacity(spring.at().clamp(0.0, 1.0));
+        // A margin cannot be negative, so whoever stands at the very top does not swing over.
+        widget.set_margin_top((f64::from(margin) + far * (1.0 - spring.at())).round().max(0.0) as i32);
+        moves
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn springs_arrive() {
+        for bounce in [0.0, 0.5] {
+            let spring = Spring::default();
+            let mut highest: f64 = 0.0;
+            for _ in 0..60 {
+                spring.step(1.0, 1.0 / 60.0, 900.0, bounce);
+                highest = highest.max(spring.at());
+            }
+            assert_eq!(spring.at(), 1.0);
+            assert_eq!(highest > 1.02, bounce > 0.0);
+        }
+    }
+}

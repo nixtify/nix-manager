@@ -33,6 +33,9 @@ window.tool.plain {{ background: {surface}; }}
 .sidebar {{ background: {low}; border-right: 1px solid {outline}; padding: {space_m}; }}
 .overlay .sidebar {{ border-radius: {r_panel_inner} 0 0 {r_panel_inner}; }}
 .page {{ padding: {space_l}; }}
+.dock {{ background: {low}; border-top: 1px solid {outline}; padding: {space_m} {space_l}; }}
+.dock button {{ min-height: {control_l}; padding: 0 {space_l}; }}
+.dock button.primary {{ min-width: {best}; }}
 .status {{ background: {low}; border-top: 1px solid {outline}; padding: {space_m} {space_l}; }}
 
 .brand {{ font-size: {header}; font-weight: 700; }}
@@ -151,6 +154,21 @@ row:hover .item {{ background: {container}; }}
 flowbox, flowboxchild {{ padding: 0; margin: 0; background: transparent; }}
 .line {{ padding: {space_xs} 0; min-height: {control}; }}
 .version {{ font-variant-numeric: tabular-nums; }}
+.quiet {{ color: {variant}; }}
+.diff {{ padding: {space_xs} {space_s}; border-radius: {r_md}; }}
+.diff:hover {{ background: {surface}; }}
+.diff .sign {{ min-width: {space_m}; font-weight: 700; }}
+.diff.added {{ background: {good_tint}; }}
+.diff.removed {{ background: {error_tint}; }}
+.added .sign, label.added, .filters .added {{ color: {tertiary}; }}
+.removed .sign, label.removed, .filters .removed {{ color: {error}; }}
+.changed .sign, label.changed, .filters .changed {{ color: {secondary}; }}
+.diff .more, .diff .less {{ color: {variant}; }}
+.filters button {{ background: transparent; border-color: transparent; min-height: {row}; padding: 0 {space_s}; font-size: {caption}; }}
+.filters button:hover {{ background: {hover}; color: {on_hover}; }}
+.filters button:checked {{ background: {container}; border-color: {outline}; }}
+.filters button.all:checked {{ color: {on_surface}; }}
+.mono {{ font-family: monospace; font-size: {caption}; }}
 .excerpt {{ font-family: monospace; font-size: {caption}; color: {variant}; }}
 .empty {{ padding: {space_xl} 0; color: {variant}; }}
 .empty .heading {{ color: {on_surface}; }}
@@ -158,6 +176,7 @@ flowbox, flowboxchild {{ padding: 0; margin: 0; background: transparent; }}
 .number {{ font-size: {huge}; font-weight: 700; font-variant-numeric: tabular-nums; }}
 .figure {{ font-size: {header}; font-weight: 700; font-variant-numeric: tabular-nums; }}
 logo {{ color: {primary}; }}
+verses {{ color: {on_surface}; }}
 
 .card button.tile, button.tile {{ background: {container}; border: 1px solid {card_border}; border-radius: {r_xl}; padding: {card}; font-weight: 400; }}
 button.tile:hover {{ background: {hover}; color: {on_hover}; border-color: transparent; }}
@@ -167,11 +186,6 @@ button.tile:hover .caption, button.tile:hover .bad, button.tile:hover .accent {{
 .card button.open:active {{ background: transparent; color: {primary}; }}
 .details {{ padding: {space_xs} 0 {space_s} {space_l}; }}
 
-.step {{ border-radius: {r_md}; padding: {space_s} {space_m}; color: {variant}; border: 1px solid {outline}; }}
-.step.active {{ color: {on_primary}; background: {primary}; border-color: {primary}; font-weight: 600; }}
-.step.done {{ color: {on_surface}; background: {container}; border-color: {card_border}; }}
-.step.failed {{ color: {on_error}; background: {error}; border-color: {error}; }}
-.step .caption {{ color: inherit; opacity: 0.8; }}
 .activity {{ color: {primary}; }}
 .lane progressbar > trough, .lane progressbar > trough > progress {{ min-height: {hair}; border-radius: {bar_radius}; }}
 .lane.build progressbar > trough > progress {{ background: {tertiary}; }}
@@ -199,6 +213,7 @@ scrolledwindow undershoot, scrolledwindow overshoot {{ background: none; }}
         hover = p.hover,
         on_hover = p.on_hover,
         error_tint = p.error.alpha(0.14),
+        good_tint = p.tertiary.alpha(0.1),
         body = px(BODY),
         mini = px(11.0),
         caption = px(13.0),
@@ -206,6 +221,7 @@ scrolledwindow undershoot, scrolledwindow overshoot {{ background: none; }}
         header = px(20.0),
         display = px(26.0),
         huge = px(38.0),
+        best = px(132.0),
         hair = px(4.0),
         space_xs = px(4.0),
         space_s = px(8.0),

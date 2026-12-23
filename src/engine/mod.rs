@@ -2,6 +2,7 @@
 
 pub mod check;
 pub mod explain;
+pub mod facts;
 pub mod generations;
 pub mod index;
 pub mod live;

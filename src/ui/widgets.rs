@@ -215,6 +215,21 @@ impl Section {
         Self(card)
     }
 
+    /// With something small on the right of the title.
+    pub fn with(page: &gtk::Box, title: &str, aside: &impl IsA<gtk::Widget>) -> Self {
+        let section = column(8.0);
+        let head = line(12.0);
+        let name = label(title, &["section"]);
+        name.set_hexpand(true);
+        head.append(&name);
+        head.append(aside);
+        section.append(&head);
+        let card = card(0.0);
+        section.append(&card);
+        page.append(&section);
+        Self(card)
+    }
+
     pub fn add(&self, row: &impl IsA<gtk::Widget>) {
         if self.0.first_child().is_some() {
             self.0.append(&separator());
@@ -341,6 +356,36 @@ pub fn sides(spacing: f32) -> gtk::Box {
     sides.set_homogeneous(true);
     set_narrow(sides.upcast_ref(), crate::ui::narrow());
     sides
+}
+
+/// Something narrow beside something wide, or above it where there is no room for both.
+pub fn split(narrow: &impl IsA<gtk::Widget>, wide: &impl IsA<gtk::Widget>, width: f32) -> gtk::Box {
+    let is_wide = crate::ui::wide();
+    let both = if is_wide { line(20.0) } else { column(16.0) };
+    if is_wide {
+        narrow.set_size_request(px(width), -1);
+        narrow.set_hexpand(false);
+        narrow.set_valign(Align::Start);
+        wide.set_valign(Align::Start);
+    }
+    wide.set_hexpand(true);
+    both.append(narrow);
+    both.append(wide);
+    both
+}
+
+/// The bar below a page: on the left what it is about, on the right what can be done. The best comes last.
+pub fn dock(title: &str, detail: &str) -> gtk::Box {
+    let row = line(10.0);
+    let words = column(0.0);
+    words.set_hexpand(true);
+    words.set_valign(Align::Center);
+    words.append(&label(title, &["heading"]));
+    if !detail.is_empty() {
+        words.append(&label(detail, &["caption"]));
+    }
+    row.append(&words);
+    row
 }
 
 /// Small things in a row that goes on in the next line where there is no room.

@@ -109,13 +109,15 @@ pub fn run(
                 error = news.error;
             }
             if !news.step.is_empty() {
-                live.now(match news.step.as_str() {
+                let now = match news.step.as_str() {
                     "boot" => "Writing the boot menu",
                     "switch" => "Switching to the new system",
                     "delete" => "Removing generations",
                     "splash" => "Changing the boot splash",
                     _ => "Working",
-                });
+                };
+                live.now(now);
+                live.line(now, "");
             }
             if !news.line.is_empty() {
                 read(&news.line, live, &mut done);
@@ -214,19 +216,21 @@ fn read(line: &str, live: &Live, done: &mut Done) {
         live.tell("alert", format!("Did not start: {}", named(&done.failed)), true);
     } else if let Some((what, list)) = line.split_once(" the following units:") {
         let list = units(list);
-        let (symbol, what) = match what.trim() {
-            "stopping" => ("stop", "Stopping"),
-            "starting" => ("play", "Starting"),
-            "restarting" => ("refresh", "Restarting"),
-            "reloading" => ("refresh", "Reloading"),
+        let what = match what.trim() {
+            "stopping" => "Stopping",
+            "starting" => "Starting",
+            "restarting" => "Restarting",
+            "reloading" => "Reloading",
             _ => return,
         };
         live.now(format!("{what} {}", named(&list)));
-        live.tell(symbol, format!("{what} {}", named(&list)), false);
+        list.iter().for_each(|unit| live.line(unit, what));
     } else if line.starts_with("activating the configuration") {
         live.now("Activating the configuration");
+        live.line("Configuration", "Activating");
     } else if line.starts_with("setting up /etc") {
-        live.now("Setting up the settings of the system");
+        live.now("Writing the files in /etc");
+        live.line("/etc", "Writing");
     }
 }
 
@@ -245,6 +249,6 @@ mod tests {
         assert_eq!(live.lock().now, "Restarting a, b and 2 more");
         read("warning: the following units failed: x.service", &live, &mut done);
         assert_eq!(done.failed, ["x"]);
-        assert_eq!(live.lock().events.len(), 2);
+        assert_eq!(live.lock().events.len(), 1);
     }
 }

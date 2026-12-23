@@ -48,6 +48,17 @@ pub enum Size {
     Large,
 }
 
+/// What the logo of NixOS is made of.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Emblem {
+    #[default]
+    Letters,
+    Pixels,
+    Triangles,
+    Plain,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Ui {
@@ -57,6 +68,7 @@ pub struct Ui {
     /// Size of text and controls in percent; 0 follows the monitor.
     pub scale: u32,
     pub size: Size,
+    pub logo: Emblem,
 }
 
 /// Where the configuration of the system is. Empty means that the program finds it on its own.

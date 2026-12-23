@@ -7,10 +7,7 @@ use gtk::{Align, prelude::*};
 use super::{
     App, Page,
     activity::restart_button,
-    drawings, updates,
-    widgets::{
-        Section, button, card, clear, column, icon, label, line, paragraph, px, row, sides, text_button,
-    },
+    widgets::{Section, button, card, clear, column, icon, label, line, paragraph, row, sides, text_button},
     words,
 };
 use crate::{
@@ -153,7 +150,7 @@ fn news(app: &Rc<App>, content: &gtk::Box) {
         return;
     }
     let section = Section::new(content, "What is new");
-    section.add(&updates::table(&first));
+    section.add(&super::diff::table(&first, if super::wide() { 3 } else { 1 }));
     if all > first.len() {
         let going = Rc::clone(app);
         let more = text_button(&format!("and {} more", all - first.len()), &["ghost"], move || {
@@ -172,11 +169,6 @@ fn history(app: &Rc<App>, content: &gtk::Box) {
     let section = Section::new(content, "Your generations");
     let both = sides(24.0);
     both.set_homogeneous(false);
-    let calendar = drawings::calendar(&data.generations);
-    calendar.set_size_request(px(300.0), -1);
-    calendar.set_margin_top(px(4.0));
-    calendar.set_valign(Align::Start);
-    both.append(&calendar);
     let side = column(0.0);
     side.set_hexpand(true);
     for one in data.generations.iter().take(3) {

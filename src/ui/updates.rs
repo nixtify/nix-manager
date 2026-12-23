@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use gtk::{Align, pango, prelude::*};
+use gtk::{Align, prelude::*};
 
 use super::{
     App, Page,
@@ -13,18 +13,7 @@ use super::{
     },
     words,
 };
-use crate::engine::{
-    check::State,
-    lock::Input,
-    preview::Preview,
-    store::{Change, Changes, Kind},
-    switches::Values,
-};
-
-/// How many packages are listed before somebody asks for all of them.
-const FIRST: usize = 40;
-/// A list that is longer than this would make the window slow, and nobody reads it.
-const MOST: usize = 600;
+use crate::engine::{check::State, lock::Input, preview::Preview, switches::Values};
 
 pub fn fill(app: &Rc<App>, content: &gtk::Box) {
     clear(content);
@@ -341,118 +330,18 @@ fn packages(app: &Rc<App>, content: &gtk::Box) {
     }
     content.append(&head);
     if count > 0 {
-        changes_section(app, content, title(preview), &preview.changes);
+        super::diff::section(
+            app,
+            content,
+            title(preview),
+            &preview.changes,
+            if super::wide() { 2 } else { 1 },
+        );
     }
 }
 
 fn title(preview: &Preview) -> &'static str {
     if preview.exact.is_some() { "Packages" } else { "Packages, a first guess" }
-}
-
-/// A list of packages with their old and new versions.
-pub fn changes_section(app: &Rc<App>, content: &gtk::Box, title: &str, changes: &Changes) {
-    let visible: Vec<&Change> = changes.list.iter().filter(|change| change.kind != Kind::Rebuilt).collect();
-    let limit = if app.choices.borrow().shows_all { MOST } else { FIRST };
-    let chosen: Vec<&Change> =
-        visible.iter().copied().filter(|change| change.is_chosen).take(limit).collect();
-    let rest = visible.iter().copied().filter(|change| !change.is_chosen);
-    let parts: Vec<&Change> = rest.take(limit.saturating_sub(chosen.len())).collect();
-    for (list, title) in
-        [(&chosen, title), (&parts, if chosen.is_empty() { title } else { "Parts of other packages" })]
-    {
-        if !list.is_empty() {
-            let section = Section::new(content, title);
-            section.add(&table(list));
-        }
-    }
-    let shown = chosen.len() + parts.len();
-    let hidden = visible.len() - shown;
-    if hidden > 0 && limit == FIRST {
-        let showing = Rc::clone(app);
-        let more = button("chevron", &format!("Show {hidden} more"), &["ghost"], move || {
-            showing.choices.borrow_mut().shows_all = true;
-            showing.refresh();
-        });
-        more.set_halign(Align::Center);
-        content.append(&more);
-    }
-    let mut rest = Vec::new();
-    if hidden > 0 && limit > FIRST {
-        rest.push(format!("{hidden} more"));
-    }
-    let rebuilt = changes.count(Kind::Rebuilt);
-    if rebuilt > 0 {
-        rest.push(format!("{} built again without a new version", words::count(rebuilt, "package")));
-    }
-    if changes.settings > 0 {
-        rest.push(words::count(changes.settings, "changed settings file"));
-    }
-    if !rest.is_empty() {
-        content.append(&paragraph(&format!("Also: {}", rest.join(", ")), &["caption"]));
-    }
-}
-
-/// As many columns of packages as there is room for.
-pub fn table(list: &[&Change]) -> gtk::Box {
-    let whole = super::widgets::sides(40.0);
-    let count = match list.len() {
-        0..6 => 1,
-        _ if super::wide() => 3,
-        _ => 2,
-    };
-    for part in list.chunks(list.len().div_ceil(count).max(1)) {
-        let side = column(4.0);
-        side.set_valign(Align::Start);
-        for change in part {
-            side.append(&change_row(change));
-        }
-        whole.append(&side);
-    }
-    whole
-}
-
-fn change_row(change: &Change) -> gtk::Box {
-    let row = line(10.0);
-    row.add_css_class("change");
-    let name = label(&change.name, &[]);
-    name.set_hexpand(true);
-    row.append(&name);
-    match change.kind {
-        Kind::Added => {
-            row.append(&versions("", &change.after));
-            row.append(&badge("New", "good"));
-        }
-        Kind::Removed => {
-            row.append(&versions(&change.before, ""));
-            row.append(&badge("Removed", ""));
-        }
-        _ => row.append(&versions(&change.before, &change.after)),
-    }
-    let growth = words::growth(change.growth);
-    if !growth.is_empty() {
-        row.set_tooltip_text(Some(&format!("{growth} on the disk")));
-    }
-    row
-}
-
-/// "1.4.7 → 1.4.8" with only the 8 in color, because that is what is new.
-pub fn versions(before: &str, after: &str) -> gtk::Label {
-    let escape = |text: &str| gtk::glib::markup_escape_text(text).to_string();
-    let color = super::look().palette.primary;
-    let text = match (before, after) {
-        (before, "") => format!("<s>{}</s>", escape(before)),
-        ("", after) => escape(after),
-        _ => {
-            let (same, new) = after.split_at(words::first_difference(before, after));
-            let (same, new) = (escape(same), escape(new));
-            format!("{} → {same}<span foreground=\"{color}\" weight=\"600\">{new}</span>", escape(before))
-        }
-    };
-    let label = label("", &["caption", "version"]);
-    label.set_markup(&text);
-    label.set_xalign(1.0);
-    label.set_ellipsize(pango::EllipsizeMode::Middle);
-    label
 }
 
 /// Programs that were installed without the configuration have updates of their own.

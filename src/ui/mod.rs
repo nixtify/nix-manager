@@ -2,10 +2,12 @@
 
 mod activity;
 mod data;
+mod diff;
 mod drawings;
 mod generations;
 mod jobs;
 mod logo;
+mod motion;
 mod overview;
 mod programs;
 mod settings;
@@ -14,6 +16,7 @@ mod storage;
 mod style;
 mod system;
 mod updates;
+mod verses;
 mod widgets;
 mod window;
 mod words;
@@ -34,8 +37,8 @@ use signal_hook::{
 
 use crate::{
     ID, NAME,
-    config::{Settings, Ui},
-    engine::{explain::Problem, preview::Preview, switches::Values},
+    config::{Emblem, Settings, Ui},
+    engine::{explain::Problem, preview::Preview, store::Kind, switches::Values},
     theme::{self, Palette, Theme},
     util::Cancel,
 };
@@ -72,6 +75,8 @@ pub struct Look {
     /// 0 is square, 1 is round.
     pub corners: f32,
     pub animations: bool,
+    /// What the logo is made of.
+    pub emblem: Emblem,
 }
 
 pub fn look() -> Rc<Look> {
@@ -169,6 +174,8 @@ struct Choices {
     /// What is typed into the search for programs.
     query: String,
     shows_all: bool,
+    /// The only kind of change that is shown.
+    filter: Option<Kind>,
 }
 
 /// Work that goes on by itself and shows in one place only.
@@ -348,8 +355,12 @@ impl App {
 
     fn apply_style(&self) {
         let theme = self.theme.borrow();
-        let look =
-            Look { palette: theme.palette.clone(), corners: theme.corners, animations: theme.animations };
+        let look = Look {
+            palette: theme.palette.clone(),
+            corners: theme.corners,
+            animations: theme.animations,
+            emblem: self.settings.borrow().ui.logo,
+        };
         LOOK.set(Some(Rc::new(look)));
         self.provider.load_from_string(&style::sheet(&theme, scale()));
         if let Some(settings) = gtk::Settings::default() {

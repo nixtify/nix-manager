@@ -5,7 +5,7 @@ use std::rc::Rc;
 use gtk::{Align, prelude::*};
 
 use super::{
-    App, sheets, updates,
+    App, sheets,
     widgets::{
         Section, background, badge, button, clear, column, empty, icon, label, line, paragraph, spinner,
         text_button,
@@ -254,7 +254,7 @@ fn details(app: &Rc<App>, one: &Generation, before: Option<&Generation>) -> gtk:
                 details.append(&label(text, &["dim"]));
             } else {
                 let title = format!("Compared with {}", before.number);
-                updates::changes_section(app, &details, &title, changes);
+                super::diff::section(app, &details, &title, changes, if super::wide() { 2 } else { 1 });
             }
         }
     }

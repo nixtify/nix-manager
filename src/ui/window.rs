@@ -58,6 +58,8 @@ pub struct View {
     pages: Vec<(Page, gtk::Box)>,
     buttons: Vec<(Page, gtk::ToggleButton)>,
     status: Status,
+    /// What can be done with the visible page. It stays in place while the page scrolls.
+    dock: gtk::Box,
     /// Sheets that are open, the topmost last.
     sheets: RefCell<Vec<Sheet>>,
 }
@@ -167,7 +169,10 @@ impl App {
         }
         let status = self.status();
         let body = column(0.0);
+        let dock = column(12.0);
+        dock.add_css_class("dock");
         body.append(&stack);
+        body.append(&dock);
         body.append(&status.frame);
 
         let frame = line(0.0);
@@ -248,6 +253,7 @@ impl App {
             pages,
             buttons,
             status,
+            dock,
             sheets: RefCell::default(),
         }));
         self.go(self.page.get());
@@ -480,10 +486,24 @@ impl App {
         let page = {
             let view = self.view.borrow();
             let Some(view) = &*view else { return };
-            view.pages.iter().find(|(page, _)| *page == self.page.get()).cloned()
+            let page = view.pages.iter().find(|(page, _)| *page == self.page.get()).cloned();
+            page.map(|(page, content)| (page, content, view.dock.clone()))
         };
-        if let Some((page, content)) = page {
+        if let Some((page, content, dock)) = page {
+            let focus = focus_path(&dock);
+            clear(&dock);
             keep_position(&content, || page.fill()(self, &content));
+            dock.set_visible(dock.first_child().is_some());
+            if let Some(focus) = focus {
+                follow(&dock, &focus);
+            }
+        }
+    }
+
+    /// Puts something into the bar below the page.
+    pub(super) fn dock(&self, content: &impl IsA<gtk::Widget>) {
+        if let Some(view) = &*self.view.borrow() {
+            view.dock.append(content);
         }
     }
 
