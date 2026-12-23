@@ -23,7 +23,8 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
 - `src/theme.rs`: colors and shape from Noctalia.
 - `src/config.rs`: settings in `~/.config/nix-manager/config.toml`.
 - `nix/`, `data/`: packages.
-- `noctalia/nix-manager/`: plugin for Noctalia, in Luau. It only runs commands of `nix-manager`.
+- `noctalia/nix-manager/`: plugin for Noctalia, in Luau. It only runs commands of `nix-manager`. `logo-font.py` makes its font
+  from the logo.
 
 ## Rules
 

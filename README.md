@@ -171,5 +171,6 @@ cargo run
 ## License
 
 [MIT](LICENSE). The [NixOS logo](https://github.com/NixOS/branding) is by Simon Frankau, Tim Cuthbertson and
-Daniel Baker, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), and shown here in other colors.
+Daniel Baker, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), and shown here in other
+colors, also as a small font for the bar of Noctalia.
 Nix Manager is not an official part of NixOS.

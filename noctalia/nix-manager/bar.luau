@@ -2,6 +2,10 @@
 -- The number of updates. A click opens the side panel, a right click opens it on the page Updates.
 
 local MOST_NAMES = 5
+local LOGO_SIZE = 16
+
+-- Made by logo-font.py. "a" and "b" are the two halves of the NixOS logo and lie on top of each other.
+local font = noctalia.loadFont("fonts/logo.ttf")
 
 local status = noctalia.state.get("status")
 
@@ -56,18 +60,34 @@ local function rows()
   return list
 end
 
+local function half(letter: string, color: string?)
+  return ui.label({ text = letter, fontFamily = font, fontSize = LOGO_SIZE, baseline = "inkCentered", color = color })
+end
+
+-- Without a color, the logo has the one that icons and text have in this bar.
+local function draw(isLit: boolean, text: string?)
+  local logo = font == nil and ui.glyph({ name = "package", color = isLit and "primary" or nil })
+    or ui.row({ gap = 0, align = "center" }, {
+      half("a", isLit and "primary" or nil),
+      half("b", isLit and "secondary" or nil),
+    })
+  local parts = { logo }
+  if text ~= nil then
+    table.insert(parts, ui.label({ text = text }))
+  end
+  local isVertical = barWidget.isVertical()
+  barWidget.render((isVertical and ui.column or ui.row)({ gap = isVertical and 2 or 6, align = "center" }, parts))
+end
+
 local function render()
-  barWidget.setGlyph("snowflake")
   if type(status) ~= "table" or status.missing then
-    barWidget.setText("")
-    barWidget.setGlyphColor("on_surface")
+    draw(false)
     barWidget.setTooltip(noctalia.tr(type(status) == "table" and "bar.missing" or "title"))
     barWidget.setVisible(true)
     return
   end
   local needsYou = status.updates > 0 or status.waiting or status.restart
-  barWidget.setText(status.updates > 0 and tostring(status.updates) or "")
-  barWidget.setGlyphColor(needsYou and "primary" or "on_surface")
+  draw(needsYou, status.updates > 0 and tostring(status.updates) or nil)
   barWidget.setTooltip(rows())
   barWidget.setVisible(needsYou or noctalia.getConfig("hide_when_current") ~= true)
 end
