@@ -879,11 +879,11 @@ fn orders_can_be_written_down() {
     }
 }
 
-/// Whether both of them understand each other: `NIX_MANAGER_DOTS=/path/to/dots cargo test real_command -- --ignored`
+/// Whether both of them understand each other: `REAL_DOTS=/path/to/dots cargo test real_command -- --ignored`
 #[test]
 #[ignore = "It needs the command itself"]
 fn the_real_command_and_this_work_together() {
-    let real = std::env::var("NIX_MANAGER_DOTS").unwrap();
+    let real = std::env::var("REAL_DOTS").unwrap();
     let mut lab = Lab::new("real");
     for dots in [&mut lab.desk, &mut lab.laptop] {
         let place = dots.config.parent().unwrap().to_path_buf();
