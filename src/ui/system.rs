@@ -1,6 +1,9 @@
 //! The switches of the configuration: what is in the system, the desktop, the kernel and the boot splash.
 
-use std::{collections::BTreeSet, rc::Rc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+};
 
 use gtk::{Align, prelude::*};
 
@@ -143,7 +146,8 @@ fn draft(app: &Rc<App>, catalog: &Catalog) {
     }
     let building = Rc::clone(app);
     let build = button("box", "Build", &["primary"], move || {
-        building.prepare(Default::default(), building.choices.borrow().draft.clone());
+        let switches = building.choices.borrow().draft.clone();
+        building.prepare(BTreeMap::new(), switches, Vec::new());
     });
     build.set_sensitive(!app.is_working());
     row.append(&build);

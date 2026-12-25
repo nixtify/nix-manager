@@ -1,0 +1,40 @@
+# What all computers share, with everything that people and searches get wrong.
+above-all = true
+
+[allow-unfree]
+agreed = true
+unpaid = false
+
+[Good]
+plain = true # a comment
+"set.quoted" = true
+set.dotted = true
+agreed = true
+off = false
+switched-off = true
+switched-on = false
+
+[Bad]
+aborted = true
+broken = true
+foreign = true
+function = true
+unpaid = true
+removed = true
+set = true
+text = true
+unknown = true
+unsafe = true
+odd = "yes"
+number = 1
+list = ["plain"]
+"" = true
+"set..quoted" = true
+"../../etc/passwd" = true
+"\"; ${builtins.abort \"no\"}\n'' + ''" = true
+
+[Bad.deeper]
+plain = true
+
+[Twice]
+off = true

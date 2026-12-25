@@ -66,9 +66,12 @@ fn tried(subject: &Subject, live: &Live) -> String {
     for (name, before, after) in &subject.sources {
         text += &format!("- Source {name}: {before} → {after}\n");
     }
-    if let Task::Prepare { switches, .. } = &subject.task {
+    if let Task::Prepare { switches, programs, .. } = &subject.task {
         for (name, value) in switches {
             text += &format!("- Setting {name}: {}\n", value.text());
+        }
+        for change in programs {
+            text += &format!("- Program {} in {}: {}\n", change.name, change.list, change.action.text());
         }
     }
     for step in &live.lock().steps {

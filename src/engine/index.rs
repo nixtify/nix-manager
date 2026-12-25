@@ -6,7 +6,7 @@ use std::{
     collections::HashMap,
     fmt::{self, Write},
     fs,
-    io::BufReader,
+    io::{BufReader, Read},
     path::PathBuf,
     process::{Command, Stdio},
     sync::{Arc, Mutex},
@@ -17,9 +17,10 @@ use serde::{
     Deserialize, Deserializer,
     de::{DeserializeSeed, IgnoredAny, MapAccess, Visitor},
 };
+use serde_json::Value;
 
 use super::{
-    place, run,
+    details, modules, place, run,
     store::{Change, Changes, Kind, Packages},
 };
 use crate::util;
@@ -90,28 +91,21 @@ impl Index {
             .to_string();
         if let Some(index) = Self::recall(channel)
             && index.revision == revision
+            && details::has(channel, &revision)
         {
             return Ok(index);
         }
-        let mut download = curl(&format!("{start}/packages.json.br"), 180)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .context("Cannot start curl")?;
-        let packed = download.stdout.take().context("no output")?;
-        let mut text = format!("{FORMAT}\t{revision}\n");
-        // The whole list would need half a gigabyte, so it is read while it arrives.
-        let read = {
-            let unpacked = BufReader::with_capacity(1 << 17, brotli::Decompressor::new(packed, 1 << 16));
-            let mut json = serde_json::Deserializer::from_reader(unpacked);
-            Document(&mut text).deserialize(&mut json)
-        };
-        let status = download.wait()?;
-        if !status.success() {
-            bail!("The list of packages did not arrive");
-        }
-        read.context("The list of packages looks different than expected")?;
-        util::write_atomic(&file(channel), text.as_bytes(), 0o600)?;
+        // Only the NixOS channels have this list, and everything else works without it.
+        let modules = download(&format!("{start}/options.json.br"), 60, |options| modules::read(options));
+        let mut tables = Tables::new(&revision, modules.unwrap_or_default());
+        download(&format!("{start}/packages.json.br"), 180, |packages| {
+            let read =
+                Document(&mut tables).deserialize(&mut serde_json::Deserializer::from_reader(packages));
+            read.context("The list of packages looks different than expected")
+        })?;
+        // The details come first, so that they are there whenever the index is.
+        tables.details.save(channel)?;
+        util::write_atomic(&file(channel), tables.index.as_bytes(), 0o600)?;
         if let Ok(mut loaded) = LOADED.lock() {
             *loaded = None;
         }
@@ -275,8 +269,34 @@ fn curl(url: &str, seconds: u32) -> Command {
     command
 }
 
+/// Gets a packed list and reads it while it arrives. The one of the packages would need half a gigabyte.
+fn download<T>(url: &str, seconds: u32, read: impl FnOnce(&mut dyn Read) -> Result<T>) -> Result<T> {
+    let mut command = curl(url, seconds);
+    let mut download =
+        command.stdout(Stdio::piped()).stderr(Stdio::null()).spawn().context("Cannot start curl")?;
+    let packed = download.stdout.take().context("no output")?;
+    // The pipe is closed right after this line, so that curl also ends if the list was not read to its end.
+    let read = read(&mut BufReader::with_capacity(1 << 17, brotli::Decompressor::new(packed, 1 << 16)));
+    if !download.wait()?.success() {
+        bail!("The list did not arrive");
+    }
+    read
+}
+
+/// What is kept of the list of packages.
+struct Tables {
+    index: String,
+    details: details::Writer,
+}
+
+impl Tables {
+    fn new(revision: &str, modules: HashMap<String, String>) -> Self {
+        Self { index: format!("{FORMAT}\t{revision}\n"), details: details::Writer::new(revision, modules) }
+    }
+}
+
 /// The outermost part: `{ "version": 2, "packages": { … } }`.
-struct Document<'a>(&'a mut String);
+struct Document<'a>(&'a mut Tables);
 
 impl<'de> DeserializeSeed<'de> for Document<'_> {
     type Value = ();
@@ -305,7 +325,7 @@ impl<'de> Visitor<'de> for Document<'_> {
     }
 }
 
-struct List<'a>(&'a mut String);
+struct List<'a>(&'a mut Tables);
 
 impl<'de> DeserializeSeed<'de> for List<'_> {
     type Value = ();
@@ -325,15 +345,27 @@ struct Raw {
     meta: Meta,
 }
 
+/// The index needs the first ones. The others are only for the details, and a new form of one of them must not take the
+/// search away, so they can be anything.
 #[derive(Default, Deserialize)]
-#[serde(default)]
-struct Meta {
+#[serde(default, rename_all = "camelCase")]
+pub(super) struct Meta {
     description: Option<String>,
     /// Text, or a list of texts.
-    homepage: serde_json::Value,
+    homepage: Value,
     unfree: bool,
     broken: bool,
     insecure: bool,
+    pub(super) license: Value,
+    pub(super) main_program: Value,
+    pub(super) non_team_maintainers: Value,
+    pub(super) teams: Value,
+    pub(super) changelog: Value,
+    pub(super) known_vulnerabilities: Value,
+    pub(super) problems: Value,
+    pub(super) long_description: Value,
+    pub(super) source_provenance: Value,
+    pub(super) position: Value,
 }
 
 impl<'de> Visitor<'de> for List<'_> {
@@ -347,12 +379,13 @@ impl<'de> Visitor<'de> for List<'_> {
         let plain = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
         while let Some((attribute, raw)) = map.next_entry::<String, Raw>()? {
             let meta = raw.meta;
-            let page = meta.homepage.as_str().or_else(|| meta.homepage.get(0)?.as_str()).unwrap_or_default();
+            self.0.details.add(&attribute, &meta);
+            let page = details::first(&meta.homepage).unwrap_or_default();
             let flags = [(meta.unfree, 'u'), (meta.broken || meta.insecure, 'b')];
             let flags: String = flags.iter().filter(|(is_set, _)| *is_set).map(|(_, flag)| *flag).collect();
             let description = plain(meta.description.as_deref().unwrap_or_default());
             let (name, version, page) = (plain(&raw.pname), plain(&raw.version), plain(page));
-            let _ = writeln!(self.0, "{attribute}\t{name}\t{version}\t{flags}\t{page}\t{description}");
+            let _ = writeln!(self.0.index, "{attribute}\t{name}\t{version}\t{flags}\t{page}\t{description}");
         }
         Ok(())
     }
@@ -375,9 +408,9 @@ mod tests {
             "vscode": { "pname": "vscode", "version": "1.2", "meta": { "unfree": true, "homepage": ["https://b", "https://c"] } },
             "vimPlugins.firefox-nvim": { "pname": "firefox-nvim", "version": "1", "meta": { "description": "For the browser" } }
         } }"#;
-        let mut text = format!("{FORMAT}\tabc\n");
-        Document(&mut text).deserialize(&mut serde_json::Deserializer::from_str(json)).unwrap();
-        Index::parse(text).unwrap()
+        let mut tables = Tables::new("abc", HashMap::new());
+        Document(&mut tables).deserialize(&mut serde_json::Deserializer::from_str(json)).unwrap();
+        Index::parse(tables.index).unwrap()
     }
 
     #[test]

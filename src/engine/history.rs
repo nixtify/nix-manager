@@ -17,6 +17,7 @@ use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use super::{
     check,
     explain::Problem,
+    lists::Change,
     live::{Live, State},
     place, prepare, storage,
     switches::Values,
@@ -40,6 +41,8 @@ pub enum Task {
     Prepare {
         updates: BTreeMap<String, String>,
         switches: Values,
+        #[serde(default)]
+        programs: Vec<Change>,
     },
     Activate {
         system: String,

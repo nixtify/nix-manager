@@ -126,7 +126,9 @@ fn actions(app: &Rc<App>) {
     let controls = line(10.0);
     if chosen.is_empty() {
         let building = Rc::clone(app);
-        let build = button("box", "Rebuild", &[], move || building.prepare(BTreeMap::new(), Values::new()));
+        let build = button("box", "Rebuild", &[], move || {
+            building.prepare(BTreeMap::new(), Values::new(), Vec::new())
+        });
         build.set_sensitive(!app.is_working());
         controls.append(&build);
     } else {
@@ -138,7 +140,7 @@ fn actions(app: &Rc<App>) {
         let updating = Rc::clone(app);
         let classes: &[&str] = if is_waiting { &[] } else { &["primary"] };
         let update = button("download", &text, classes, move || {
-            updating.prepare(updating.chosen_updates(), Values::new());
+            updating.prepare(updating.chosen_updates(), Values::new(), Vec::new());
         });
         update.set_sensitive(!app.is_working());
         controls.append(&update);
@@ -578,7 +580,7 @@ fn details(app: &Rc<App>, input: &Input, state: &State) -> gtk::Box {
     if let State::New(newest) = state {
         let (updating, only) = (Rc::clone(app), BTreeMap::from([(input.name.clone(), newest.clone())]));
         let update = button("download", "Update only this", &[], move || {
-            updating.prepare(only.clone(), Values::new());
+            updating.prepare(only.clone(), Values::new(), Vec::new());
         });
         update.set_sensitive(!app.is_working());
         actions.append(&update);

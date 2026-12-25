@@ -390,7 +390,7 @@ fn answers(app: &Rc<App>, prepared: &Prepared, is_current: bool) -> gtk::Box {
         let (updates, switches) = (app.chosen_updates(), prepared.switches.clone());
         let building = Rc::clone(app);
         bar.append(&button("refresh", "Build again", &["primary"], move || {
-            building.prepare(updates.clone(), switches.clone());
+            building.prepare(updates.clone(), switches.clone(), Vec::new());
         }));
     } else if prepared.is_same {
         let keeping = Rc::clone(app);

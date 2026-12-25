@@ -12,14 +12,17 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    check, generations,
+    check,
+    edit::Edit,
+    generations,
+    lists::{self, Change},
     live::Live,
     lock,
     nixlog::{self, Plan, Reader},
     place::{self, Place},
     root, run,
     store::{self, Changes},
-    switches::{Edit, Values},
+    switches::{self, Values},
 };
 use crate::{paths, util, util::Cancel};
 
@@ -44,6 +47,26 @@ pub struct Order {
     /// The sources to update, each with the revision that was shown.
     pub updates: BTreeMap<String, String>,
     pub switches: Values,
+    /// Changes to the lists of programs.
+    pub programs: Vec<Change>,
+}
+
+impl Order {
+    /// Adds what a system that still waits has changed, because a new one takes its place. Sources are only taken over if
+    /// none were chosen.
+    pub fn include(&mut self, waiting: &Prepared) {
+        if waiting.place() != self.place {
+            return;
+        }
+        if self.updates.is_empty() {
+            self.updates = waiting.sources().into_iter().map(|(name, _, new)| (name, new)).collect();
+        }
+        let mut switches = waiting.switches.clone();
+        switches.append(&mut self.switches);
+        self.switches = switches;
+        let older = waiting.programs.iter().filter(|change| !self.programs.contains(change)).cloned();
+        self.programs = older.chain(self.programs.iter().cloned()).collect();
+    }
 }
 
 /// A system that is worked out, but not built.
@@ -69,6 +92,7 @@ pub struct Prepared {
     pub created: i64,
     pub updated: Vec<String>,
     pub switches: Values,
+    pub programs: Vec<Change>,
     pub changes: Changes,
     /// What somebody should know about how it was built.
     pub warnings: Vec<String>,
@@ -172,7 +196,7 @@ pub fn work_out(
     }
     // What is in the store can have changed since, so this is asked every time. It is quick.
     live.now("Finding out what is missing");
-    let plan = dry_run(&worked.recipe, live, cancel, shows_tiles)?;
+    let plan = dry_run(&format!("{}^out", worked.recipe), live, cancel, shows_tiles)?;
     (worked.builds, worked.fetches) = (plan.builds, plan.fetches);
     (worked.download, worked.unpacked) = (plan.download, plan.unpacked);
     forget_worked();
@@ -180,12 +204,13 @@ pub fn work_out(
     Ok((worked, lock_text))
 }
 
-fn dry_run(recipe: &str, live: &Live, cancel: &Cancel, shows_tiles: bool) -> Result<Plan> {
+/// Asks what is missing for some outputs of a recipe.
+pub(super) fn dry_run(target: &str, live: &Live, cancel: &Cancel, shows_tiles: bool) -> Result<Plan> {
     let mut reader = Reader::new(live);
     if !shows_tiles {
         reader = reader.without_tiles();
     }
-    let command = run::nix(&["build", "--dry-run", "--no-link", &format!("{recipe}^out")]);
+    let command = run::nix(&["build", "--dry-run", "--no-link", target]);
     nixlog::follow(command, cancel, &mut reader)?;
     Ok(reader.plan)
 }
@@ -205,12 +230,29 @@ fn forget_worked() {
     }
 }
 
-/// Builds what was ordered. If that does not work, everything is as it was before.
+/// Builds what was ordered. If that does not work, everything is as it was before, also a system that still waits.
 pub fn prepare(order: &Order, live: &Live, cancel: &Cancel) -> Result<Prepared> {
     live.step(LOOK_UP, "Looking at the configuration");
     order.place.check_conflicts()?;
-    let edit =
-        if order.switches.is_empty() { None } else { Some(Edit::make(&order.place, &order.switches)?) };
+    let waiting = Prepared::recall().and_then(|waiting| waiting.edit);
+    if let Some(edit) = &waiting {
+        edit.undo()?;
+    }
+    let result = change_and_build(order, live, cancel);
+    if result.is_err()
+        && let Some(edit) = waiting
+    {
+        edit.redo()?;
+    }
+    result
+}
+
+fn change_and_build(order: &Order, live: &Live, cancel: &Cancel) -> Result<Prepared> {
+    let mut files = lists::plan(&order.place, &order.programs)?;
+    if !order.switches.is_empty() {
+        files.push(switches::plan(&order.place, &order.switches)?);
+    }
+    let edit = Edit::make(files)?;
     let missing = order.place.unknown_files();
     let warnings = missing.iter().take(3).map(|file| format!("{file} is not in Git, so Nix does not see it"));
     let result = build(order, edit.clone(), warnings.collect(), live, cancel);
@@ -225,7 +267,7 @@ pub fn prepare(order: &Order, live: &Live, cancel: &Cancel) -> Result<Prepared> 
 fn build(
     order: &Order,
     edit: Option<Edit>,
-    warnings: Vec<String>,
+    mut warnings: Vec<String>,
     live: &Live,
     cancel: &Cancel,
 ) -> Result<Prepared> {
@@ -264,6 +306,7 @@ fn build(
     for (name, path) in [("Running", &running), ("New", &system)] {
         live.line(name, store::split_name(path).1);
     }
+    warnings.extend(lists::left_out(&system));
     let changes = if running.is_empty() || running == system {
         Changes::default()
     } else {
@@ -286,6 +329,7 @@ fn build(
         created: check::now(),
         updated: order.updates.keys().cloned().collect(),
         switches: order.switches.clone(),
+        programs: order.programs.clone(),
         changes,
         warnings,
         lock_before,
@@ -374,13 +418,11 @@ impl Prepared {
         Ok(())
     }
 
-    /// Throws it away and takes back what was changed for it.
+    /// Throws it away and takes back what was changed for it. It is gone even if a file cannot be written. What is left
+    /// of it is taken back with the next start.
     pub fn discard(&self) -> Result<()> {
-        if let Some(edit) = &self.edit {
-            edit.undo()?;
-        }
         self.forget();
-        Ok(())
+        self.edit.as_ref().map_or(Ok(()), Edit::undo)
     }
 
     fn forget(&self) {
@@ -389,7 +431,7 @@ impl Prepared {
     }
 }
 
-/// Switches that were changed for something that was never built, because the program or the computer stopped.
+/// Files that were changed for something that was never built, because the program or the computer stopped.
 pub fn clean_up() {
     if let Some(edit) = Edit::left_over()
         && Prepared::recall().is_none_or(|prepared| prepared.edit.as_ref() != Some(&edit))
@@ -411,4 +453,56 @@ pub fn keep_lock(text: &[u8]) -> Result<()> {
         let _ = fs::remove_file(path);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{lists::Action, switches::Value, *};
+
+    fn lock(revision: &str) -> String {
+        let node = format!(
+            r#"{{ "locked": {{ "type": "github", "owner": "o", "repo": "r", "rev": "{revision}" }},
+                "original": {{ "type": "github", "owner": "o", "repo": "r" }} }}"#
+        );
+        format!(
+            r#"{{ "nodes": {{ "root": {{ "inputs": {{ "a": "a" }} }}, "a": {node} }}, "root": "root", "version": 7 }}"#
+        )
+    }
+
+    #[test]
+    fn a_new_system_includes_the_one_that_waits() {
+        let change = |name: &str, action| Change { list: "packages.toml".into(), name: name.into(), action };
+        let add = |name| change(name, Action::Add { category: "Media".into(), is_on: true });
+        let switches = |list: &[(&str, bool)]| -> Values {
+            list.iter().map(|(name, is_on)| (name.to_string(), Value::Switch(*is_on))).collect()
+        };
+        let waiting = Prepared {
+            updated: vec!["a".into()],
+            switches: switches(&[("steam", true), ("podman", true)]),
+            programs: vec![add("mpv"), add("vlc")],
+            lock_before: lock("old"),
+            lock_after: lock("new"),
+            ..Prepared::default()
+        };
+        let mut order = Order {
+            switches: switches(&[("podman", false)]),
+            programs: vec![add("vlc"), change("mpv", Action::Remove)],
+            ..Order::default()
+        };
+        order.include(&waiting);
+        assert_eq!(order.updates, BTreeMap::from([("a".to_string(), "new".to_string())]));
+        assert_eq!(order.switches, switches(&[("steam", true), ("podman", false)]));
+        assert_eq!(order.programs, [add("mpv"), add("vlc"), change("mpv", Action::Remove)]);
+
+        // Whoever chooses sources means just these.
+        let chosen = BTreeMap::from([("b".to_string(), "1".to_string())]);
+        let mut order = Order { updates: chosen.clone(), ..Order::default() };
+        order.include(&waiting);
+        assert_eq!((order.updates, order.programs.len()), (chosen, 2));
+
+        let mut elsewhere =
+            Order { place: Place { host: "other".into(), ..Place::default() }, ..Order::default() };
+        elsewhere.include(&waiting);
+        assert_eq!(elsewhere.updates, BTreeMap::new());
+    }
 }

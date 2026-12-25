@@ -1,0 +1,415 @@
+//! What there is to know about one package, and what to know before it goes into a list of programs. All of it comes out
+//! of the downloads for the index, but lies in a file of its own, because a search reads its whole file every time.
+
+use std::{
+    collections::HashMap,
+    fmt::Write,
+    fs,
+    io::{BufRead, BufReader},
+    path::PathBuf,
+};
+
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::{
+    index::{Entry, Meta},
+    place,
+};
+use crate::util;
+
+/// Changes with the format of the file.
+const FORMAT: &str = "nix-manager details 1";
+
+const SOURCES: &str = "https://github.com/NixOS/nixpkgs/blob";
+
+/// Sets such as `python314Packages`, whose parts are found by nothing but their language.
+const LANGUAGES: [&str; 21] = [
+    "agda",
+    "akku",
+    "beam",
+    "beamMinimal",
+    "chicken",
+    "emacs",
+    "haskell",
+    "haxe",
+    "idris",
+    "lean",
+    "lua",
+    "luajit",
+    "ocaml",
+    "octave",
+    "perl",
+    "python",
+    "r",
+    "rocq",
+    "sbcl",
+    "tcl",
+    "typst",
+];
+/// Sets such as `kodiPackages`, whose parts belong to a program.
+const HOSTS: [&str; 6] = ["apacheHttpd", "kodi", "mopidy", "postgresql", "texlive", "wordpress"];
+const PLUGINS: [&str; 7] =
+    ["plugins", "extensions", "scripts", "modules", "components", "grammars", "providers"];
+/// Programs find these in the system without any settings.
+const WELCOME: [&str; 2] = ["gnomeExtensions", "fishPlugins"];
+
+/// Words in the descriptions of programs and libraries that are about fonts, but are none.
+const NO_FONT: [&str; 17] = [
+    "convert",
+    "editor",
+    "encoding",
+    "generat",
+    "handling",
+    "installation",
+    "library",
+    "loading",
+    "manipulat",
+    "plugin",
+    "preview",
+    "programs",
+    "rendering",
+    "sanitiz",
+    "support for",
+    "tool",
+    "utilit",
+];
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Details {
+    /// As SPDX calls it, such as `GPL-2.0-or-later`. Several are joined by commas, `AND` or `OR`.
+    #[serde(skip_serializing_if = "is_empty")]
+    pub licence: String,
+    /// The command that starts it.
+    #[serde(skip_serializing_if = "is_empty")]
+    pub program: String,
+    /// Names on GitHub of those who look after it.
+    #[serde(skip_serializing_if = "is_empty")]
+    pub maintainers: Vec<String>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub teams: Vec<String>,
+    /// A web page that says what is new.
+    #[serde(skip_serializing_if = "is_empty")]
+    pub changelog: String,
+    /// Known security holes, each in a few words.
+    #[serde(skip_serializing_if = "is_empty")]
+    pub holes: Vec<String>,
+    /// Other bad news, such as that it goes away soon.
+    #[serde(skip_serializing_if = "is_empty")]
+    pub problems: Vec<String>,
+    /// More than the one line of the index, with line breaks and marks as in Markdown.
+    #[serde(skip_serializing_if = "is_empty")]
+    pub description: String,
+    /// It was made by its vendor and not built from its source.
+    #[serde(skip_serializing_if = "is_empty")]
+    pub is_ready_made: bool,
+    /// What NixOS has to set it up, such as `programs.steam`. To switch that on, `.enable` comes behind it.
+    #[serde(skip_serializing_if = "is_empty")]
+    pub module: String,
+    /// The file in Nixpkgs that makes it and the line, such as `pkgs/by-name/mp/mpv/package.nix:177`.
+    #[serde(skip_serializing_if = "is_empty")]
+    pub position: String,
+}
+
+/// What somebody should know before a package goes into a list.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Caution {
+    /// It does nothing there.
+    NoEffect(Part),
+    /// NixOS sets it up better with this module, such as `programs.steam`.
+    Module(String),
+}
+
+/// Something that is no program.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// Only programs in the same language find it.
+    Library,
+    /// It belongs into the settings of another program.
+    Plugin,
+    /// A kernel or a part of one. These belong into `boot`.
+    Kernel,
+    /// Belongs into `fonts.packages`.
+    Font,
+}
+
+fn is_empty<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
+}
+
+fn file(channel: &str) -> PathBuf {
+    place::cache(&format!("details-{channel}.tsv"))
+}
+
+/// Whether there are details for this revision.
+pub(super) fn has(channel: &str, revision: &str) -> bool {
+    let mut line = String::new();
+    let read = fs::File::open(file(channel)).and_then(|file| BufReader::new(file).read_line(&mut line));
+    read.is_ok() && line.trim_end() == head(revision)
+}
+
+fn head(revision: &str) -> String {
+    format!("{FORMAT}\t{revision}")
+}
+
+fn find(text: &str, attribute: &str) -> Option<Details> {
+    let start = format!("\n{attribute}\t");
+    let after = &text[text.find(&start)? + start.len()..];
+    let is_known = text.starts_with(FORMAT);
+    is_known.then(|| serde_json::from_str(after.lines().next()?).ok())?
+}
+
+impl Details {
+    /// Reads the details of one package from the file, which takes up to a few hundredths of a second.
+    /// `None` until the index was updated.
+    pub fn read(channel: &str, attribute: &str) -> Option<Self> {
+        find(&fs::read_to_string(file(channel)).ok()?, attribute)
+    }
+
+    /// The web page with the file that makes it.
+    pub fn source(&self, revision: &str) -> Option<String> {
+        let (file, line) = self.position.rsplit_once(':')?;
+        Some(format!("{SOURCES}/{revision}/{file}#L{line}"))
+    }
+
+    pub fn cautions(&self, entry: &Entry) -> Vec<Caution> {
+        // Whatever has a command is a program, wherever it comes from.
+        let part = if self.program.is_empty() { Part::of(entry) } else { None };
+        let module = (!self.module.is_empty()).then(|| Caution::Module(self.module.clone()));
+        part.map(Caution::NoEffect).into_iter().chain(module).collect()
+    }
+
+    pub(super) fn of(meta: &Meta, module: Option<&str>) -> Self {
+        let text = |value: &Value| first(value).unwrap_or_default().trim().to_string();
+        let names = |value: &Value, key: &str| -> Vec<String> {
+            let names = list(value).iter().filter_map(|one| one[key].as_str());
+            names.map(str::to_string).collect()
+        };
+        // Most packages without a maintainer are fine, and those that are broken or unsafe say so elsewhere.
+        let is_news = |problem: &&Value| matches!(problem["kind"].as_str(), Some("removal" | "deprecated"));
+        let problems = meta.problems.as_object().into_iter().flat_map(|problems| problems.values());
+        Self {
+            licence: licence(&meta.license),
+            program: text(&meta.main_program),
+            // Everything else about these people is nobody's business, above all their mail addresses.
+            maintainers: names(&meta.non_team_maintainers, "github"),
+            teams: names(&meta.teams, "shortName"),
+            changelog: text(&meta.changelog),
+            holes: list(&meta.known_vulnerabilities)
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect(),
+            problems: problems
+                .filter(is_news)
+                .filter_map(|one| one["message"].as_str())
+                .map(str::to_string)
+                .collect(),
+            description: text(&meta.long_description),
+            is_ready_made: list(&meta.source_provenance).iter().any(|one| one["isSource"] == false),
+            module: module.unwrap_or_default().to_string(),
+            position: text(&meta.position),
+        }
+    }
+}
+
+/// Text, or the first one of a list of texts.
+pub(super) fn first(value: &Value) -> Option<&str> {
+    value.as_str().or_else(|| value.get(0)?.as_str())
+}
+
+fn list(value: &Value) -> &[Value] {
+    value.as_array().map_or(&[], Vec::as_slice)
+}
+
+/// Licences come as a text, as one, as a list of them, joined by words, or with an exception.
+fn licence(value: &Value) -> String {
+    let joined = |values: &[Value], by: &str| values.iter().map(licence).collect::<Vec<_>>().join(by);
+    let word = |default: &str| format!(" {} ", value["operator"].as_str().unwrap_or(default));
+    match value {
+        Value::String(name) => name.clone(),
+        Value::Array(several) => joined(several, ", "),
+        Value::Object(one) if one.contains_key("licenses") => {
+            // Words inside of words need parentheses, or nobody knows what belongs together.
+            let part = |one: &Value| {
+                let name = licence(one);
+                if one["licenses"].is_array() { format!("({name})") } else { name }
+            };
+            list(&one["licenses"]).iter().map(part).collect::<Vec<_>>().join(&word("AND"))
+        }
+        Value::Object(one) if one.contains_key("exception") => {
+            [&one["license"], &one["exception"]].map(licence).join(&word("WITH"))
+        }
+        Value::Object(one) => {
+            let name = ["spdxId", "shortName", "fullName"].iter().find_map(|key| one.get(*key)?.as_str());
+            name.unwrap_or_default().to_string()
+        }
+        _ => String::new(),
+    }
+}
+
+impl Part {
+    /// What the name and the description give away. Fonts are a guess, because nothing marks them.
+    fn of(entry: &Entry) -> Option<Self> {
+        let set = entry.attribute.split_once('.').map_or("", |(set, _)| set);
+        let kind = set.split_once("Packages").map_or("", |(kind, _)| kind);
+        let kind = kind.trim_end_matches(|letter: char| letter.is_ascii_digit());
+        let small = set.to_lowercase();
+        match () {
+            () if WELCOME.contains(&set) => None,
+            () if set.starts_with("linuxPackages") || set == "linuxKernel" => Some(Self::Kernel),
+            () if entry.attribute == "linux" || entry.attribute.starts_with("linux_") => Some(Self::Kernel),
+            () if LANGUAGES.contains(&kind) => Some(Self::Library),
+            () if HOSTS.contains(&kind) || PLUGINS.iter().any(|end| small.ends_with(end)) => {
+                Some(Self::Plugin)
+            }
+            () => is_font(entry).then_some(Self::Font),
+        }
+    }
+}
+
+fn is_font(entry: &Entry) -> bool {
+    let description = entry.description.to_lowercase();
+    let mut words = description.split(|letter: char| !letter.is_alphanumeric());
+    let is_about_fonts = words.any(|word| ["font", "fonts", "typeface", "typefaces"].contains(&word));
+    let is_called_font = ["-font", "-fonts"].iter().any(|end| entry.attribute.ends_with(end));
+    is_called_font && !entry.attribute.contains("-with-")
+        || is_about_fonts && !NO_FONT.iter().any(|word| description.contains(word))
+}
+
+/// The file with the details, while the list of packages arrives.
+pub(super) struct Writer {
+    text: String,
+    modules: HashMap<String, String>,
+}
+
+impl Writer {
+    pub(super) fn new(revision: &str, modules: HashMap<String, String>) -> Self {
+        Self { text: head(revision) + "\n", modules }
+    }
+
+    pub(super) fn add(&mut self, attribute: &str, meta: &Meta) {
+        let details = Details::of(meta, self.modules.get(attribute).map(String::as_str));
+        if let Ok(text) = serde_json::to_string(&details) {
+            let _ = writeln!(self.text, "{attribute}\t{text}");
+        }
+    }
+
+    pub(super) fn save(&self, channel: &str) -> Result<()> {
+        util::write_atomic(&file(channel), self.text.as_bytes(), 0o600)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn meta(text: Value) -> Meta {
+        serde_json::from_value(text).unwrap()
+    }
+
+    fn entry<'a>(attribute: &'a str, description: &'a str) -> Entry<'a> {
+        let (is_free, is_blocked) = (true, false);
+        Entry { attribute, name: "", version: "", is_free, is_blocked, page: "", description }
+    }
+
+    #[test]
+    fn what_is_kept_of_a_package() {
+        let person =
+            |name: &str| serde_json::json!({ "github": name, "email": "a@example.org", "name": "A B" });
+        let mpv = meta(serde_json::json!({
+            "license": { "spdxId": "MIT", "free": true },
+            "mainProgram": "mpv",
+            "nonTeamMaintainers": [person("one"), { "name": "Without a page" }, person("two")],
+            "teams": [{ "shortName": "Players", "members": [person("three")] }],
+            "changelog": ["https://example.org/new", "https://example.org/old"],
+            "knownVulnerabilities": ["CVE-1"],
+            "problems": {
+                "removal": { "kind": "removal", "message": "It goes away" },
+                "maintainerless": { "kind": "maintainerless", "message": "Nobody" },
+            },
+            "longDescription": "One\n\n- two\t\n",
+            "sourceProvenance": [{ "isSource": true }, { "isSource": false }],
+            "position": "pkgs/by-name/mp/mpv/package.nix:177",
+        }));
+        let strange = meta(serde_json::json!({
+            "license": 7, "mainProgram": ["a"], "nonTeamMaintainers": "x", "teams": [1], "problems": [], "position": {},
+        }));
+        let mut writer = Writer::new("abc", HashMap::from([("mpv".into(), "programs.mpv".into())]));
+        writer.add("mpv-x", &Meta::default());
+        writer.add("mpv", &mpv);
+        writer.add("strange", &strange);
+        assert!(!writer.text.contains("example.org\"") && !writer.text.contains("A B"));
+
+        let details = find(&writer.text, "mpv").unwrap();
+        let wanted = Details {
+            licence: "MIT".into(),
+            program: "mpv".into(),
+            maintainers: vec!["one".into(), "two".into()],
+            teams: vec!["Players".into()],
+            changelog: "https://example.org/new".into(),
+            holes: vec!["CVE-1".into()],
+            problems: vec!["It goes away".into()],
+            description: "One\n\n- two".into(),
+            is_ready_made: true,
+            module: "programs.mpv".into(),
+            position: "pkgs/by-name/mp/mpv/package.nix:177".into(),
+        };
+        assert_eq!(details, wanted);
+        let page = "https://github.com/NixOS/nixpkgs/blob/abc/pkgs/by-name/mp/mpv/package.nix#L177";
+        assert_eq!(details.source("abc").as_deref(), Some(page));
+        assert_eq!(details.cautions(&entry("mpv", "")), [Caution::Module("programs.mpv".into())]);
+        assert_eq!(find(&writer.text, "mpv-x"), Some(Details::default()));
+        assert_eq!(find(&writer.text, "strange").unwrap().program, "a");
+        assert_eq!((find(&writer.text, "vlc"), find("other 1\tabc\nmpv\t{}\n", "mpv")), (None, None));
+    }
+
+    #[test]
+    fn licences_in_all_forms() {
+        let one = |name: &str| serde_json::json!({ "licenseType": "simple", "spdxId": name });
+        let several = |by: &str, names: [Value; 2]| serde_json::json!({ "operator": by, "licenses": names });
+        let except =
+            serde_json::json!({ "operator": "WITH", "license": one("GPL"), "exception": one("Classpath") });
+        for (value, wanted) in [
+            (serde_json::json!("mit"), "mit"),
+            (one("MIT"), "MIT"),
+            (serde_json::json!({ "shortName": "publicDomain", "fullName": "Public Domain" }), "publicDomain"),
+            (serde_json::json!([one("MIT"), one("BSD")]), "MIT, BSD"),
+            (
+                several("AND", [one("MIT"), several("OR", [one("BSD"), except])]),
+                "MIT AND (BSD OR GPL WITH Classpath)",
+            ),
+            (Value::Null, ""),
+        ] {
+            assert_eq!(licence(&value), wanted);
+        }
+    }
+
+    #[test]
+    fn what_does_nothing_in_a_list() {
+        for (attribute, description, wanted) in [
+            ("python314Packages.requests", "HTTP library", Some(Part::Library)),
+            ("perl5Packages.URI", "", Some(Part::Library)),
+            ("vimPlugins.telescope-nvim", "", Some(Part::Plugin)),
+            ("obs-studio-plugins.wlrobs", "", Some(Part::Plugin)),
+            ("kodiPackages.netflix", "", Some(Part::Plugin)),
+            ("linuxPackages_latest.nvidia_x11", "", Some(Part::Kernel)),
+            ("linux_zen", "", Some(Part::Kernel)),
+            ("linux-manual", "", None),
+            ("inter", "Typeface specially designed for user interfaces", Some(Part::Font)),
+            ("adwaita-fonts", "Adwaita Sans", Some(Part::Font)),
+            ("fontforge", "Font editor", None),
+            ("lilypond-with-fonts", "Music typesetting system", None),
+            ("gnomeExtensions.caffeine", "", None),
+            ("kdePackages.breeze-icons", "Icons", None),
+            ("mpv", "Media player", None),
+        ] {
+            let wanted: Vec<Caution> = wanted.map(Caution::NoEffect).into_iter().collect();
+            assert_eq!(Details::default().cautions(&entry(attribute, description)), wanted, "{attribute}");
+        }
+        let program = Details { program: "black".into(), ..Details::default() };
+        assert!(program.cautions(&entry("python314Packages.black", "")).is_empty());
+    }
+}

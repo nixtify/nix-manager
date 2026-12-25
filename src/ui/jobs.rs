@@ -26,6 +26,7 @@ use crate::{
         generations,
         history::{self, End, History, Record, Subject, Task},
         index::Index,
+        lists::Change,
         live::Live,
         lock::Origin,
         place,
@@ -458,7 +459,7 @@ impl App {
     /// Does once more what a job was for.
     pub(super) fn again(self: &Rc<Self>, task: Task) {
         match task {
-            Task::Prepare { updates, switches } => self.prepare(updates, switches),
+            Task::Prepare { updates, switches, programs } => self.prepare(updates, switches, programs),
             Task::Activate { system, now } => self.activate_again(&system, now),
             Task::GoTo { number, now } => self.go_to(number, now),
             Task::Delete { numbers } => self.delete(numbers),
@@ -745,12 +746,20 @@ impl App {
 
     // Changing
 
-    /// Builds a new system with these updates and switches. Nothing changes until it is switched on.
-    pub(super) fn prepare(self: &Rc<Self>, updates: BTreeMap<String, String>, switches: Values) {
+    /// Builds a new system with these changes and those of one that still waits. The running one stays until somebody
+    /// switches.
+    pub(super) fn prepare(
+        self: &Rc<Self>,
+        updates: BTreeMap<String, String>,
+        switches: Values,
+        programs: Vec<Change>,
+    ) {
         let Some(place) = self.data.borrow().place.clone() else { return };
-        // An older one that still waits is no longer wanted.
-        let old = self.data.borrow().prepared.clone();
-        let title: String = match (updates.len(), switches.len()) {
+        let mut order = Order { place, updates, switches, programs };
+        if let Some(waiting) = &self.data.borrow().prepared {
+            order.include(waiting);
+        }
+        let title: String = match (order.updates.len(), order.switches.len() + order.programs.len()) {
             (0, 0) => "Building your configuration".into(),
             (0, count) => format!("Applying {}", words::count(count, "change")),
             (count, _) => format!("Updating {}", words::count(count, "source")),
@@ -759,20 +768,20 @@ impl App {
             let data = self.data.borrow();
             let before = |name: &str| data.inputs.iter().find(|input| input.name == name);
             let before = |name: &str| before(name).map_or_else(String::new, |input| input.revision.clone());
-            updates.iter().map(|(name, revision)| (name.clone(), before(name), revision.clone())).collect()
+            let sources = order.updates.iter();
+            sources.map(|(name, revision)| (name.clone(), before(name), revision.clone())).collect()
         };
-        let task = Task::Prepare { updates: updates.clone(), switches: switches.clone() };
-        let order = Order { place, updates, switches: switches.clone() };
+        let task = Task::Prepare {
+            updates: order.updates.clone(),
+            switches: order.switches.clone(),
+            programs: order.programs.clone(),
+        };
+        let switches = order.switches.clone();
         self.start(
             Subject { title, task, sources },
             &prepare::STEPS,
             true,
-            move |live, cancel| {
-                if let Some(old) = old {
-                    old.discard()?;
-                }
-                prepare::prepare(&order, live, cancel)
-            },
+            move |live, cancel| prepare::prepare(&order, live, cancel),
             move |app, prepared| {
                 // What somebody chose in the meantime still waits.
                 app.choices.borrow_mut().draft.retain(|key, value| switches.get(key) != Some(value));

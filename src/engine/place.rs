@@ -75,7 +75,7 @@ impl Place {
 
     /// Files that Nix will not see until Git knows about them.
     pub fn unknown_files(&self) -> Vec<String> {
-        let list = ["ls-files", "--others", "--exclude-standard", "--", "*.nix"];
+        let list = ["ls-files", "--others", "--exclude-standard", "--", "*.nix", "*.toml"];
         run::read(git(&self.folder, &list)).unwrap_or_default().lines().map(str::to_string).collect()
     }
 

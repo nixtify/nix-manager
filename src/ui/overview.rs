@@ -187,7 +187,7 @@ impl App {
 
     /// Builds what the configuration says, without updates.
     pub(super) fn build_again(self: &Rc<Self>) {
-        self.prepare(Default::default(), Values::new());
+        self.prepare(Default::default(), Values::new(), Vec::new());
     }
 
     /// Shows the configuration in the file manager of the desktop.

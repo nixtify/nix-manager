@@ -2,14 +2,21 @@
 
 pub mod check;
 pub mod commits;
+#[allow(dead_code, reason = "The page for it comes next")]
+pub mod details;
+pub mod edit;
 pub mod explain;
 pub mod facts;
 pub mod generations;
 pub mod gpu;
 pub mod history;
 pub mod index;
+pub mod listfile;
+#[allow(dead_code, unused_imports, reason = "The page for it comes next")]
+pub mod lists;
 pub mod live;
 pub mod lock;
+mod modules;
 pub mod nixlog;
 pub mod place;
 pub mod prepare;
@@ -27,6 +34,8 @@ pub mod storage;
 pub mod store;
 pub mod switches;
 pub mod vitals;
+#[allow(dead_code, reason = "The page for it comes next")]
+pub mod weight;
 
 /// Runs against a real Nix. Set `NIX_MANAGER_DEMO` to the folder of a configuration whose host is `demo`, and run
 /// `cargo test -- --ignored`.
@@ -100,5 +109,36 @@ mod real {
         eprintln!("exact {:?} {:?} {}", start.elapsed(), exact.exact, exact.changes.list.len());
         prepared.discard().unwrap();
         assert!(prepare::Prepared::recall().is_none());
+    }
+
+    #[test]
+    #[ignore = "needs Nix, a configuration and the network"]
+    fn one_program() {
+        let start = Instant::now();
+        let time = |what: &str| eprintln!("{:>6} ms {what}", start.elapsed().as_millis());
+        let place = place();
+        let index = index::Index::update("nixos-unstable").unwrap();
+        time("index");
+        let searches = Instant::now();
+        for words in ["firefox", "video player", "python", "code editor", "steam"] {
+            index.search(words, 40);
+        }
+        eprintln!("{:?} for one search", searches.elapsed() / 5);
+        for name in ["mpv", "steam", "python314Packages.black", "inter"] {
+            let details = details::Details::read("nixos-unstable", name);
+            let cautions =
+                details.as_ref().zip(index.get(name)).map(|(details, entry)| details.cautions(&entry));
+            time(&format!("{name} {details:#?} {cautions:?}"));
+        }
+        for name in ["mpv", "mpv", "vscode"] {
+            let weight = weight::Weight::ask(&place, name, name != "vscode", &Cancel::default());
+            time(&format!("{name} {weight:?}"));
+        }
+        assert!(weight::Weight::recall(&place, "mpv").is_some());
+        let system = store::target(generations::RUNNING).unwrap();
+        for name in ["firefox", "nano", "glibc", "nothing"] {
+            time(&format!("{name} {:?}", store::reason(&system, name).unwrap()));
+        }
+        time(&format!("{:?}", lists::Home::find(&place)));
     }
 }
