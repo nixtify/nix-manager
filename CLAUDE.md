@@ -15,6 +15,11 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
   - `store.rs`: the graph of the store, and the difference between two systems. `preview.rs` guesses the difference
     before anything is downloaded, with the list of packages from `index.rs`.
   - `generations.rs`, `storage.rs`, `profiles.rs`, `switches.rs`, `splash.rs`: one page each.
+  - `lists.rs`: programs in the configuration of the system, and what the running system says about them.
+    `listfile.rs` changes one line in the text of a list. `edit.rs` writes files of the configuration and takes that
+    back, also after a crash.
+  - `details.rs`: what there is to know about one package, and what to know before it goes into a list. `modules.rs` finds
+    the module of NixOS for it, `weight.rs` asks Nix what it would download.
   - `status.rs`: what `nix-manager status` and `check` print for bars and scripts.
   - `facts.rs` says what computer this is and what is wrong with it, `vitals.rs` how busy it is right now, `gpu.rs`
     the same for the graphics card. A card that sleeps is never woken up.
@@ -28,7 +33,8 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
   runs, with `verses.rs` for its steps and `ticker.rs` for lines that move up.
 - `src/theme.rs`: colors and shape from Noctalia.
 - `src/config.rs`: settings in `~/.config/nix-manager/config.toml`.
-- `nix/`, `data/`: packages.
+- `nix/`, `data/`: packages. `nix/packages.nix` is the part of the module that reads the lists of programs,
+  `nix/lists-test/` proves that nothing in a list stops a system.
 - `noctalia/nix-manager/`: plugin for Noctalia, in Luau. It only runs commands of `nix-manager`. `logo-font.py` makes its font
   from the logo.
 
@@ -42,8 +48,9 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
 - The first answer has to be there in a moment. Show what is cached or guessed, say so, and make it exact later.
 - No terminal, no log. Progress is a drawing with words, an error is a title, a reason and advice.
 - `flake.lock` changes only after a build that worked. Nothing is ever committed or pushed.
-- The only `.nix` file that is written is `features.nix`, one value at a time, and only values that the catalog of nxctl
-  knows.
+- Two things in the configuration are written: `features.nix`, one value at a time and only values that the catalog of
+  nxctl knows, and the lists of programs that the running system names, one line at a time. No other `.nix` file is.
+  Everything that is written goes through `Edit`. A new list is made known with `git add`, never with `-N`.
 - The helper trusts nothing it is given, and does as little as possible. Think twice before you add a command.
 - Things put into a `FlowBox` go through `insert`, or the keyboard gets stuck on them.
 - What can be done with a page stands in the bar below it (`App::dock`), the best action last. Titled cards go through
@@ -74,3 +81,4 @@ After a change to the plugin: `noctalia plugins lint noctalia/nix-manager`. New 
 `translations/`.
 
 Run the last command above after every change to `src/helper.rs` or `nix/nixos.nix`.
+After one to `nix/packages.nix`: `nix build .#checks.x86_64-linux.lists`.
