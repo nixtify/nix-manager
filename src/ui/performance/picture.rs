@@ -10,7 +10,7 @@ use gtk::{cairo, glib, graphene, pango, prelude::*, subclass::prelude::*};
 
 use crate::theme::{Color, Palette};
 use crate::ui::{
-    drawings::{paint, rounded},
+    drawings::{self, paint},
     look,
     widgets::{px, pxf},
 };
@@ -28,10 +28,12 @@ pub trait Drawing: 'static {
 mod imp {
     use super::*;
 
+    type Draw = Box<dyn Fn(&Brush)>;
+
     /// Shapes come from Cairo. It cannot write in the way that the rest of the window does, so text comes from GTK.
     #[derive(Default)]
     pub struct Canvas {
-        pub(super) draw: OnceCell<Box<dyn Fn(&Brush)>>,
+        pub(super) draw: OnceCell<Draw>,
         /// The least height in pixels.
         pub(super) least: Cell<i32>,
         pub(super) resized: OnceCell<Rc<dyn Fn(i32)>>,
@@ -163,7 +165,6 @@ pub struct Brush<'a> {
     canvas: &'a Canvas,
     context: &'a cairo::Context,
     pub palette: Palette,
-    corners: f32,
     pub width: f64,
     pub height: f64,
     /// They come on top of everything else.
@@ -193,9 +194,7 @@ pub fn whole(value: f32) -> f64 {
 
 impl<'a> Brush<'a> {
     fn new(canvas: &'a Canvas, context: &'a cairo::Context, (width, height): (f64, f64)) -> Self {
-        let look = look();
-        let (palette, corners, texts) = (look.palette.clone(), look.corners, RefCell::default());
-        Self { canvas, context, palette, corners, width, height, texts }
+        Self { canvas, context, palette: look().palette.clone(), width, height, texts: RefCell::default() }
     }
 
     /// The color of something that is there, but has nothing in it.
@@ -208,22 +207,15 @@ impl<'a> Brush<'a> {
         self.palette.surface_highest.mix(color, part.clamp(0.0, 1.0) as f32)
     }
 
-    pub fn block(&self, (x, y, width, height): (f64, f64, f64, f64), color: Color) {
-        rounded(self.context, (x, y, width, height), f64::from(pxf(2.0) * self.corners));
+    pub fn block(&self, place: (f64, f64, f64, f64), color: Color) {
         paint(self.context, color, 1.0);
-        let _ = self.context.fill();
+        drawings::block(self.context, place);
     }
 
     /// The edge of a block with nothing inside.
-    pub fn hollow(&self, (x, y, width, height): (f64, f64, f64, f64), color: Color) {
-        rounded(
-            self.context,
-            (x + 0.5, y + 0.5, width - 1.0, height - 1.0),
-            f64::from(pxf(2.0) * self.corners),
-        );
-        self.context.set_line_width(1.0);
+    pub fn hollow(&self, place: (f64, f64, f64, f64), color: Color) {
         paint(self.context, color, 1.0);
-        let _ = self.context.stroke();
+        drawings::hollow(self.context, place);
     }
 
     /// One pixel tall.

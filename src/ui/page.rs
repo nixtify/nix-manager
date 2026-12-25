@@ -9,8 +9,8 @@ use std::{
 use gtk::prelude::*;
 
 use super::{
-    App, activity, bar::Bar, filled::Filled, generations, overview, performance::Performance, programs,
-    settings, spot, storage, system, updates::Updates,
+    App, activity, bar::Bar, filled::Filled, generations, overview::Overview, performance::Performance,
+    programs, settings, spot, storage, system, updates::Updates,
 };
 use crate::config::WindowMode;
 
@@ -81,17 +81,21 @@ impl Page {
         }
     }
 
-    /// These two never have anything to do, and use the room. In the side panel the bar is there on every page, because
-    /// it is the place for the job.
-    fn has_bar(self) -> bool {
-        !matches!(self, Self::Overview | Self::Settings)
+    /// The Overview and the settings never have anything to do, and use the room. In the side panel the bar is also the
+    /// place for the job, but the Overview has a module for that.
+    fn has_bar(self, is_panel: bool) -> bool {
+        match self {
+            Self::Overview => false,
+            Self::Settings => is_panel,
+            _ => true,
+        }
     }
 
     fn build(self, app: &Rc<App>) -> Rc<dyn Living> {
         let fill = match self {
+            Self::Overview => return Rc::new(Overview::new(app)),
             Self::Updates => return Rc::new(Updates::new(app)),
             Self::Performance => return Performance::new(app),
-            Self::Overview => overview::fill,
             Self::Generations => generations::fill,
             Self::Storage => storage::fill,
             Self::Programs => programs::fill,
@@ -308,7 +312,7 @@ impl App {
             _ => living.bar(),
         };
         if let Some(view) = &*self.view.borrow() {
-            view.dock.widget.set_visible(is_panel || self.page.get().has_bar());
+            view.dock.widget.set_visible(self.page.get().has_bar(is_panel));
             view.dock.show(bar);
         }
     }

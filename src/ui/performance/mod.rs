@@ -199,7 +199,7 @@ impl Performance {
 
     /// Makes a pane large, or small again if it is.
     fn grow(&self, letter: char) {
-        self.choose(|choice| choice.enlarge(Some(letter).filter(|_| choice.large != Some(letter))));
+        self.choose(|choice| choice.enlarge((choice.large != Some(letter)).then_some(letter)));
     }
 
     fn act(&self, act: Act) {

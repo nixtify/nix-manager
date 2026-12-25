@@ -171,7 +171,7 @@ pub struct Strip {
 
 impl Strip {
     pub fn new(turns: [impl Fn() + 'static; 2]) -> Self {
-        let widget = line(style::GAP as f32);
+        let widget = line(style::GAP);
         widget.add_css_class("strip");
         widget.set_homogeneous(true);
         let mut turns = turns.into_iter();

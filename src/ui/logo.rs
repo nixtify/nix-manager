@@ -162,15 +162,24 @@ mod imp {
     }
 
     impl WidgetImpl for Logo {
-        fn measure(&self, orientation: gtk::Orientation, _: i32) -> (i32, i32, i32, i32) {
+        fn request_mode(&self) -> gtk::SizeRequestMode {
+            gtk::SizeRequestMode::HeightForWidth
+        }
+
+        /// It is drawn as large as its place. In the side panel there are 130 beside the facts.
+        fn measure(&self, orientation: gtk::Orientation, width: i32) -> (i32, i32, i32, i32) {
             if self.emblem.get().is_some() {
                 // A sample is as large as its place.
                 return (1, 1, -1, -1);
             }
-            // It is drawn as large as its place. In a narrow window there are 160 beside the facts.
-            let (least, wanted) =
-                if orientation == gtk::Orientation::Horizontal { (150.0, 300.0) } else { (180.0, 280.0) };
-            (px(least), px(wanted), -1, -1)
+            let least = px(120.0);
+            let wanted = match orientation {
+                gtk::Orientation::Horizontal => px(300.0),
+                _ if width < 0 => px(280.0),
+                // More would stay empty.
+                _ => px(280.0).min((f64::from(width) * REACH.1 / REACH.0).ceil() as i32).max(least),
+            };
+            (least, wanted, -1, -1)
         }
 
         fn snapshot(&self, snapshot: &gtk::Snapshot) {

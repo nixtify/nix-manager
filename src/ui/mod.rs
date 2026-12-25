@@ -183,7 +183,7 @@ pub struct App {
     search: OnceCell<programs::Search>,
     /// What the computer does, for as long as somebody looks.
     performance: Rc<performance::Feed>,
-    overview: RefCell<Option<Rc<overview::Scene>>>,
+    overview: overview::Known,
     page: Cell<Page>,
     monitors: RefCell<Vec<gio::FileMonitor>>,
     reload_pending: Cell<bool>,
@@ -356,7 +356,7 @@ impl App {
             presented: Cell::default(),
             search: OnceCell::new(),
             performance: Rc::default(),
-            overview: RefCell::default(),
+            overview: overview::Known::default(),
             page: Cell::new(Page::ALL[0]),
             monitors: RefCell::default(),
             reload_pending: Cell::new(false),
