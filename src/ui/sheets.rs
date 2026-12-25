@@ -1,14 +1,85 @@
 //! Small panels on top of the page, for questions and short forms.
 
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
-use gtk::prelude::*;
+use gtk::{gdk, glib, prelude::*};
 
 use super::{
     App,
     widgets::{background, button, clear, column, label, line, paragraph, px, spinner, text_button},
 };
 use crate::engine::splash;
+
+struct Sheet {
+    layer: gtk::Overlay,
+    /// What had the focus before, so that the keyboard goes on from there afterwards.
+    before: Option<gtk::Widget>,
+}
+
+/// The sheets that are open in a window, the topmost last.
+#[derive(Default)]
+pub struct Sheets(RefCell<Vec<Sheet>>);
+
+impl App {
+    /// Shows something on top of the panel.
+    pub(super) fn open_sheet(self: &Rc<Self>, content: &impl IsA<gtk::Widget>, width: f32) {
+        let view = self.view.borrow();
+        let Some(view) = &*view else { return };
+        let layer = gtk::Overlay::new();
+        let scrim = gtk::Box::builder().css_classes(["scrim"]).build();
+        let click = gtk::GestureClick::new();
+        let app = Rc::clone(self);
+        click.connect_released(move |_, _, _, _| {
+            app.close_sheet();
+        });
+        scrim.add_controller(click);
+        layer.set_child(Some(&scrim));
+        // Asked on every layout, so that a sheet never gets wider than wanted or larger than the panel, whatever is
+        // in it. Long text would otherwise pull it apart.
+        layer.connect_get_child_position(glib::clone!(
+            #[weak(rename_to = panel)]
+            view.panel,
+            #[upgrade_or]
+            None,
+            move |layer, content| {
+                let edge = px(32.0);
+                let (least, ..) = content.measure(gtk::Orientation::Horizontal, -1);
+                let width = px(width).min(panel.width() - edge).max(least);
+                let (least, wanted, ..) = content.measure(gtk::Orientation::Vertical, width);
+                let height = wanted.min(panel.height() - edge).max(least);
+                let (x, y) = ((layer.width() - width) / 2, (layer.height() - height) / 2);
+                Some(gdk::Rectangle::new(x, y, width, height))
+            }
+        ));
+        layer.add_overlay(content);
+        layer.set_measure_overlay(content, false);
+        let before = gtk::prelude::GtkWindowExt::focus(&view.window);
+        view.overlay.add_overlay(&layer);
+        // Tab stays inside the sheet.
+        view.panel.set_can_focus(false);
+        content.child_focus(gtk::DirectionType::TabForward);
+        view.sheets.0.borrow_mut().push(Sheet { layer, before });
+    }
+
+    pub(super) fn has_sheet(&self) -> bool {
+        self.view.borrow().as_ref().is_some_and(|view| !view.sheets.0.borrow().is_empty())
+    }
+
+    /// Closes the topmost sheet and says whether there was one.
+    pub(super) fn close_sheet(&self) -> bool {
+        let view = self.view.borrow();
+        let Some(view) = &*view else { return false };
+        let sheet = view.sheets.0.borrow_mut().pop();
+        if let Some(sheet) = &sheet {
+            view.overlay.remove_overlay(&sheet.layer);
+            view.panel.set_can_focus(view.sheets.0.borrow().is_empty());
+            if let Some(before) = &sheet.before {
+                before.grab_focus();
+            }
+        }
+        sheet.is_some()
+    }
+}
 
 /// An empty sheet. Fill it and pass it to `App::open_sheet` together with its width.
 pub fn sheet(title: &str) -> gtk::Box {

@@ -1,0 +1,261 @@
+//! The bar below the pages. It has the same height everywhere and stays the same widget, while each page says with a
+//! `Bar` what stands in it.
+
+use std::{cell::RefCell, rc::Rc};
+
+use gtk::{Align, prelude::*};
+
+use super::{
+    style,
+    widgets::{clear, column, icon, label, leave, line, px, set_class, set_text},
+};
+
+/// What stands in the bar: on the left what it is about, on the right what can be done.
+#[derive(Clone, Default)]
+pub struct Bar {
+    title: String,
+    detail: String,
+    between: Option<gtk::Widget>,
+    actions: Vec<Action>,
+    part: Option<f64>,
+}
+
+/// One button in the bar.
+#[derive(Clone)]
+pub struct Action {
+    symbol: &'static str,
+    text: String,
+    short: String,
+    hint: String,
+    kind: Kind,
+    is_ready: bool,
+    run: Rc<dyn Fn()>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Plain,
+    Quiet,
+    Best,
+}
+
+impl Bar {
+    pub fn new(title: impl Into<String>, detail: impl Into<String>) -> Self {
+        Self { title: title.into(), detail: detail.into(), ..Self::default() }
+    }
+
+    /// Something of the page itself between the words and the buttons. It stays for as long as it is the same widget.
+    pub fn with(self, widget: &impl IsA<gtk::Widget>) -> Self {
+        Self { between: Some(widget.clone().upcast()), ..self }
+    }
+
+    /// How far something is, as a thin line along the upper edge.
+    pub fn part(self, part: f64) -> Self {
+        Self { part: Some(part), ..self }
+    }
+
+    /// Adds a button. The best one comes last.
+    pub fn action(mut self, action: Action) -> Self {
+        self.actions.push(action);
+        self
+    }
+
+    /// Whether somebody would see the same.
+    fn looks_like(&self, other: &Self) -> bool {
+        let words = |bar: &Self| (bar.title.clone(), bar.detail.clone(), bar.between.clone());
+        let actions = |bar: &Self| bar.actions.len();
+        words(self) == words(other)
+            && actions(self) == actions(other)
+            && self.actions.iter().zip(&other.actions).all(|(one, other)| one.looks() == other.looks())
+    }
+}
+
+impl Action {
+    /// Without a symbol, the button has only its text.
+    pub fn new(symbol: &'static str, text: impl Into<String>, run: impl Fn() + 'static) -> Self {
+        let text = text.into();
+        Self {
+            symbol,
+            short: text.clone(),
+            text,
+            hint: String::new(),
+            kind: Kind::Plain,
+            is_ready: true,
+            run: Rc::new(run),
+        }
+    }
+
+    /// The one thing that most people come for. A page has at most one of these.
+    pub fn best(self) -> Self {
+        Self { kind: Kind::Best, ..self }
+    }
+
+    /// Something that is good to have and should not ask for attention.
+    pub fn quiet(self) -> Self {
+        Self { kind: Kind::Quiet, ..self }
+    }
+
+    /// Whether it can be used right now.
+    pub fn ready(self, is_ready: bool) -> Self {
+        Self { is_ready, ..self }
+    }
+
+    /// What it says in a window without room for all of the words.
+    pub fn short(self, text: impl Into<String>) -> Self {
+        Self { short: text.into(), ..self }
+    }
+
+    pub fn hint(self, text: impl Into<String>) -> Self {
+        Self { hint: text.into(), ..self }
+    }
+
+    fn looks(&self) -> (&str, &str, &str, &str, Kind, bool) {
+        (self.symbol, &self.text, &self.short, &self.hint, self.kind, self.is_ready)
+    }
+}
+
+/// A button that can become another one without going away.
+struct Button {
+    widget: gtk::Button,
+    symbol: gtk::Box,
+    text: gtk::Label,
+    shows: RefCell<Action>,
+}
+
+impl Button {
+    fn new() -> Rc<Self> {
+        let (content, symbol, text) = (line(8.0), line(0.0), gtk::Label::new(None));
+        content.set_halign(Align::Center);
+        content.append(&symbol);
+        content.append(&text);
+        let widget = gtk::Button::builder().child(&content).valign(Align::Center).build();
+        let shows = RefCell::new(Action::new("", "", || {}));
+        let button = Rc::new(Self { widget, symbol, text, shows });
+        let pressed = Rc::downgrade(&button);
+        button.widget.connect_clicked(move |_| {
+            // Taken out first, because an action may lead to another bar.
+            let run = pressed.upgrade().map(|button| Rc::clone(&button.shows.borrow().run));
+            if let Some(run) = run {
+                run();
+            }
+        });
+        button
+    }
+
+    fn show(&self, action: &Action) {
+        let before = self.shows.replace(action.clone());
+        if before.symbol != action.symbol {
+            clear(&self.symbol);
+            self.symbol.append(&icon(action.symbol));
+        }
+        self.widget.set_tooltip_text((!action.hint.is_empty()).then_some(&action.hint));
+        set_class(&self.widget, "primary", action.kind == Kind::Best);
+        set_class(&self.widget, "ghost", action.kind == Kind::Quiet);
+        self.widget.set_sensitive(action.is_ready);
+        self.widget.set_visible(true);
+    }
+
+    fn set_short(&self, is_short: bool) {
+        let shows = self.shows.borrow();
+        set_text(&self.text, if is_short { &shows.short } else { &shows.text });
+        self.symbol.set_visible(!shows.symbol.is_empty() && !is_short);
+        set_class(&self.widget, "tight", is_short);
+    }
+}
+
+/// The widget that shows a `Bar`.
+pub struct Dock {
+    pub widget: gtk::Overlay,
+    row: gtk::Box,
+    /// What the window itself has in front of the words of a page.
+    front: gtk::Widget,
+    part: gtk::ProgressBar,
+    title: gtk::Label,
+    detail: gtk::Label,
+    between: gtk::Box,
+    place: gtk::Box,
+    /// The last one of a page comes first, so that the best stays the same button.
+    buttons: RefCell<Vec<Rc<Button>>>,
+    shows: RefCell<Bar>,
+}
+
+impl Dock {
+    pub fn new(front: &impl IsA<gtk::Widget>) -> Self {
+        let row = line(10.0);
+        row.add_css_class("dock");
+        let (words, between, place) = (column(0.0), line(0.0), line(10.0));
+        let (title, detail) = (label("", &["heading"]), label("", &["caption"]));
+        words.set_hexpand(true);
+        words.set_valign(Align::Center);
+        words.append(&title);
+        words.append(&detail);
+        let front: gtk::Widget = front.clone().upcast();
+        row.append(&front);
+        for part in [&words, &between, &place] {
+            row.append(part);
+        }
+        between.set_visible(false);
+        let part =
+            gtk::ProgressBar::builder().css_classes(["edge"]).valign(Align::Start).visible(false).build();
+        let widget = gtk::Overlay::builder().child(&row).build();
+        widget.add_overlay(&part);
+        let (buttons, shows) = (RefCell::default(), RefCell::default());
+        Self { widget, row, front, part, title, detail, between, place, buttons, shows }
+    }
+
+    /// Changes only what is different.
+    pub fn show(&self, bar: Bar) {
+        let before = self.shows.replace(bar);
+        let bar = self.shows.borrow();
+        self.part.set_visible(bar.part.is_some());
+        self.part.set_fraction(bar.part.unwrap_or_default().max(0.01));
+        if before.looks_like(&bar) {
+            for (button, action) in self.buttons.borrow().iter().zip(bar.actions.iter().rev()) {
+                button.shows.replace(action.clone());
+            }
+            return;
+        }
+        set_text(&self.title, &bar.title);
+        set_text(&self.detail, &bar.detail);
+        self.detail.set_visible(!bar.detail.is_empty());
+        if before.between != bar.between {
+            clear(&self.between);
+            if let Some(widget) = &bar.between {
+                leave(widget);
+                self.between.append(widget);
+            }
+            self.between.set_visible(bar.between.is_some());
+        }
+        let mut buttons = self.buttons.borrow_mut();
+        while buttons.len() < bar.actions.len() {
+            let button = Button::new();
+            self.place.prepend(&button.widget);
+            buttons.push(button);
+        }
+        for (at, button) in buttons.iter().enumerate() {
+            match bar.actions.iter().rev().nth(at) {
+                Some(action) => button.show(action),
+                None => button.widget.set_visible(false),
+            }
+        }
+        drop(buttons);
+        self.fit();
+    }
+
+    /// Buttons lose their symbols and some of their words before the text on the left has too little room. This has to
+    /// be asked again whenever the window has another width.
+    pub fn fit(&self) {
+        let buttons = self.buttons.borrow();
+        let buttons = || buttons.iter().filter(|button| button.widget.is_visible());
+        buttons().for_each(|button| button.set_short(false));
+        let wanted = |widget: &gtk::Widget| widget.measure(gtk::Orientation::Horizontal, -1).1;
+        let words = wanted(self.title.upcast_ref()).max(wanted(self.detail.upcast_ref()));
+        let others = [&self.front, self.between.upcast_ref(), self.place.upcast_ref()];
+        let others = others.into_iter().filter(|part| part.is_visible());
+        let others: i32 = others.map(|part| wanted(part) + self.row.spacing()).sum();
+        let width = self.row.width();
+        if width > 0 && others + words.min(px(style::WORDS)) > width {
+            buttons().for_each(|button| button.set_short(true));
+        }
+    }
+}

@@ -16,6 +16,9 @@ use super::{
 
 /// One arrangement. Every module has a letter, and takes the rectangle that its letters fill. All columns are equally
 /// wide, rows are as tall as what is in them.
+///
+/// A capital letter is the same module, but there it takes the room that is left, and gets by with its least height.
+/// At a `*` only one of all the modules that have no place of their own is seen, see `choose`.
 pub struct Plan {
     /// The least width of the grid that this is for, at 100%. The first plan that fits is used, so the widest comes
     /// first and the last one starts at 0.
@@ -31,7 +34,7 @@ struct Part {
 }
 
 /// Where a part is: columns and rows.
-type Place = (Range<usize>, Range<usize>);
+pub type Place = (Range<usize>, Range<usize>);
 
 mod imp {
     use super::*;
@@ -105,6 +108,8 @@ mod imp {
         pub(super) plans: Cell<&'static [Plan]>,
         pub(super) gap: Cell<f32>,
         pub(super) parts: RefCell<Vec<Part>>,
+        /// The one that is seen at the `*`.
+        pub(super) chosen: Cell<Option<char>>,
         /// Seconds since the parts began to arrive.
         pub(super) passed: Cell<f64>,
         pub(super) arrives: Cell<bool>,
@@ -241,6 +246,13 @@ impl Mosaic {
         }
     }
 
+    /// Says which module is seen where a map has a `*`.
+    pub fn choose(&self, letter: char) {
+        if self.imp().chosen.replace(Some(letter)) != Some(letter) {
+            self.queue_resize();
+        }
+    }
+
     /// Lets all modules come in from below, one after another. Unlike `motion::rise`, this moves only the picture:
     /// the page keeps its size, and nothing beside a module has to make room for it.
     pub fn arrive(&self) {
@@ -302,7 +314,13 @@ impl Mosaic {
     fn visible<T>(&self, map: &[&str], mut with: impl FnMut(&Part, Place) -> T) -> Vec<T> {
         let parts = self.imp().parts.borrow();
         let shown = parts.iter().filter(|part| part.widget.is_visible());
-        shown.filter_map(|part| Some(with(part, place(map, part.letter)?))).collect()
+        shown.filter_map(|part| Some(with(part, self.place(map, part.letter)?))).collect()
+    }
+
+    /// The rectangle of a letter, which for the chosen one can be that of the `*`.
+    fn place(&self, map: &[&str], letter: char) -> Option<Place> {
+        let is_chosen = self.imp().chosen.get() == Some(letter);
+        place(map, letter).or_else(|| place(map, '*').filter(|_| is_chosen))
     }
 
     fn least_width(&self) -> i32 {
@@ -327,6 +345,9 @@ impl Mosaic {
         let mut tall = self.visible(map, |part, (columns, rows)| {
             let (_, wide) = self.side(&columns, count, width);
             let (least, wanted, ..) = part.widget.measure(Orientation::Vertical, wide);
+            if takes_rest(map, part.letter) {
+                return (rows, least, least, true);
+            }
             (rows, least, wanted, part.widget.compute_expand(Orientation::Vertical))
         });
         // Parts with one row say how tall it is. Those with several only add what is still missing.
@@ -370,7 +391,7 @@ impl Mosaic {
         let far = f64::from(pxf(48.0));
         // A map can leave something out.
         for part in &*self.imp().parts.borrow() {
-            part.widget.set_child_visible(place(map, part.letter).is_some());
+            part.widget.set_child_visible(self.place(map, part.letter).is_some());
         }
         self.visible(map, |part, (columns, rows)| {
             let (x, wide) = self.side(&columns, count, width);
@@ -393,15 +414,22 @@ impl Mosaic {
     }
 }
 
-/// The rectangle of a letter.
-fn place(map: &[&str], letter: char) -> Option<Place> {
+/// Whether a letter is a capital one here, or has no place but that of the `*`.
+fn takes_rest(map: &[&str], letter: char) -> bool {
+    let capital = letter.to_ascii_uppercase();
+    capital != letter && map.iter().any(|row| row.contains(capital)) || place(map, letter).is_none()
+}
+
+/// The rectangle of a letter, small or capital.
+pub fn place(map: &[&str], letter: char) -> Option<Place> {
+    let is_it = |other: char| other.eq_ignore_ascii_case(&letter);
     let range = |found: &mut dyn Iterator<Item = usize>| {
         found.fold(None, |range: Option<Range<usize>>, at| {
             Some(range.map_or(at..at + 1, |range| range.start.min(at)..range.end.max(at + 1)))
         })
     };
-    let rows = range(&mut (0..map.len()).filter(|row| map[*row].contains(letter)))?;
-    let columns = range(&mut map[rows.start].match_indices(letter).map(|(at, _)| at))?;
+    let rows = range(&mut (0..map.len()).filter(|row| map[*row].contains(is_it)))?;
+    let columns = range(&mut map[rows.start].match_indices(is_it).map(|(at, _)| at))?;
     Some((columns, rows))
 }
 
@@ -444,6 +472,17 @@ mod tests {
         assert_eq!(place(&map, 'b'), Some((3..4, 0..2)));
         assert_eq!(place(&map, 'd'), Some((2..4, 2..3)));
         assert_eq!(place(&map, 'x'), None);
+    }
+
+    #[test]
+    fn capital_letters_take_the_rest() {
+        let map = ["SSPP", "ccPP"];
+        assert_eq!(place(&map, 's'), Some((0..2, 0..1)));
+        assert_eq!(place(&map, 'p'), Some((2..4, 0..2)));
+        assert_eq!(['s', 'c', 'p'].map(|letter| takes_rest(&map, letter)), [true, false, true]);
+        // Whatever is seen at the star has it for itself.
+        let map = ["=", "*"];
+        assert_eq!(['=', 's'].map(|letter| takes_rest(&map, letter)), [false, true]);
     }
 
     #[test]

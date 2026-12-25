@@ -118,6 +118,20 @@ pub fn date(time: i64) -> String {
     glib::DateTime::from_unix_local(time).and_then(format).map(|text| text.to_string()).unwrap_or_default()
 }
 
+/// "Today, 14:05", for something that happened a short while ago.
+pub fn moment(time: i64) -> String {
+    let (Ok(then), Ok(today)) = (glib::DateTime::from_unix_local(time), glib::DateTime::now_local()) else {
+        return String::new();
+    };
+    let is_on = |day: Option<glib::DateTime>| day.is_some_and(|day| day.ymd() == then.ymd());
+    let day = match () {
+        () if is_on(Some(today.clone())) => "Today",
+        () if is_on(today.add_days(-1).ok()) => "Yesterday",
+        () => "%-d %b",
+    };
+    then.format(&format!("{day}, %H:%M")).map(|text| text.to_string()).unwrap_or_default()
+}
+
 /// "16 Dec, 14:05", or only "16 Dec", for places with little room.
 pub fn short_date(time: i64, has_time: bool) -> String {
     let format = |date: glib::DateTime| date.format(if has_time { "%-d %b, %H:%M" } else { "%-d %b" });
@@ -171,6 +185,12 @@ mod tests {
         assert_eq!((rate(12.0), rate(1_200_000.0)), ("0 kB/s".into(), "1.2 MB/s".into()));
         assert_eq!((growth(0), growth(-2_000_000)), (String::new(), "−2.0 MB".into()));
         assert_eq!(release("27.05.20261216.23bf328"), "27.05");
+    }
+
+    #[test]
+    fn moments_have_a_day() {
+        assert!(moment(now()).starts_with("Today, "));
+        assert!(!moment(0).contains("day"));
     }
 
     #[test]

@@ -5,14 +5,18 @@ use std::{rc::Rc, time::Duration};
 use gtk::prelude::*;
 
 use super::{
-    App, Page, diff,
+    App,
+    bar::{Action, Bar},
+    diff,
     jobs::Finished,
-    motion, sheets,
+    motion,
+    page::Page,
+    sheets,
     stage::Stage,
     system,
     widgets::{
-        Section, badge, button, card, clear, column, describe, dock, empty, icon, label, line, paragraph, px,
-        scrolled, split, text_button, titled,
+        Section, badge, card, clear, column, describe, empty, icon, label, line, paragraph, px, scrolled,
+        set_text, split, titled,
     },
     words,
 };
@@ -30,13 +34,11 @@ const SIDE: f32 = 330.0;
 /// What changes on the page while a job runs. Everything else stays.
 pub struct Parts {
     stage: Stage,
-    player: gtk::Box,
-    /// Which step it is.
-    step: gtk::Label,
+    /// What a music player has below the lyrics: how far it is.
+    gauge: gtk::Box,
     time: gtk::Label,
     bar: gtk::ProgressBar,
     part: gtk::Label,
-    stop: gtk::Button,
 }
 
 pub fn fill(app: &Rc<App>, content: &gtk::Box) {
@@ -67,39 +69,29 @@ fn running(app: &Rc<App>, content: &gtk::Box) {
     let new = old.unwrap_or_else(|| {
         clear(content);
         let time: Duration = job.live.lock().steps.iter().filter_map(Step::time).sum();
-        let new = Parts::new(app, &job.title, Stage::new(&job.live, time < Duration::from_secs(1)));
+        let new = Parts::new(Stage::new(&job.live, time < Duration::from_secs(1)));
         content.append(&new.stage.frame);
         new
     });
-    app.dock(&new.player);
     parts.replace(new);
 }
 
 impl Parts {
-    /// Below the lyrics there is what a music player has there: how far it is, what it is, and a button to stop.
-    fn new(app: &Rc<App>, title: &str, stage: Stage) -> Self {
-        let player = column(8.0);
-        let row = line(14.0);
+    fn new(stage: Stage) -> Self {
+        let gauge = line(14.0);
         let [time, part] = [0.0, 1.0].map(|side| {
             let label = label("", &["mono", "quiet"]);
             label.set_xalign(side);
             label
         });
+        time.set_width_chars(6);
         part.set_width_chars(5);
         let bar = gtk::ProgressBar::builder().hexpand(true).valign(gtk::Align::Center).build();
         describe(&bar, "How much of the whole job is done");
-        row.append(&time);
-        row.append(&bar);
-        row.append(&part);
-        player.append(&row);
-        let words = dock(title, " ");
-        let step =
-            words.first_child().and_then(|words| words.last_child()).and_downcast().unwrap_or_default();
-        let stopping = Rc::clone(app);
-        let stop = button("stop", "Stop", &[], move || stopping.stop());
-        words.append(&stop);
-        player.append(&words);
-        Self { stage, player, step, time, bar, part, stop }
+        for part in [time.upcast_ref::<gtk::Widget>(), bar.upcast_ref(), part.upcast_ref()] {
+            gauge.append(part);
+        }
+        Self { stage, gauge, time, bar, part }
     }
 }
 
@@ -124,7 +116,8 @@ pub fn sentence(state: &State) -> String {
     state.now.clone()
 }
 
-/// Brings the page in line with the job. Runs many times in a second, so it only touches what is different.
+/// Brings the page and its bar in line with the job. Runs many times in a second, so it only touches what is
+/// different.
 pub fn update(app: &Rc<App>) {
     let job = app.job.borrow();
     let Some(job) = &*job else { return };
@@ -142,7 +135,6 @@ pub fn update(app: &Rc<App>) {
         return;
     }
     let end = job.end.borrow();
-    parts.stop.set_sensitive(!job.cancel.is_cancelled() && !state.is_critical && end.is_none());
     let all = state.steps.len();
     let at = state.steps.iter().position(|step| step.state == StepState::Active).unwrap_or(all.max(1) - 1);
     let step = match all {
@@ -150,17 +142,18 @@ pub fn update(app: &Rc<App>) {
         1 => state.now.clone(),
         _ => format!("Step {} of {all}", at + 1),
     };
-    for (label, text) in [
-        (&parts.step, step),
-        (&parts.time, duration(state.steps.iter().filter_map(Step::time).sum())),
-        (&parts.part, format!("{} %", (state.progress() * 100.0).floor())),
-    ] {
-        if label.text() != text {
-            label.set_label(&text);
-        }
-    }
+    set_text(&parts.time, &duration(state.steps.iter().filter_map(Step::time).sum()));
+    set_text(&parts.part, &format!("{} %", (state.progress() * 100.0).floor()));
     // GTK draws an empty bar much too high.
     parts.bar.set_fraction(state.progress().max(0.01));
+    let is_narrow = super::narrow();
+    parts.time.set_visible(!is_narrow);
+    parts.bar.set_visible(!is_narrow);
+    let stopping = Rc::clone(app);
+    let stop = Action::new("stop", "Stop", move || stopping.stop());
+    let can_stop = !job.cancel.is_cancelled() && !state.is_critical && end.is_none();
+    let bar = Bar::new(&job.title, step).with(&parts.gauge).action(stop.ready(can_stop));
+    app.dock(if is_narrow { bar.part(state.progress()) } else { bar });
     parts.stage.show(&state);
     drop(state);
     if let Some(end) = &*end {
@@ -233,21 +226,19 @@ fn failed(app: &Rc<App>, content: &gtk::Box, finished: &Finished) {
     content.append(&stage.frame);
 
     let where_it_broke = if name.is_empty() { String::new() } else { format!("Stopped at “{name}”") };
-    let bar = dock(title, &where_it_broke);
     let (closing, page) = (Rc::clone(app), *from);
-    bar.append(&text_button("Close", &["ghost"], move || dismiss(&closing, page)));
-    let can_try = *task != Task::Unknown;
+    let bar = Bar::new(title, where_it_broke)
+        .action(Action::new("", "Close", move || dismiss(&closing, page)).quiet());
     let copying = Rc::clone(app);
-    let classes: &[&str] = if can_try { &[] } else { &["primary"] };
-    bar.append(&button("copy", "Copy", classes, move || copying.copy_report()));
-    if can_try {
-        let (trying, task) = (Rc::clone(app), task.clone());
-        let again = button("refresh", "Try again", &["primary"], move || trying.again(task.clone()));
-        // A moment after the start, the program does not know yet what there is to try.
-        again.set_sensitive(app.data.borrow().is_loaded);
-        bar.append(&again);
+    let copy = Action::new("copy", "Copy", move || copying.copy_report());
+    if *task == Task::Unknown {
+        app.dock(bar.action(copy.best()));
+        return;
     }
-    app.dock(&bar);
+    let (trying, task) = (Rc::clone(app), task.clone());
+    let again = Action::new("refresh", "Try again", move || trying.again(task.clone()));
+    // A moment after the start, the program does not know yet what there is to try.
+    app.dock(bar.action(copy).action(again.best().ready(app.data.borrow().is_loaded)));
 }
 
 /// The new system is built. This says what it brings, before anything happens.
@@ -330,7 +321,7 @@ fn review(app: &Rc<App>, content: &gtk::Box, prepared: &Prepared) {
         motion::rise(&side, 1);
         motion::rise(&list, 3);
     }
-    app.dock(&answers(app, prepared, is_current));
+    app.dock(answers(app, prepared, is_current));
 }
 
 /// How many packages are different, and what that means for the disk.
@@ -367,55 +358,49 @@ fn brings(side: &gtk::Box, prepared: &Prepared) {
     side.append(&titled("What it brings", None, &inside));
 }
 
-fn answers(app: &Rc<App>, prepared: &Prepared, is_current: bool) -> gtk::Box {
+fn answers(app: &Rc<App>, prepared: &Prepared, is_current: bool) -> Bar {
     let built = format!("Built {}", words::ago(prepared.created));
-    let bar = match () {
-        () if !is_current => dock("Out of date", &built),
-        () if prepared.is_same => dock(&built, ""),
-        () if prepared.needs_restart => dock("Complete after a restart", &built),
-        () => dock(&built, "Nothing has changed yet"),
+    let mut bar = match () {
+        () if !is_current => Bar::new("Out of date", built),
+        () if prepared.is_same => Bar::new(built, ""),
+        () if prepared.needs_restart => Bar::new("Complete after a restart", built),
+        () => Bar::new(built, "Nothing has changed yet"),
     };
     let is_empty = prepared.is_same && prepared.sources().is_empty();
     if !is_empty {
         let asking = Rc::clone(app);
-        bar.append(&text_button("Discard", &["ghost"], move || {
+        let discard = Action::new("", "Discard", move || {
             let discarding = Rc::clone(&asking);
             let text = "Your system stays as it is. You can build it again at any time.";
             sheets::confirm(&asking, "Discard the new system?", text, "Discard", move || {
                 discarding.discard()
             });
-        }));
+        });
+        bar = bar.action(discard.quiet());
     }
     if !is_current {
         let (updates, switches) = (app.chosen_updates(), prepared.switches.clone());
         let building = Rc::clone(app);
-        bar.append(&button("refresh", "Build again", &["primary"], move || {
-            building.prepare(updates.clone(), switches.clone(), Vec::new());
-        }));
-    } else if prepared.is_same {
+        let build = move || building.prepare(updates.clone(), switches.clone(), Vec::new());
+        return bar.action(Action::new("refresh", "Build again", build).best());
+    }
+    if prepared.is_same {
         let keeping = Rc::clone(app);
         let text = if is_empty { "Done" } else { "Keep the new sources" };
-        bar.append(&button("check", text, &["primary"], move || keeping.keep()));
-    } else {
-        let later = if super::narrow() { "After restart" } else { "Use after restart" };
-        // The best one comes last.
-        for is_best in [false, true] {
-            let now = is_best != prepared.needs_restart;
-            let (symbol, text) = if now { ("play", "Switch now") } else { ("power", later) };
-            let classes: &[&str] = if is_best { &["primary"] } else { &[] };
-            let (switching, wanted) = (Rc::clone(app), prepared.clone());
-            let switch = move || switching.activate(wanted.clone(), now);
-            // Three buttons only fit into a narrow window without their symbols.
-            bar.append(&if super::narrow() {
-                let button = text_button(text, classes, switch);
-                button.add_css_class("tight");
-                button
-            } else {
-                button(symbol, text, classes, switch)
-            });
-        }
+        return bar.action(Action::new("check", text, move || keeping.keep()).best());
     }
-    bar
+    let switch = |now: bool| {
+        let (switching, wanted) = (Rc::clone(app), prepared.clone());
+        let run = move || switching.activate(wanted.clone(), now);
+        if now {
+            Action::new("play", "Switch now", run)
+        } else {
+            Action::new("power", "Use after restart", run).short("After restart")
+        }
+    };
+    // The best one comes last.
+    let now_is_best = !prepared.needs_restart;
+    bar.action(switch(!now_is_best)).action(switch(now_is_best).best())
 }
 
 pub fn figure(number: &str, name: &str) -> gtk::Box {

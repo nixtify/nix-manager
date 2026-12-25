@@ -10,9 +10,12 @@ use std::{
 use gtk::{Align, glib, prelude::*};
 
 use super::{
-    App, Page, sheets,
+    App,
+    bar::{Action, Bar},
+    page::Page,
+    sheets,
     widgets::{
-        Section, background, badge, button, clear, column, dock, empty, icon_button, label, line, paragraph,
+        Section, background, badge, button, clear, column, empty, icon_button, label, leave, line, paragraph,
         spinner, text_button,
     },
     words,
@@ -164,8 +167,8 @@ pub fn fill(app: &Rc<App>, content: &gtk::Box) {
     // The field stays where it is, and only what is below it is written anew.
     if search.entry.parent().is_none_or(|parent| parent != *content) {
         clear(content);
-        search.entry.unparent_from_box();
-        search.results.unparent_from_box();
+        leave(&search.entry);
+        leave(&search.results);
         let words = column(4.0);
         words.append(&paragraph("Programs", &["title"]));
         let text = "Installed for your user only. The configuration of the system stays as it is.";
@@ -185,26 +188,10 @@ fn news(app: &Rc<App>) {
         return;
     }
     let title = format!("{} can be updated", words::count(names.len(), "program"));
-    let row = dock(&title, &names.join(", "));
     let updating = Rc::clone(app);
-    let update =
-        button("download", "Update all", &["primary"], move || updating.update_programs(names.clone()));
-    update.set_sensitive(!app.is_working());
-    row.append(&update);
-    app.dock(&row);
-}
-
-/// A widget that lives longer than its page has to leave the old one first.
-trait Leave {
-    fn unparent_from_box(&self);
-}
-
-impl<T: IsA<gtk::Widget>> Leave for T {
-    fn unparent_from_box(&self) {
-        if let Some(parent) = self.parent().and_downcast::<gtk::Box>() {
-            parent.remove(self);
-        }
-    }
+    let detail = names.join(", ");
+    let update = Action::new("download", "Update all", move || updating.update_programs(names.clone()));
+    app.dock(Bar::new(title, detail).action(update.best().ready(!app.is_working())));
 }
 
 fn show_results(app: &Rc<App>) {

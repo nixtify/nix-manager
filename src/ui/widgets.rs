@@ -161,6 +161,31 @@ pub fn icon_button(symbol: &str, tooltip: &str, action: impl Fn() + 'static) -> 
     button
 }
 
+/// Writes a text only where it is another one, because GTK lays out everything around it again. Says whether it was.
+pub fn set_text(label: &gtk::Label, text: &str) -> bool {
+    let is_other = label.text() != text;
+    if is_other {
+        label.set_label(text);
+    }
+    is_other
+}
+
+pub fn set_class(widget: &impl IsA<gtk::Widget>, class: &str, is_set: bool) {
+    let widget: &gtk::Widget = widget.upcast_ref();
+    match (widget.has_css_class(class), is_set) {
+        (false, true) => widget.add_css_class(class),
+        (true, false) => widget.remove_css_class(class),
+        _ => {}
+    }
+}
+
+/// Something that lives longer than its place has to leave the old one first.
+pub fn leave(widget: &impl IsA<gtk::Widget>) {
+    if let Some(parent) = widget.parent().and_downcast::<gtk::Box>() {
+        parent.remove(widget);
+    }
+}
+
 pub fn card(spacing: f32) -> gtk::Box {
     let card = column(spacing);
     card.add_css_class("card");
@@ -234,7 +259,7 @@ pub fn titled(title: &str, aside: Option<&gtk::Widget>, card: &gtk::Box) -> gtk:
     section.upcast()
 }
 
-mod frame {
+pub mod frame {
     use gtk::{glib, graphene, prelude::*, subclass::prelude::*};
 
     /// The upper line of a card is somewhere in here, also on monitors with a scale like 1.12.
@@ -303,35 +328,39 @@ mod frame {
             if let Some(fill) = head.next_sibling() {
                 frame.snapshot_child(&fill, snapshot);
             }
-            let drawing = gtk::Snapshot::new();
-            frame.snapshot_child(&card, &drawing);
-            if let (Some(node), Some(bounds)) = (drawing.to_node(), card.compute_bounds(&*frame)) {
-                let draw = |x: f32, y: f32, width: f32, height: f32| {
-                    if width > 0.0 {
-                        snapshot.push_clip(&graphene::Rect::new(x, y, width, height));
-                        snapshot.append_node(&node);
-                        snapshot.pop();
-                    }
-                };
-                let line = bounds.y() + LINE;
-                let mut x = bounds.x();
-                let mut title = head.first_child();
-                while let Some(current) = title {
-                    let is_title = current.has_css_class("section") || current.has_css_class("aside");
-                    if is_title
-                        && current.is_visible()
-                        && let Some(gap) = current.compute_bounds(&*frame)
-                    {
-                        draw(x, bounds.y(), gap.x() - x, LINE);
-                        x = gap.x() + gap.width();
-                    }
-                    title = current.next_sibling();
-                }
-                draw(x, bounds.y(), bounds.x() + bounds.width() - x, LINE);
-                draw(bounds.x(), line, bounds.width(), bounds.height() - LINE);
-            }
+            let parts = std::iter::successors(head.first_child(), WidgetExt::next_sibling);
+            let titles = parts.filter(|part| part.has_css_class("section") || part.has_css_class("aside"));
+            draw(frame.upcast_ref(), &card, titles, snapshot);
             frame.snapshot_child(&head, snapshot);
         }
+    }
+
+    /// Draws a card without the part of its upper line that is behind these titles.
+    pub fn draw(
+        frame: &gtk::Widget,
+        card: &gtk::Widget,
+        titles: impl Iterator<Item = gtk::Widget>,
+        snapshot: &gtk::Snapshot,
+    ) {
+        let drawing = gtk::Snapshot::new();
+        frame.snapshot_child(card, &drawing);
+        let (Some(node), Some(bounds)) = (drawing.to_node(), card.compute_bounds(frame)) else { return };
+        let draw = |x: f32, y: f32, width: f32, height: f32| {
+            if width > 0.0 {
+                snapshot.push_clip(&graphene::Rect::new(x, y, width, height));
+                snapshot.append_node(&node);
+                snapshot.pop();
+            }
+        };
+        let mut x = bounds.x();
+        for title in titles.filter(|title| title.is_visible()) {
+            if let Some(gap) = title.compute_bounds(frame) {
+                draw(x, bounds.y(), gap.x() - x, LINE);
+                x = gap.x() + gap.width();
+            }
+        }
+        draw(x, bounds.y(), bounds.x() + bounds.width() - x, LINE);
+        draw(bounds.x(), bounds.y() + LINE, bounds.width(), bounds.height() - LINE);
     }
 }
 
@@ -507,116 +536,6 @@ pub fn split(narrow: &impl IsA<gtk::Widget>, wide: &impl IsA<gtk::Widget>, width
     grid.attach(wide, share, 0, 11 - share, 1);
     both.append(&grid);
     both
-}
-
-mod bar {
-    use gtk::{glib, prelude::*, subclass::prelude::*};
-
-    /// Words with buttons beside them, or below them where there is no room for both.
-    #[derive(Default)]
-    pub struct Bar;
-
-    #[glib::object_subclass]
-    impl ObjectSubclass for Bar {
-        const NAME: &'static str = "NixManagerBar";
-        type Type = super::Bar;
-        type ParentType = gtk::LayoutManager;
-    }
-
-    impl ObjectImpl for Bar {}
-
-    /// The words, and the buttons with the width that each of them wants.
-    fn parts(bar: &gtk::Widget) -> (Option<gtk::Widget>, Vec<(gtk::Widget, i32)>) {
-        let mut children = std::iter::successors(bar.first_child(), WidgetExt::next_sibling);
-        let words = children.next();
-        let wide = |child: gtk::Widget| {
-            let wide = child.measure(gtk::Orientation::Horizontal, -1).1;
-            (child, wide)
-        };
-        (words, children.filter(|child| child.should_layout()).map(wide).collect())
-    }
-
-    fn sum(buttons: &[(gtk::Widget, i32)]) -> i32 {
-        buttons.iter().map(|(_, wide)| wide + super::px(10.0)).sum()
-    }
-
-    /// Whether the words still have enough room beside the buttons.
-    fn is_beside(words: &gtk::Widget, buttons: &[(gtk::Widget, i32)], width: i32) -> bool {
-        let wanted = words.measure(gtk::Orientation::Horizontal, -1).1.min(super::px(190.0));
-        width < 0 || sum(buttons) + wanted <= width
-    }
-
-    impl LayoutManagerImpl for Bar {
-        fn request_mode(&self, _: &gtk::Widget) -> gtk::SizeRequestMode {
-            gtk::SizeRequestMode::HeightForWidth
-        }
-
-        fn measure(&self, bar: &gtk::Widget, way: gtk::Orientation, size: i32) -> (i32, i32, i32, i32) {
-            let (Some(words), buttons) = parts(bar) else { return (0, 0, -1, -1) };
-            let (least, wanted, ..) = words.measure(way, -1);
-            if way == gtk::Orientation::Horizontal {
-                return (least.max(super::px(120.0)), wanted + sum(&buttons), -1, -1);
-            }
-            let tall = buttons.iter().map(|(button, _)| button.measure(way, -1).1).max().unwrap_or(0);
-            let tall = if is_beside(&words, &buttons, size) || buttons.is_empty() {
-                wanted.max(tall)
-            } else {
-                wanted + super::px(10.0) + tall
-            };
-            (tall, tall, -1, -1)
-        }
-
-        fn allocate(&self, bar: &gtk::Widget, width: i32, height: i32, _: i32) {
-            let (Some(words), buttons) = parts(bar) else { return };
-            let place = |widget: &gtk::Widget, x: i32, y: i32, width: i32, height: i32| {
-                widget.size_allocate(&gtk::Allocation::new(x, y, width, height), -1);
-            };
-            let gap = super::px(10.0);
-            if is_beside(&words, &buttons, width) {
-                let all = sum(&buttons);
-                place(&words, 0, 0, width - all, height);
-                let mut x = width - all + gap;
-                for (button, wide) in &buttons {
-                    place(button, x, 0, *wide, height);
-                    x += wide + gap;
-                }
-                return;
-            }
-            let tall = words.measure(gtk::Orientation::Vertical, -1).1;
-            place(&words, 0, 0, width, tall);
-            // All of them together fill the row, each with a share that fits to its words.
-            let (count, all) = (buttons.len() as i32, sum(&buttons) - gap);
-            let (mut x, left) = (0, width - all);
-            for (at, (button, wide)) in buttons.iter().enumerate() {
-                let least = button.measure(gtk::Orientation::Horizontal, -1).0;
-                let is_last = at as i32 == count - 1;
-                let own = if is_last { width - x } else { wide + left / count };
-                place(button, x, tall + gap, own.max(least), height - tall - gap);
-                x += own.max(least) + gap;
-            }
-        }
-    }
-}
-
-gtk::glib::wrapper! {
-    pub struct Bar(ObjectSubclass<bar::Bar>)
-        @extends gtk::LayoutManager;
-}
-
-/// The bar below a page: on the left what it is about, on the right what can be done. The best comes last. Without
-/// enough room, the buttons go below the words.
-pub fn dock(title: &str, detail: &str) -> gtk::Box {
-    let row = line(0.0);
-    row.set_layout_manager(Some(gtk::glib::Object::new::<Bar>()));
-    let words = column(0.0);
-    words.set_hexpand(true);
-    words.set_valign(Align::Center);
-    words.append(&label(title, &["heading"]));
-    if !detail.is_empty() {
-        words.append(&label(detail, &["caption"]));
-    }
-    row.append(&words);
-    row
 }
 
 /// Small things in a row that goes on in the next line where there is no room.

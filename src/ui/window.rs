@@ -1,22 +1,22 @@
 //! The window in its three forms: floating above everything, an ordinary one, or a panel at the side of the screen.
 
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-    time::Duration,
-};
+use std::{cell::Cell, rc::Rc};
 
 use gtk::{Align, gdk, glib, prelude::*};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use super::{
-    App, Notice, Page, SIZE, look,
+    App, SIZE,
+    bar::Dock,
+    look,
+    messages::Messages,
     motion::{Spring, run},
+    page::{Page, Pages, What},
+    sheets::Sheets,
+    sidebar::{self, Sidebar},
+    spot::Spot,
     style::BODY,
-    widgets::{
-        clear, column, describe, icon, icon_button, label, line, paragraph, px, pxf, scrolled, set_narrow,
-        text_button,
-    },
+    widgets::{column, line, px, pxf, set_narrow},
 };
 use crate::{
     NAME, TITLE,
@@ -26,8 +26,6 @@ use crate::{
 
 /// A window that is wider than this for its height has long lines and empty corners.
 const WIDEST: f32 = 16.0 / 10.0;
-/// How often a page that has to wait looks whether the mouse is up again.
-const LET_GO: Duration = Duration::from_millis(40);
 /// What stays visible around the panel on small monitors.
 const EDGE: i32 = 16;
 /// Width of the side panel at 100%, and how far it stays away from the edges of the screen.
@@ -42,39 +40,21 @@ const NARROW: f32 = 560.0;
 /// The window can be made this small at 100%, so that it fits into half or a third of a monitor.
 const LEAST: (f32, f32) = (420.0, 320.0);
 
-struct Sheet {
-    layer: gtk::Overlay,
-    /// What had the focus before, so that the keyboard goes on from there afterwards.
-    before: Option<gtk::Widget>,
-}
-
-/// The line at the bottom.
-struct Status {
-    frame: gtk::Box,
-    text: gtk::Label,
-    progress: gtk::ProgressBar,
-    show: gtk::Button,
-    stop: gtk::Button,
-    dismiss: gtk::Button,
-}
-
 pub struct View {
     pub window: gtk::ApplicationWindow,
     /// What this window is. The setting may already say something else.
-    form: WindowMode,
+    pub form: WindowMode,
     side: Side,
     slide: Rc<Slide>,
-    overlay: gtk::Overlay,
-    panel: gtk::ScrolledWindow,
-    navigation: gtk::Box,
-    stack: gtk::Stack,
-    pages: Vec<(Page, gtk::Box)>,
-    buttons: Vec<(Page, gtk::ToggleButton)>,
-    status: Status,
-    /// What can be done with the visible page. It stays in place while the page scrolls.
-    dock: gtk::Box,
-    /// Sheets that are open, the topmost last.
-    sheets: RefCell<Vec<Sheet>>,
+    pub overlay: gtk::Overlay,
+    pub panel: gtk::ScrolledWindow,
+    pub sidebar: Sidebar,
+    pub pages: Rc<Pages>,
+    pub messages: Messages,
+    pub dock: Dock,
+    /// The place for the job in a window without a sidebar.
+    pub spot: Rc<Spot>,
+    pub sheets: Sheets,
 }
 
 /// How far the side panel has come in, from 0 to 1.
@@ -214,7 +194,7 @@ impl App {
         // Later, because the widget that asked for this is still handling its click.
         glib::idle_add_local_once(move || {
             let hold = app.gtk.hold();
-            let position = app.position().map(|position| position.value());
+            let positions = app.view.borrow().as_ref().map(|view| view.pages.positions()).unwrap_or_default();
             let before = app.view.take().map(|view| {
                 view.window.destroy();
                 (view.form, view.side, view.slide.spring.at())
@@ -227,21 +207,11 @@ impl App {
             {
                 view.slide.spring.jump(at);
             }
-            let shown = Rc::clone(&app);
-            glib::timeout_add_local_once(Duration::from_millis(100), move || {
-                if let (Some(value), Some(position)) = (position, shown.position()) {
-                    position.set_value(value);
-                }
-            });
+            if let Some(view) = &*app.view.borrow() {
+                view.pages.go_back_to(positions);
+            }
             drop(hold);
         });
-    }
-
-    /// How far the visible page is scrolled.
-    fn position(&self) -> Option<gtk::Adjustment> {
-        let view = self.view.borrow();
-        let page = view.as_ref()?.stack.visible_child()?;
-        page.downcast_ref::<gtk::ScrolledWindow>().map(gtk::ScrolledWindow::vadjustment)
     }
 
     /// What a window is that opens now. Without layers on this desktop it can only be an ordinary one.
@@ -282,36 +252,28 @@ impl App {
                 },
             ])
             .build();
-        let (navigation, buttons) =
-            if form == WindowMode::Panel { self.strip() } else { self.navigation(form) };
+        let is_panel = form == WindowMode::Panel;
+        let sidebar = if is_panel { Sidebar::strip(self) } else { Sidebar::list(self, form) };
         // The pages are written right away, and should fit without being written twice.
-        let inner = if form == WindowMode::Panel { panel_width(monitor_width) } else { width } as f32;
-        let (_, narrow, wide) = room(form, inner);
+        let inner = if is_panel { panel_width(monitor_width) } else { width } as f32;
+        let (compact, narrow, wide) = room(form, inner);
+        sidebar.set_compact(compact);
         super::NARROW.set(narrow);
         super::WIDE.set(wide);
 
-        let stack = gtk::Stack::builder().hexpand(true).vexpand(true).vhomogeneous(false).build();
-        if self.theme.borrow().animations {
-            stack.set_transition_type(gtk::StackTransitionType::Crossfade);
-            stack.set_transition_duration(120);
-        }
-        let mut pages = Vec::new();
-        for page in Page::ALL {
-            let content = column(16.0);
-            content.add_css_class("page");
-            stack.add_named(&scrolled(&content), Some(page.name()));
-            pages.push((page, content));
-        }
-        let status = self.status();
+        let pages = Rc::new(Pages::new(self.theme.borrow().animations));
+        let messages = Messages::new();
+        let above = gtk::Overlay::builder().child(&pages.stack).build();
+        above.add_overlay(&messages.place);
+        let spot = Rc::new(Spot::new(self));
+        spot.set_small(true);
+        let dock = Dock::new(&spot.widget);
         let body = column(0.0);
-        let dock = column(12.0);
-        dock.add_css_class("dock");
-        body.append(&stack);
-        body.append(&dock);
-        body.append(&status.frame);
+        body.append(&above);
+        body.append(&dock.widget);
 
-        let frame = if form == WindowMode::Panel { column(0.0) } else { line(0.0) };
-        frame.append(&navigation);
+        let frame = if is_panel { column(0.0) } else { line(0.0) };
+        frame.append(&sidebar.widget);
         frame.append(&body);
         // GTK takes the smallest window size from the widgets as they are now, and would never let the window
         // become small enough for them to adapt. A scroller in between hides that size. It never scrolls.
@@ -328,7 +290,6 @@ impl App {
         slide.spring.jump(1.0);
         if form != WindowMode::Window {
             window.init_layer_shell();
-            let is_panel = form == WindowMode::Panel;
             // A name of its own, because a desktop that blurs what is behind the other one would blur the whole screen.
             window.set_namespace(Some(&if is_panel { format!("{NAME}-panel") } else { NAME.to_string() }));
             window.set_layer(Layer::Overlay);
@@ -414,21 +375,21 @@ impl App {
             slide,
             overlay,
             panel,
-            navigation,
-            stack,
+            sidebar,
             pages,
-            buttons,
-            status,
+            messages,
             dock,
-            sheets: RefCell::default(),
+            spot,
+            sheets: Sheets::default(),
         };
-        if form == WindowMode::Panel && look().animations {
+        if is_panel && look().animations {
             view.slide_in();
         }
         #[cfg(debug_assertions)]
         super::film::start(view.panel.upcast_ref());
         self.view.replace(Some(view));
         self.go(self.page.get());
+        self.show_messages();
     }
 
     /// Adapts to the real size of the window, which for the overlay is the whole monitor.
@@ -468,219 +429,17 @@ impl App {
             WindowMode::Panel => panel_width(width),
         };
         let (compact, narrow, wide) = room(view.form, inner as f32);
-        if view.form != WindowMode::Panel {
-            set_compact(&view.navigation, compact);
-        }
+        view.sidebar.set_compact(compact);
+        view.dock.fit();
         let is_other = super::NARROW.replace(narrow) != narrow;
         if is_other {
-            set_narrow(view.stack.upcast_ref(), narrow);
+            set_narrow(view.pages.stack.upcast_ref(), narrow);
         }
         if super::WIDE.replace(wide) != wide || is_other {
             // Later, because this runs while the window is being laid out.
             let app = Rc::clone(self);
-            glib::idle_add_local_once(move || app.refresh());
+            glib::idle_add_local_once(move || app.changed(What::ALL));
         }
-    }
-
-    /// The button of a page, without its content.
-    fn page_button(self: &Rc<Self>, page: Page, content: &gtk::Box) -> gtk::ToggleButton {
-        let button = gtk::ToggleButton::builder().child(content).css_classes(["nav"]).build();
-        describe(&button, page.name());
-        let app = Rc::clone(self);
-        button.connect_clicked(move |_| app.go(page));
-        if page == Page::Activity {
-            button.add_css_class("activity");
-        }
-        button
-    }
-
-    /// The pages of the side panel: a row of symbols, and the name of the page that is open.
-    fn strip(self: &Rc<Self>) -> (gtk::Box, Vec<(Page, gtk::ToggleButton)>) {
-        let frame = line(4.0);
-        frame.add_css_class("strip");
-        let mut buttons: Vec<(Page, gtk::ToggleButton)> = Vec::new();
-        for page in Page::ALL {
-            if page == Page::Activity {
-                frame.append(&gtk::Box::builder().hexpand(true).build());
-            }
-            let content = line(0.0);
-            content.append(&icon(page.symbol()));
-            let name = label(page.name(), &[]);
-            name.set_ellipsize(gtk::pango::EllipsizeMode::None);
-            name.set_margin_start(px(8.0));
-            let name = gtk::Revealer::builder()
-                .child(&name)
-                .transition_type(gtk::RevealerTransitionType::SlideRight)
-                .transition_duration(if look().animations { 160 } else { 0 })
-                .build();
-            content.append(&name);
-            let button = self.page_button(page, &content);
-            button.set_group(buttons.first().map(|(_, first)| first));
-            button.connect_active_notify(move |button| name.set_reveal_child(button.is_active()));
-            frame.append(&button);
-            buttons.push((page, button));
-        }
-        (frame, buttons)
-    }
-
-    fn navigation(self: &Rc<Self>, form: WindowMode) -> (gtk::Box, Vec<(Page, gtk::ToggleButton)>) {
-        let frame = column(6.0);
-        frame.add_css_class("sidebar");
-
-        let brand = line(8.0);
-        let name = label(TITLE, &["brand", "wide"]);
-        name.set_hexpand(true);
-        name.set_margin_start(px(8.0));
-        brand.append(&name);
-        let app = Rc::clone(self);
-        let close = icon_button("close", "Close (Esc)", move || app.close());
-        // The first button gets the focus on its own, and Enter must not close the window.
-        close.set_focusable(false);
-
-        let pages = column(6.0);
-        pages.set_vexpand(true);
-        let mut buttons: Vec<(Page, gtk::ToggleButton)> = Vec::new();
-        for page in Page::ALL {
-            let content = line(12.0);
-            content.append(&icon(page.symbol()));
-            content.append(&label(page.name(), &["wide"]));
-            let item = self.page_button(page, &content);
-            item.set_group(buttons.first().map(|(_, first)| first));
-            if page == Page::Activity {
-                pages.append(&gtk::Box::builder().vexpand(true).build());
-            }
-            pages.append(&item);
-            buttons.push((page, item));
-        }
-
-        // An ordinary window is moved by its empty parts, because it has no title bar.
-        let movable = |child: &gtk::Box| -> gtk::Widget {
-            if form == WindowMode::Overlay {
-                child.clone().upcast()
-            } else {
-                gtk::WindowHandle::builder().child(child).build().upcast()
-            }
-        };
-        // The brand wants to grow inside the sidebar, not together with it.
-        frame.set_hexpand(false);
-        brand.set_margin_bottom(px(10.0));
-        brand.append(&close);
-        frame.append(&movable(&brand));
-        frame.append(&pages);
-        (frame, buttons)
-    }
-
-    /// The line at the bottom that says what is going on. It is only there when there is something to say.
-    fn status(self: &Rc<Self>) -> Status {
-        let frame = column(8.0);
-        frame.add_css_class("status");
-        let row = line(12.0);
-        let text = paragraph("", &[]);
-        text.set_hexpand(true);
-        row.append(&text);
-        let app = Rc::clone(self);
-        let show = text_button("Show", &[], move || app.go(Page::Activity));
-        row.append(&show);
-        let app = Rc::clone(self);
-        let stop = text_button("Stop", &["danger"], move || app.stop());
-        row.append(&stop);
-        let app = Rc::clone(self);
-        let dismiss = icon_button("close", "Hide this message", move || {
-            if app.tells_of_failure() {
-                app.put_away();
-            }
-            app.hush();
-        });
-        dismiss.set_valign(Align::Start);
-        row.append(&dismiss);
-        frame.append(&row);
-        let progress = gtk::ProgressBar::new();
-        frame.append(&progress);
-        Status { frame, text, progress, show, stop, dismiss }
-    }
-
-    /// Whether the line at the bottom is about a job that did not work, which is explained on another page.
-    fn tells_of_failure(&self) -> bool {
-        let (notice, finished) = (self.notice.borrow(), self.finished.borrow());
-        let is_about_it =
-            |notice: &Notice| finished.as_ref().is_some_and(|finished| finished.problem.title == notice.text);
-        self.page.get() != Page::Activity && notice.as_ref().is_some_and(is_about_it)
-    }
-
-    pub(super) fn update_status(&self) {
-        let view = self.view.borrow();
-        let Some(view) = &*view else { return };
-        let status = &view.status;
-        let job = self.job.borrow();
-        let notice = self.notice.borrow();
-        let is_shown =
-            job.is_some() || self.finished.borrow().is_some() || self.data.borrow().prepared.is_some();
-        for (page, button) in &view.buttons {
-            if *page == Page::Activity {
-                button.set_visible(is_shown);
-            }
-        }
-        // The page of the job says all of this itself, and better.
-        let is_on_page = self.page.get() == Page::Activity;
-        status.frame.set_visible((job.is_some() && !is_on_page) || (job.is_none() && notice.is_some()));
-        for widget in [status.progress.upcast_ref::<gtk::Widget>(), status.stop.upcast_ref()] {
-            widget.set_visible(job.is_some());
-        }
-        status.show.set_visible(job.is_some() || self.tells_of_failure());
-        status.dismiss.set_visible(job.is_none());
-        let is_bad = job.is_none() && notice.as_ref().is_some_and(|notice| notice.bad);
-        if is_bad {
-            status.text.add_css_class("bad")
-        } else {
-            status.text.remove_css_class("bad")
-        }
-        if let Some(job) = &*job {
-            let state = job.live.lock();
-            status.text.set_label(&format!("{}  ·  {}", job.title, super::activity::sentence(&state)));
-            status.stop.set_sensitive(!job.cancel.is_cancelled() && !state.is_critical);
-            // Steps without a number of their own would make the bar stand still.
-            if state.step_fraction().is_some() || state.steps.len() > 1 {
-                status.progress.set_fraction(state.progress().max(0.01));
-            } else {
-                status.progress.pulse();
-            }
-        } else if let Some(notice) = &*notice {
-            status.text.set_label(&notice.text);
-        }
-    }
-
-    fn shortcuts(self: &Rc<Self>) -> gtk::EventControllerKey {
-        let keys = gtk::EventControllerKey::new();
-        let app = Rc::clone(self);
-        keys.connect_key_pressed(move |_, key, _, modifiers| {
-            let control = modifiers.contains(gdk::ModifierType::CONTROL_MASK);
-            let number = key.to_unicode().and_then(|key| key.to_digit(10)).map(|number| number as usize);
-            match key {
-                gdk::Key::Escape => {
-                    if !app.close_sheet() {
-                        app.close();
-                    }
-                }
-                gdk::Key::q if control => app.quit(),
-                // The page behind a question stays as it is.
-                _ if app.has_sheet() => return glib::Propagation::Proceed,
-                gdk::Key::comma if control => app.go(Page::Settings),
-                gdk::Key::r if control => app.check(),
-                gdk::Key::f if control => app.search_programs(),
-                gdk::Key::b if control => app.build_again(),
-                gdk::Key::o if control => app.open_configuration(),
-                _ if control => {
-                    let page = number.and_then(|number| Page::ALL.get(number.checked_sub(1)?));
-                    match page.filter(|page| !page.is_last()) {
-                        Some(page) => app.go(*page),
-                        None => return glib::Propagation::Proceed,
-                    }
-                }
-                _ => return glib::Propagation::Proceed,
-            }
-            glib::Propagation::Stop
-        });
-        keys
     }
 
     pub(super) fn close(&self) {
@@ -707,143 +466,6 @@ impl App {
         view.as_ref().is_some_and(|view| view.window.is_visible() && (floats || view.window.is_active()))
     }
 
-    pub(super) fn go(self: &Rc<Self>, page: Page) {
-        self.page.set(page);
-        self.refresh();
-        if let Some(view) = &*self.view.borrow() {
-            for (other, button) in &view.buttons {
-                button.set_active(*other == page);
-            }
-            // Pages that are away do not change with the data, so they must not keep anything that moves.
-            for (other, content) in &view.pages {
-                if *other != page {
-                    clear(content);
-                }
-            }
-            view.stack.set_visible_child_name(page.name());
-        }
-    }
-
-    /// Brings the visible page in line with the data.
-    pub(super) fn refresh(self: &Rc<Self>) {
-        self.update_status();
-        let page = {
-            let view = self.view.borrow();
-            let Some(view) = &*view else { return };
-            let page = view.pages.iter().find(|(page, _)| *page == self.page.get()).cloned();
-            page.map(|(page, content)| (page, content, view.dock.clone()))
-        };
-        if let Some((page, content, dock)) = page {
-            if content.first_child().is_some() && self.is_pressed() {
-                self.refresh_later();
-                return;
-            }
-            let focus = focus_path(&dock);
-            clear(&dock);
-            keep_position(&content, || page.fill()(self, &content));
-            if self.form() == WindowMode::Panel {
-                hide_name(content.upcast_ref(), page);
-            }
-            dock.set_visible(dock.first_child().is_some());
-            if let Some(focus) = focus {
-                follow(&dock, &focus);
-            }
-        }
-    }
-
-    /// Whether a button of the mouse is down. A button that is replaced now would never notice the click.
-    fn is_pressed(&self) -> bool {
-        let view = self.view.borrow();
-        let Some(surface) = view.as_ref().and_then(|view| view.window.surface()) else { return false };
-        let pointer = surface.display().default_seat().and_then(|seat| seat.pointer());
-        let state = pointer.and_then(|pointer| surface.device_position(&pointer)).map(|(_, _, state)| state);
-        state.is_some_and(|state| state.contains(gdk::ModifierType::BUTTON1_MASK))
-    }
-
-    /// Brings the page in line as soon as the button of the mouse is up again.
-    fn refresh_later(self: &Rc<Self>) {
-        if self.waits.replace(true) {
-            return;
-        }
-        let app = Rc::clone(self);
-        let was_up = Cell::new(false);
-        glib::timeout_add_local(LET_GO, move || {
-            // The click itself comes a little after the button is up.
-            if app.is_pressed() || !was_up.replace(true) {
-                return glib::ControlFlow::Continue;
-            }
-            app.waits.set(false);
-            app.refresh();
-            glib::ControlFlow::Break
-        });
-    }
-
-    /// Puts something into the bar below the page.
-    pub(super) fn dock(&self, content: &impl IsA<gtk::Widget>) {
-        if let Some(view) = &*self.view.borrow() {
-            view.dock.append(content);
-        }
-    }
-
-    /// Shows something on top of the panel.
-    pub(super) fn open_sheet(self: &Rc<Self>, content: &impl IsA<gtk::Widget>, width: f32) {
-        let view = self.view.borrow();
-        let Some(view) = &*view else { return };
-        let layer = gtk::Overlay::new();
-        let scrim = gtk::Box::builder().css_classes(["scrim"]).build();
-        let click = gtk::GestureClick::new();
-        let app = Rc::clone(self);
-        click.connect_released(move |_, _, _, _| {
-            app.close_sheet();
-        });
-        scrim.add_controller(click);
-        layer.set_child(Some(&scrim));
-        // Asked on every layout, so that a sheet never gets wider than wanted or larger than the panel, whatever is
-        // in it. Long text would otherwise pull it apart.
-        layer.connect_get_child_position(glib::clone!(
-            #[weak(rename_to = panel)]
-            view.panel,
-            #[upgrade_or]
-            None,
-            move |layer, content| {
-                let edge = px(32.0);
-                let (least, ..) = content.measure(gtk::Orientation::Horizontal, -1);
-                let width = px(width).min(panel.width() - edge).max(least);
-                let (least, wanted, ..) = content.measure(gtk::Orientation::Vertical, width);
-                let height = wanted.min(panel.height() - edge).max(least);
-                let (x, y) = ((layer.width() - width) / 2, (layer.height() - height) / 2);
-                Some(gdk::Rectangle::new(x, y, width, height))
-            }
-        ));
-        layer.add_overlay(content);
-        layer.set_measure_overlay(content, false);
-        let before = gtk::prelude::GtkWindowExt::focus(&view.window);
-        view.overlay.add_overlay(&layer);
-        // Tab stays inside the sheet.
-        view.panel.set_can_focus(false);
-        content.child_focus(gtk::DirectionType::TabForward);
-        view.sheets.borrow_mut().push(Sheet { layer, before });
-    }
-
-    fn has_sheet(&self) -> bool {
-        self.view.borrow().as_ref().is_some_and(|view| !view.sheets.borrow().is_empty())
-    }
-
-    /// Closes the topmost sheet and says whether there was one.
-    pub(super) fn close_sheet(&self) -> bool {
-        let view = self.view.borrow();
-        let Some(view) = &*view else { return false };
-        let sheet = view.sheets.borrow_mut().pop();
-        if let Some(sheet) = &sheet {
-            view.overlay.remove_overlay(&sheet.layer);
-            view.panel.set_can_focus(view.sheets.borrow().is_empty());
-            if let Some(before) = &sheet.before {
-                before.grab_focus();
-            }
-        }
-        sheet.is_some()
-    }
-
     /// Makes room for a window of another program, such as a file dialog, a browser or a password prompt. It would
     /// open behind the overlay. The returned function brings the panel back.
     pub(super) fn step_aside(self: &Rc<Self>) -> impl FnOnce() + use<> {
@@ -868,92 +490,8 @@ impl App {
 /// there is room for one more column.
 fn room(form: WindowMode, width: f32) -> (bool, bool, bool) {
     let compact = width < pxf(COMPACT);
-    let rest = if form == WindowMode::Panel { width } else { width - sidebar_width(compact) as f32 };
+    let rest = if form == WindowMode::Panel { width } else { width - sidebar::width(compact) as f32 };
     (compact, rest < pxf(NARROW), rest > pxf(WIDE))
-}
-
-fn sidebar_width(compact: bool) -> i32 {
-    px(if compact { 60.0 } else { 204.0 })
-}
-
-/// Shows only the symbols where there is not enough room for words.
-fn set_compact(navigation: &gtk::Box, compact: bool) {
-    fn visit(widget: &gtk::Widget, compact: bool) {
-        if widget.has_css_class("wide") {
-            widget.set_visible(!compact);
-        }
-        if let Some(button) = widget.downcast_ref::<gtk::Button>()
-            && let Some(content) = button.child()
-        {
-            let left = button.has_css_class("nav") && !compact;
-            content.set_halign(if left { Align::Start } else { Align::Center });
-        }
-        let mut child = widget.first_child();
-        while let Some(current) = child {
-            visit(&current, compact);
-            child = current.next_sibling();
-        }
-    }
-    if compact {
-        navigation.add_css_class("compact")
-    } else {
-        navigation.remove_css_class("compact")
-    }
-    navigation.set_width_request(sidebar_width(compact));
-    visit(navigation.upcast_ref(), compact);
-}
-
-/// Fills a page anew without moving it, and puts the keyboard back to where it was.
-fn keep_position(content: &gtk::Box, fill: impl FnOnce()) {
-    let scroller = content.ancestor(gtk::ScrolledWindow::static_type()).and_downcast::<gtk::ScrolledWindow>();
-    let position = scroller.as_ref().map(|scroller| scroller.vadjustment().value());
-    let focus = focus_path(content);
-    fill();
-    if let Some(focus) = focus {
-        follow(content, &focus);
-    }
-    if let (Some(scroller), Some(position)) = (scroller, position)
-        && position > 0.0
-    {
-        glib::idle_add_local_once(move || scroller.vadjustment().set_value(position));
-    }
-}
-
-/// Takes away the title of a page if it says no more than the name of the page, which is right above it in the side
-/// panel.
-fn hide_name(content: &gtk::Widget, page: Page) {
-    let first = std::iter::successors(content.first_child(), WidgetExt::first_child).take(4);
-    for title in first.filter_map(|widget| widget.downcast::<gtk::Label>().ok()) {
-        title.set_visible(!title.has_css_class("title") || title.label() != page.name());
-    }
-}
-
-/// Which child of which child has the focus, starting from the page.
-fn focus_path(content: &gtk::Box) -> Option<Vec<usize>> {
-    let mut widget = content.root()?.focus().filter(|focus| focus.is_ancestor(content))?;
-    let mut path = Vec::new();
-    while widget != *content {
-        path.push(std::iter::successors(widget.prev_sibling(), WidgetExt::prev_sibling).count());
-        widget = widget.parent()?;
-    }
-    path.reverse();
-    Some(path)
-}
-
-/// Focuses the widget in the same place, or what is close to it if there is less now.
-fn follow(content: &gtk::Box, path: &[usize]) {
-    let mut widget: gtk::Widget = content.clone().upcast();
-    for number in path {
-        let Some(first) = widget.first_child() else { break };
-        widget = std::iter::successors(Some(first), WidgetExt::next_sibling)
-            .take(number + 1)
-            .last()
-            .unwrap_or(widget);
-    }
-    while !widget.grab_focus() && widget != *content {
-        let Some(parent) = widget.parent() else { return };
-        widget = parent;
-    }
 }
 
 /// Logical size of the monitor that shows the window. Unknown until the desktop has said which one that is.

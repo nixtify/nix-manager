@@ -1,0 +1,43 @@
+//! What the keyboard can do everywhere in the window.
+
+use std::rc::Rc;
+
+use gtk::{gdk, glib};
+
+use super::{App, page::Page};
+
+impl App {
+    pub(super) fn shortcuts(self: &Rc<Self>) -> gtk::EventControllerKey {
+        let keys = gtk::EventControllerKey::new();
+        let app = Rc::clone(self);
+        keys.connect_key_pressed(move |_, key, _, modifiers| {
+            let control = modifiers.contains(gdk::ModifierType::CONTROL_MASK);
+            let number = key.to_unicode().and_then(|key| key.to_digit(10)).map(|number| number as usize);
+            match key {
+                gdk::Key::Escape => {
+                    if !app.close_sheet() {
+                        app.close();
+                    }
+                }
+                gdk::Key::q if control => app.quit(),
+                // The page behind a question stays as it is.
+                _ if app.has_sheet() => return glib::Propagation::Proceed,
+                gdk::Key::comma if control => app.go(Page::Settings),
+                gdk::Key::r if control => app.check(),
+                gdk::Key::f if control => app.search_programs(),
+                gdk::Key::b if control => app.build_again(),
+                gdk::Key::o if control => app.open_configuration(),
+                _ if control => {
+                    let page = number.and_then(|number| Page::ALL.get(number.checked_sub(1)?));
+                    match page.filter(|page| !page.is_last()) {
+                        Some(page) => app.go(*page),
+                        None => return glib::Propagation::Proceed,
+                    }
+                }
+                _ => return glib::Propagation::Proceed,
+            }
+            glib::Propagation::Stop
+        });
+        keys
+    }
+}
