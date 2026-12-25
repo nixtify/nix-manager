@@ -63,7 +63,7 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
     drawings, `device.rs` is a pane that can grow, `plans.rs` its maps. `order.rs` sorts the list, `ending.rs` asks
     before something is ended.
   - `storage/`: `parts.rs` is the bar with its legend, `content.rs` what is in one part, `gains.rs` the ways to get more
-    room. `settings/`: `rows.rs` has rows that know their value in the file and say when it is wrong, `columns.rs` puts
+    room. `settings/`: `rows.rs` has rows that know their value in the file and say when it is wrong, `halves.rs` puts
     panes into two columns.
   - `jobs.rs` runs everything that takes time, `outlook.rs` finds out what the chosen update would bring.
   - Drawing: `style.rs` writes the CSS, `widgets.rs` has the building blocks, `logo.rs` draws the logo of NixOS,
