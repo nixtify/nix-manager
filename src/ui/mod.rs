@@ -231,6 +231,8 @@ pub struct App {
     again: RefCell<Option<jobs::Again>>,
     notice: RefCell<Option<Notice>>,
     view: RefCell<Option<window::View>>,
+    /// The size of the monitor that the window was on last.
+    screen: Cell<Option<(i32, i32)>>,
     /// The form that somebody asked for when starting the program. It wins over the settings until the window closes.
     wanted: Cell<Option<WindowMode>>,
     activity: RefCell<Option<activity::Parts>>,
@@ -387,6 +389,7 @@ impl App {
             again: RefCell::default(),
             notice: RefCell::new(problem.map(|text| Notice { text, bad: true })),
             view: RefCell::default(),
+            screen: Cell::default(),
             wanted: Cell::new(None),
             activity: RefCell::default(),
             presented: Cell::default(),

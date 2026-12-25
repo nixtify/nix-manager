@@ -216,14 +216,15 @@ impl App {
             let position = app.position().map(|position| position.value());
             let before = app.view.take().map(|view| {
                 view.window.destroy();
-                (view.form, view.side)
+                (view.form, view.side, view.slide.spring.at())
             });
             app.show();
-            // It only comes in again where it was not before.
+            // It comes in from where it was, and only starts at the edge if it was not there before.
             if let Some(view) = &*app.view.borrow()
-                && before == Some((view.form, view.side))
+                && let Some((form, side, at)) = before
+                && (form, side) == (view.form, view.side)
             {
-                view.slide.spring.jump(1.0);
+                view.slide.spring.jump(at);
             }
             let shown = Rc::clone(&app);
             glib::timeout_add_local_once(Duration::from_millis(100), move || {
@@ -259,7 +260,10 @@ impl App {
     fn build(self: &Rc<Self>) {
         let form = self.form();
         let side = self.settings.borrow().ui.side;
-        let (monitor_width, monitor_height) = monitor_size(None);
+        // The desktop only says where a window is once it is there. Without the last answer, a window on any other than
+        // the first monitor would be made for the wrong size again and again.
+        let (monitor_width, monitor_height) =
+            self.screen.get().or_else(first_monitor).unwrap_or((1920, 1080));
         let percent = self.settings.borrow().ui.scale;
         self.set_scale(wanted_scale(percent, &self.theme.borrow(), monitor_height));
         let size = self.settings.borrow().ui.size;
@@ -366,6 +370,10 @@ impl App {
             window.set_titlebar(Some(&gtk::Box::builder().visible(false).build()));
             overlay.set_child(Some(&panel));
         }
+        if form != WindowMode::Window {
+            // Nobody should see a window that is made again for another monitor. `fit` shows it.
+            overlay.set_opacity(0.0);
+        }
         window.set_child(Some(&overlay));
 
         window.connect_close_request(glib::clone!(
@@ -384,11 +392,17 @@ impl App {
             move |window| {
                 let Some(surface) = window.surface() else { return };
                 let app = Rc::clone(&app);
-                surface.connect_layout(move |_, _, _| {
+                // Sizes must not change in the middle of a layout.
+                let fit = move || {
                     let app = Rc::clone(&app);
-                    // Sizes must not change in the middle of a layout.
                     glib::idle_add_local_once(move || app.fit());
-                });
+                };
+                surface.connect_enter_monitor(glib::clone!(
+                    #[strong]
+                    fit,
+                    move |_, _| fit()
+                ));
+                surface.connect_layout(move |_, _, _| fit());
             }
         ));
 
@@ -424,17 +438,21 @@ impl App {
             return;
         }
         // The side panel is lower than the monitor where a bar takes some of it.
-        let monitor = match view.form {
-            WindowMode::Overlay => height,
-            _ => monitor_size(Some(&view.window)).1,
+        let screen = match view.form {
+            WindowMode::Overlay => Some((width, height)),
+            _ => monitor_of(&view.window),
         };
-        let wanted = wanted_scale(self.settings.borrow().ui.scale, &self.theme.borrow(), monitor);
-        if (wanted - super::scale()).abs() > 0.02 {
-            // Another monitor than expected. Spacing and icons are fixed when widgets are made.
-            self.set_scale(wanted);
-            self.rebuild();
-            return;
+        if let Some(screen) = screen {
+            self.screen.set(Some(screen));
+            let wanted = wanted_scale(self.settings.borrow().ui.scale, &self.theme.borrow(), screen.1);
+            if (wanted - super::scale()).abs() > 0.02 {
+                // Another monitor than expected. Spacing and icons are fixed when widgets are made.
+                self.set_scale(wanted);
+                self.rebuild();
+                return;
+            }
         }
+        view.overlay.set_opacity(1.0);
         let inner = match view.form {
             WindowMode::Overlay => {
                 let (width, height) = window_size(self.settings.borrow().ui.size, (width, height));
@@ -922,15 +940,19 @@ fn follow(content: &gtk::Box, path: &[usize]) {
     }
 }
 
-/// Logical size of the monitor that shows the window, or of the first one.
-fn monitor_size(window: Option<&gtk::ApplicationWindow>) -> (i32, i32) {
-    let Some(display) = gdk::Display::default() else { return (1920, 1080) };
-    window
-        .and_then(|window| display.monitor_at_surface(&window.surface()?))
-        .or_else(|| display.monitors().item(0).and_downcast())
-        .map(|monitor| monitor.geometry())
-        .filter(|area| area.width() > 0 && area.height() > 0)
-        .map_or((1920, 1080), |area| (area.width(), area.height()))
+/// Logical size of the monitor that shows the window. Unknown until the desktop has said which one that is.
+fn monitor_of(window: &gtk::ApplicationWindow) -> Option<(i32, i32)> {
+    let surface = window.surface()?;
+    size_of(&surface.display().monitor_at_surface(&surface)?)
+}
+
+fn first_monitor() -> Option<(i32, i32)> {
+    size_of(&gdk::Display::default()?.monitors().item(0).and_downcast()?)
+}
+
+fn size_of(monitor: &gdk::Monitor) -> Option<(i32, i32)> {
+    let area = monitor.geometry();
+    (area.width() > 0 && area.height() > 0).then(|| (area.width(), area.height()))
 }
 
 #[cfg(test)]
