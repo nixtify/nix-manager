@@ -11,7 +11,10 @@ use gtk::prelude::*;
 use super::picture::{Drawing, Picture};
 use crate::ui::{
     pane::Pane,
-    widgets::{clear, column, describe, icon_button, label, line, px, set_class, set_text, small_icon},
+    widgets::{
+        clear, column, describe, icon_button, label, line, px, set_class, set_text, small_icon,
+        whole_on_hover,
+    },
 };
 
 /// Below this width, only the shortest words fit beside the title.
@@ -190,6 +193,7 @@ impl Caption {
     pub fn new(name: &str) -> Self {
         let (widget, name, number) = (line(8.0), label(name, &["quiet"]), label("", &["number"]));
         name.set_hexpand(true);
+        whole_on_hover(&name);
         number.set_ellipsize(gtk::pango::EllipsizeMode::None);
         widget.add_css_class("captioned");
         widget.append(&name);

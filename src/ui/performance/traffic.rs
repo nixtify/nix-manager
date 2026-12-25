@@ -28,6 +28,9 @@ use crate::{
 /// How much a good disk reads in a second.
 pub const DISK: f64 = 2.6e9;
 
+/// Less than this in a second is nothing.
+const LEAST: f64 = 1e3;
+
 type Fact = (String, String, bool);
 
 /// What makes disks and networks different here.
@@ -69,7 +72,9 @@ impl Kind {
         let [one, other] = (self.courses)(record);
         let (now, is_quiet) = match one.now().zip(other.now()) {
             None => ("…".into(), true),
-            Some((one, other)) if one + other < self.idle && !is_large => ("idle".into(), true),
+            Some((one, other)) if one + other < if is_large { LEAST } else { self.idle } => {
+                ("idle".into(), true)
+            }
             Some((one, other)) => (rate(one + other), false),
         };
         Figure { now, is_quiet, ..Figure::default() }
@@ -105,7 +110,9 @@ impl Traffic {
         let (rows, courses, more) = (column(0.0), column(8.0), Captions::new());
         rows.set_vexpand(true);
         rows.set_valign(gtk::Align::Center);
-        let ways = kind.ways.map(|name| {
+        let [first, second] = kind.ways;
+        // Both courses go back equally far, so one of them says it for both.
+        let ways = [(first, false), (second, true)].map(|(name, has_foot)| {
             let row = line(10.0);
             row.set_css_classes(&["captioned", "low"]);
             let title = label(name, &["quiet"]);
@@ -120,8 +127,8 @@ impl Traffic {
             row.append(&meter.area);
             row.append(&number);
             rows.append(&row);
-            let (caption, course) =
-                (Caption::new(name), device.picture(Columns::new(|palette| palette.primary, false), 40.0));
+            let columns = Columns::new(|palette| palette.primary, has_foot);
+            let (caption, course) = (Caption::new(name), device.picture(columns, 40.0));
             course.area.set_vexpand(true);
             courses.append(&caption.widget);
             courses.append(&course.area);
@@ -154,7 +161,7 @@ impl Traffic {
             if way.meter.set(part, 0.75) {
                 way.meter.refresh();
             }
-            let is_idle = is_idle || now < 1e3;
+            let is_idle = is_idle || now < LEAST;
             set_text(&way.number, &if is_idle { NONE.into() } else { rate(now) });
             set_class(&way.row, "idle", is_idle);
         }
@@ -212,7 +219,7 @@ impl Strip {
 /// What something is and how it does, and below that how much went through it.
 fn both(name: &str, words: impl IntoIterator<Item = Option<String>>, total: String) -> [Fact; 2] {
     let words = words.into_iter().flatten().filter(|word| !word.is_empty()).collect::<Vec<_>>().join(", ");
-    [(name.into(), words, false), ("since the computer started".into(), total, false)]
+    [(name.into(), words, false), ("since startup".into(), total, false)]
 }
 
 fn disks(moment: &Moment) -> Vec<Fact> {

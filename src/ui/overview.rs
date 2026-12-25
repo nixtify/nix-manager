@@ -26,7 +26,7 @@ use super::{
     page::{Living, Page, What},
     performance,
     pulse::Live,
-    widgets::{background, column, scrolled},
+    widgets::{background, column, scrolled, whole_on_hover},
 };
 use crate::engine::{check::now, facts::Facts};
 use configuration::Configuration;
@@ -302,15 +302,6 @@ impl Need {
             () => None,
         }
     }
-}
-
-/// Shows the whole text to a pointer where there was no room for it.
-fn whole_on_hover(label: &gtk::Label) {
-    label.set_has_tooltip(true);
-    label.connect_query_tooltip(|label, _, _, _, tooltip| {
-        tooltip.set_text(Some(&label.text()));
-        label.layout().is_ellipsized()
-    });
 }
 
 /// Does something again and again, but only while somebody can see the widget.

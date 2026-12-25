@@ -143,7 +143,6 @@ impl Ranking {
             return;
         }
         if is_new {
-            // Those with the same number stay in the order of their names.
             names.sort_by(|one, other| worth[other].total_cmp(&worth[one]));
             self.order = names;
             return;
@@ -193,14 +192,16 @@ fn worth(group: &Group, record: &Record, sort: Sort) -> f64 {
     let usage = &group.usage;
     // Small programs differ by less than the distance that a row needs to pass another one.
     let part = |bytes: Option<u64>| bytes.unwrap_or(0) as f64 / (4u64 << 30) as f64;
-    match sort {
+    let need = match sort {
         Sort::Name => 0.0,
         Sort::Processor => recent(record, &key(group)),
         Sort::Memory => part(Some(usage.memory)),
         Sort::Graphics => usage.graphics.unwrap_or(0.0),
         Sort::Video => part(usage.video_memory),
         Sort::Disk => traffic(usage).unwrap_or(0.0) / 1e8,
-    }
+    };
+    // Most programs need nothing of a disk or of the card. Among those, the ones with much memory come first.
+    need + part(Some(usage.memory)) / 1e6
 }
 
 /// How busy the processor was with a program lately.

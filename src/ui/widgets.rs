@@ -723,6 +723,15 @@ pub fn describe(widget: &impl IsA<gtk::Widget>, text: &str) {
     widget.upcast_ref::<gtk::Widget>().update_property(&[gtk::accessible::Property::Label(text)]);
 }
 
+/// Shows the whole text to a pointer where there was no room for it.
+pub fn whole_on_hover(label: &gtk::Label) {
+    label.set_has_tooltip(true);
+    label.connect_query_tooltip(|label, _, _, _, tooltip| {
+        tooltip.set_text(Some(&label.text()));
+        label.layout().is_ellipsized()
+    });
+}
+
 /// Runs blocking work on another thread and continues here with its result. That always comes, also if the work has a bug.
 pub fn background<T: Send + 'static>(
     work: impl FnOnce() -> anyhow::Result<T> + Send + 'static,

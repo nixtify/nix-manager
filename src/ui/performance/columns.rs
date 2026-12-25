@@ -9,7 +9,7 @@ use super::{
 };
 use crate::ui::words;
 
-/// With less room than this, numbers beside the lines would take it all. Then there are only the lines.
+/// With less room than this, numbers beside the lines would take it all. Then only the upper line has one, above it.
 const LABELED: f32 = 200.0;
 /// How wide a letter of a number is, and how many of them all numbers have room for, so that graphs below each other
 /// begin at the same place.
@@ -84,16 +84,21 @@ impl Drawing for Columns {
         let letter = whole(TEXT);
         // Half of the upper number is above its line.
         let has_foot = self.has_foot && brush.height >= whole(FOOT);
-        let (top, ground) = ((letter / 2.0).round(), if has_foot { ground(brush) } else { brush.height });
+        let is_above = left == 0.0 && brush.height >= whole(FOOT);
+        // Beside the line, half of the number is above it.
+        let top = if is_above { whole(TEXT + 2.0) } else { (letter / 2.0).round() };
+        let ground = if has_foot { ground(brush) } else { brush.height };
         let tall = ground - top;
         let quiet = palette.outline.mix(palette.on_surface_variant, 0.5);
         let marks = if tall < whole(HALVED) { &MARKS[..1] } else { &MARKS };
         for mark in marks {
             let y = ground - mark * tall;
             brush.line((left, brush.width), y, palette.surface_highest);
+            let text = (scale.words)(mark * scale.top);
             if left > 0.0 {
-                let text = (scale.words)(mark * scale.top);
                 brush.text(&text, Side::Before, (left - whole(8.0), y), quiet);
+            } else if is_above && *mark == 1.0 {
+                brush.text(&text, Side::After, (0.0, letter / 2.0), quiet);
             }
         }
         let steps = Steps::shared((left, brush.width), LOOKS);
