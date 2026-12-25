@@ -102,7 +102,7 @@ fn summary(worked: &Worked) -> Exact {
 }
 
 /// Names of real packages. Most of what is built are settings, with names that only look as if they had a version.
-fn built_here(recipes: &[String]) -> Vec<String> {
+pub(super) fn built_here(recipes: &[String]) -> Vec<String> {
     let names = recipes.iter().filter_map(|path| {
         let path = path.trim_end_matches(".drv");
         let (name, version) = store::split_name(path);

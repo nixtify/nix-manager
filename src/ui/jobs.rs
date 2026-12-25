@@ -21,11 +21,15 @@ use super::{
 };
 use crate::{
     engine::{
+        self,
+        ahead::Doubt,
+        changed::Changed,
         check::Check,
-        explain::Problem,
+        explain::{ASK_FOR_HELP, Problem},
         generations,
         history::{self, End, History, Record, Subject, Task},
         index::Index,
+        known,
         lists::Change,
         live::Live,
         lock::Origin,
@@ -78,6 +82,8 @@ pub struct Finished {
     pub title: String,
     pub task: Task,
     pub problem: Problem,
+    /// Only unknown for jobs of an older version.
+    pub changed: Option<Changed>,
     pub live: Live,
     pub from: Page,
     record: Ticket,
@@ -167,11 +173,14 @@ impl App {
     }
 
     fn ending(&self, result: Result<Notice>) -> Ending {
+        let job = self.job.borrow();
+        let changed = job.as_ref().map_or(Changed::Unknown, |job| job.recorder.changed());
         let failed = |end: End, problem: Problem| Ending {
             end,
             text: problem.title.clone(),
             is_bad: true,
             problem: Some(problem),
+            changed,
             is_seen: false,
         };
         match result {
@@ -180,32 +189,26 @@ impl App {
                 text: notice.text,
                 is_bad: notice.bad,
                 problem: None,
+                changed,
                 is_seen: self.has_window() && !self.quitting.get(),
             },
             Err(error) if !error.is::<Cancelled>() => failed(End::Failed, Problem::of(&error)),
             // Nobody asked for that.
-            Err(_) if self.is_shut_down.get() => {
-                let job = self.job.borrow();
-                let step = job.as_ref().and_then(|job| Some(job.live.lock().last_step()?.name.to_string()));
-                failed(End::CutOff, history::interruption(&step.unwrap_or_default()))
-            }
+            Err(_) if self.is_shut_down.get() => failed(End::CutOff, history::interruption(changed)),
             Err(_) => Ending {
                 end: End::Stopped,
-                text: self.after_stop(),
-                is_bad: false,
+                text: match job.as_ref().map(|job| job.live.lock().received) {
+                    // Cleaning up goes on piece by piece.
+                    Some(freed) if changed == Changed::Store && freed > 0 => {
+                        format!("Stopped. {} are free already", words::size(freed))
+                    }
+                    _ => format!("Stopped. {}", changed.sentence().trim_end_matches('.')),
+                },
+                is_bad: changed == Changed::Unknown,
                 problem: None,
+                changed,
                 is_seen: true,
             },
-        }
-    }
-
-    /// Most jobs change nothing before their end. These two go on piece by piece.
-    fn after_stop(&self) -> String {
-        let job = self.job.borrow();
-        let job = job.as_ref().filter(|job| matches!(job.task, Task::CleanUp | Task::Optimise));
-        match job.map(|job| job.live.lock().received) {
-            Some(freed) if freed > 0 => format!("Stopped. {} are free already", words::size(freed)),
-            _ => "Stopped. Nothing was changed".into(),
         }
     }
 
@@ -241,6 +244,7 @@ impl App {
                 title: job.title,
                 task: job.task,
                 problem,
+                changed: Some(ending.changed),
                 live: job.live,
                 from: job.from,
                 record: record.clone(),
@@ -311,6 +315,7 @@ impl App {
         let app = Rc::clone(self);
         background(
             || {
+                engine::pick_up();
                 let history = History::open();
                 let missed = history.missed();
                 let failure = missed.iter().find(|record| record.is_failure()).cloned();
@@ -347,7 +352,8 @@ impl App {
         self.finished.replace(Some(Finished {
             title: record.subject.title,
             task: record.subject.task,
-            problem: record.problem.unwrap_or_else(|| Problem::new("It did not work", "")),
+            problem: record.problem.unwrap_or_else(|| Problem::new("It did not work", ASK_FOR_HELP)),
+            changed: record.changed,
             live,
             from: Page::Overview,
             record: record.number.into(),
@@ -459,7 +465,9 @@ impl App {
     /// Does once more what a job was for.
     pub(super) fn again(self: &Rc<Self>, task: Task) {
         match task {
-            Task::Prepare { updates, switches, programs } => self.prepare(updates, switches, programs),
+            Task::Prepare { updates, switches, programs, despite } => {
+                self.prepare_despite(updates, switches, programs, despite);
+            }
             Task::Activate { system, now } => self.activate_again(&system, now),
             Task::GoTo { number, now } => self.go_to(number, now),
             Task::Delete { numbers } => self.delete(numbers),
@@ -502,15 +510,15 @@ impl App {
         let is_start = !self.data.borrow().is_loaded;
         background(
             move || {
-                // Later on, a job may be in the middle of building just these changes.
-                if is_start {
-                    prepare::clean_up();
-                }
-                Data::load(&settings)
+                let left = engine::pick_up();
+                (Data::load(&settings), left.filter(|_| is_start))
             },
-            move |data| {
+            move |(data, left)| {
                 app.busy.loading.set(false);
                 app.put(data);
+                if let Some(left) = left {
+                    app.tell(left, true);
+                }
                 let wants_check = {
                     let data = app.data.borrow();
                     app.settings.borrow().updates.check && !data.check.is_fresh() && !data.inputs.is_empty()
@@ -754,6 +762,17 @@ impl App {
         switches: Values,
         programs: Vec<Change>,
     ) {
+        self.prepare_despite(updates, switches, programs, Vec::new());
+    }
+
+    /// The same, for somebody who has seen what speaks against it and wants it anyway.
+    fn prepare_despite(
+        self: &Rc<Self>,
+        updates: BTreeMap<String, String>,
+        switches: Values,
+        programs: Vec<Change>,
+        despite: Vec<Doubt>,
+    ) {
         let Some(place) = self.data.borrow().place.clone() else { return };
         let mut order = Order { place, updates, switches, programs };
         if let Some(waiting) = &self.data.borrow().prepared {
@@ -775,13 +794,16 @@ impl App {
             updates: order.updates.clone(),
             switches: order.switches.clone(),
             programs: order.programs.clone(),
+            despite: despite.clone(),
         };
         let switches = order.switches.clone();
         self.start(
             Subject { title, task, sources },
             &prepare::STEPS,
             true,
-            move |live, cancel| prepare::prepare(&order, live, cancel),
+            move |live, cancel| {
+                prepare::prepare(&order, &|question| despite.contains(&question.doubt), live, cancel)
+            },
             move |app, prepared| {
                 // What somebody chose in the meantime still waits.
                 app.choices.borrow_mut().draft.retain(|key, value| switches.get(key) != Some(value));
@@ -887,7 +909,16 @@ impl App {
             move || prepared.discard(),
             move |result| {
                 match result {
-                    Ok(()) => app.tell("Discarded. Your system stays as it is", false),
+                    Ok(others) if others.is_empty() => {
+                        app.tell("Discarded. Your system stays as it is", false);
+                    }
+                    Ok(others) => {
+                        let names = known::names(&others);
+                        app.tell(
+                            format!("Discarded, but {names} has other changes and stays as it is"),
+                            true,
+                        );
+                    }
                     Err(error) => app.tell(format!("{error:#}"), true),
                 }
                 app.load(false);

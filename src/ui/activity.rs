@@ -17,6 +17,7 @@ use super::{
     words,
 };
 use crate::engine::{
+    explain::Again,
     history::Task,
     live::{ItemKind, ItemState, State, Step, StepState},
     nixlog::duration,
@@ -194,7 +195,7 @@ pub fn notice(symbol: &str, title: &str, text: &str, is_bad: bool) -> gtk::Box {
 
 /// The song stops at the line where it broke, and that line says why.
 fn failed(app: &Rc<App>, content: &gtk::Box, finished: &Finished) {
-    let Finished { title, task, problem, live, from, .. } = finished;
+    let Finished { title, task, problem, changed, live, from, .. } = finished;
     let stage = Stage::new(live, false);
     let (at, name, has_items) = {
         let mut state = live.lock();
@@ -219,6 +220,9 @@ fn failed(app: &Rc<App>, content: &gtk::Box, finished: &Finished) {
     if !problem.text().is_empty() {
         words.append(&paragraph(&problem.text(), &["dim"]));
     }
+    if let Some(changed) = changed {
+        words.append(&paragraph(changed.sentence(), &["dim"]));
+    }
     body.append(&words);
     if !problem.excerpt.is_empty() {
         let text = paragraph(&problem.excerpt, &["excerpt"]);
@@ -236,16 +240,43 @@ fn failed(app: &Rc<App>, content: &gtk::Box, finished: &Finished) {
     let bar = dock(title, &where_it_broke);
     let (closing, page) = (Rc::clone(app), *from);
     bar.append(&text_button("Close", &["ghost"], move || dismiss(&closing, page)));
-    let can_try = *task != Task::Unknown;
     let copying = Rc::clone(app);
-    let classes: &[&str] = if can_try { &[] } else { &["primary"] };
-    bar.append(&button("copy", "Copy", classes, move || copying.copy_report()));
-    if can_try {
-        let (trying, task) = (Rc::clone(app), task.clone());
-        let again = button("refresh", "Try again", &["primary"], move || trying.again(task.clone()));
+    let copy = |classes: &[&str]| button("copy", "Copy", classes, move || copying.copy_report());
+    let once_more = |symbol: &str, text: &str, task: Task, classes: &[&str]| {
+        let trying = Rc::clone(app);
+        let button = button(symbol, text, classes, move || trying.again(task.clone()));
         // A moment after the start, the program does not know yet what there is to try.
-        again.set_sensitive(app.data.borrow().is_loaded);
-        bar.append(&again);
+        button.set_sensitive(app.data.borrow().is_loaded);
+        button
+    };
+    let again = |classes: &[&str]| once_more("refresh", "Try again", task.clone(), classes);
+    let others = problem.source.as_ref().and_then(|source| task.without(source));
+    let anyway = match problem.again {
+        Again::Despite(doubt) => task.despite(doubt),
+        _ => None,
+    };
+    let primary: &[&str] = &["primary"];
+    // The last one is what helps most.
+    match (problem.again, others) {
+        _ if *task == Task::Unknown => bar.append(&copy(primary)),
+        (Again::AfterChange, None) => {
+            bar.append(&again(&[]));
+            bar.append(&copy(primary));
+        }
+        (Again::AfterChange, Some(others)) => {
+            bar.append(&copy(&[]));
+            bar.append(&again(&[]));
+            bar.append(&once_more("download", "Update the others", others, primary));
+        }
+        (_, others) => {
+            bar.append(&copy(&[]));
+            for (text, task) in [("Update the others", others), ("Go on anyway", anyway)] {
+                if let Some(task) = task {
+                    bar.append(&once_more("chevron", text, task, &[]));
+                }
+            }
+            bar.append(&again(primary));
+        }
     }
     app.dock(&bar);
 }

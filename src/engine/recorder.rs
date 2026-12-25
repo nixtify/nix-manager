@@ -17,6 +17,7 @@ use std::{
 };
 
 use super::{
+    changed::{Changed, Snapshot},
     check,
     explain::Problem,
     generations,
@@ -142,6 +143,7 @@ pub struct Ending {
     pub text: String,
     pub is_bad: bool,
     pub problem: Option<Problem>,
+    pub changed: Changed,
     /// Whether somebody was there to see it.
     pub is_seen: bool,
 }
@@ -149,17 +151,27 @@ pub struct Ending {
 /// The record of a job that runs.
 pub struct Recorder {
     pub ticket: Ticket,
-    log: Log,
+    live: Live,
+    before: Snapshot,
+    /// The most that the job can change.
+    reach: Changed,
 }
 
 impl Recorder {
     /// Begins to write down a job that tells `live` what it does.
     pub fn start(history: History, subject: Subject, live: &Live) -> Self {
-        let (ticket, log) = (Ticket::default(), live.log.clone());
-        if let Some(inbox) = log.0.clone() {
+        let (ticket, before, reach) = (Ticket::default(), Snapshot::now(), subject.task.reach());
+        if let Some(inbox) = live.log.0.clone() {
+            let record = Record {
+                subject,
+                started: check::now(),
+                end: End::Running,
+                before: Some(before.clone()),
+                ..Record::default()
+            };
             let writer = Writer {
                 history,
-                record: Record { subject, started: check::now(), end: End::Running, ..Record::default() },
+                record,
                 live: live.clone(),
                 start: Instant::now(),
                 ticket: ticket.clone(),
@@ -173,13 +185,18 @@ impl Recorder {
             // Without this thread there is no record, but the job goes on.
             let _ = thread::Builder::new().spawn(move || writer.run(&inbox));
         }
-        Self { ticket, log }
+        Self { ticket, live: live.clone(), before, reach }
+    }
+
+    /// What the job has changed so far.
+    pub fn changed(&self) -> Changed {
+        self.before.since(&self.live.lock(), self.reach)
     }
 
     /// Ends the record. The answer comes once everything is on the disk, or cannot get there.
     pub fn end(&self, ending: Ending) -> async_channel::Receiver<()> {
         let (sender, receiver) = async_channel::bounded(1);
-        if let Some(inbox) = &self.log.0 {
+        if let Some(inbox) = &self.live.log.0 {
             inbox.lock().end = Some((ending, sender));
             inbox.has_ended.notify_one();
         }
@@ -199,8 +216,8 @@ struct Writer {
     transcript: Transcript,
     secrets: Secrets,
     is_saved: bool,
-    /// When the picture of the job was written.
-    drawn: Option<Instant>,
+    /// When the picture of the job was written, and what the job had changed by then.
+    drawn: Option<(Instant, (Changed, bool))>,
     /// Lines that could not be written, since the last one that could.
     lost: usize,
 }
@@ -265,9 +282,16 @@ impl Writer {
         if !self.is_saved {
             self.save();
         }
-        if self.drawn.is_none_or(|time| time.elapsed() > PICTURE) {
+        // What it has changed must be on the disk before the computer can stop.
+        let changed = self.changed();
+        if self.drawn.is_none_or(|(time, before)| time.elapsed() > PICTURE || before != changed) {
             self.draw();
         }
+    }
+
+    fn changed(&self) -> (Changed, bool) {
+        let state = self.live.lock();
+        (state.changed, state.is_open)
     }
 
     fn step(&self) -> String {
@@ -282,7 +306,7 @@ impl Writer {
 
     /// Writes down how the job looks.
     fn draw(&mut self) {
-        self.drawn = Some(Instant::now());
+        self.drawn = Some((Instant::now(), self.changed()));
         let Some(folder) = &self.folder else { return };
         let state = serde_json::to_vec(&*self.live.lock()).unwrap_or_default();
         let _ = util::write_atomic(&folder.path.join(history::STATE), &state, 0o600);
@@ -290,7 +314,7 @@ impl Writer {
 
     fn end(&mut self, ending: Ending, lines: &VecDeque<String>) {
         let clean = |text: &str| redact::secrets(text);
-        self.record.end = ending.end;
+        (self.record.end, self.record.changed) = (ending.end, Some(ending.changed));
         self.record.ended = check::now();
         self.record.seconds = self.start.elapsed().as_secs();
         (self.record.text, self.record.is_bad) = (clean(&ending.text), ending.is_bad);
@@ -432,7 +456,14 @@ mod tests {
     fn failure(excerpt: &str) -> Ending {
         let problem = Problem { excerpt: excerpt.into(), ..Problem::new("bad does not build", "Wait") };
         let text = problem.title.clone();
-        Ending { end: End::Failed, text, is_bad: true, problem: Some(problem), is_seen: false }
+        Ending {
+            end: End::Failed,
+            text,
+            is_bad: true,
+            problem: Some(problem),
+            changed: Changed::Nothing,
+            is_seen: false,
+        }
     }
 
     #[test]

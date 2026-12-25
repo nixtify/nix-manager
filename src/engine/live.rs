@@ -9,7 +9,7 @@ use std::{
 
 use serde::{Deserialize, Serialize, Serializer};
 
-use super::recorder::Log;
+use super::{changed::Changed, recorder::Log};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StepState {
@@ -179,6 +179,10 @@ pub struct State {
     /// Whether "Stop" would be a bad idea.
     #[serde(skip)]
     pub is_critical: bool,
+    /// What it knows itself to have changed. Everything else is found by looking.
+    pub changed: Changed,
+    /// Whether something has begun that goes on by itself, and nobody knows yet how it ends.
+    pub is_open: bool,
 }
 
 /// The picture of a job grows in the order in which everything began. Later only the order says what that was.
@@ -270,6 +274,12 @@ impl Live {
 
     pub fn now(&self, text: impl Into<String>) {
         self.lock().now = text.into();
+    }
+
+    /// Remembers that something is not as it was before.
+    pub fn has_changed(&self, what: Changed) {
+        let mut state = self.lock();
+        state.changed = state.changed.max(what);
     }
 
     pub fn tell(&self, symbol: &'static str, text: impl Into<String>, is_bad: bool) {

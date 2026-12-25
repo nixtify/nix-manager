@@ -10,6 +10,7 @@ use anyhow::Result;
 use serde::Deserialize;
 
 use super::{
+    ahead,
     explain::{ASK_FOR_HELP, Problem, signal_name},
     known::{self, Known},
     live::Live,
@@ -79,6 +80,9 @@ pub fn run(
     on_ready: impl Fn(),
     mut on_set: impl FnMut() -> Result<()>,
 ) -> Result<Done> {
+    if ahead::is_switching() {
+        return Err(ahead::another_switch().into());
+    }
     let program = helper();
     let mut command = if is_root() {
         Command::new(&program)
@@ -128,6 +132,7 @@ pub fn run(
                 error = news.error;
             }
             if !news.step.is_empty() {
+                live.lock().is_open = true;
                 let now = match news.step.as_str() {
                     "boot" => "Writing the boot menu",
                     "switch" => "Switching to the new system",
@@ -144,7 +149,13 @@ pub fn run(
             }
         })
     };
-    live.lock().is_critical = false;
+    {
+        let mut state = live.lock();
+        state.is_critical = false;
+        // The list of generations and the running system tell how a switch went. Nothing tells that of the splash.
+        let is_visible = arguments.first() != Some(&"splash") || code == Some(0);
+        state.is_open &= !is_visible || (code.is_none() && error.is_empty());
+    }
     let outcome = outcome?;
     if !is_ready {
         return Err(not_started(&outcome, &words).into());

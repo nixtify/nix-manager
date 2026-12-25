@@ -1,16 +1,22 @@
 //! Where the configuration is, and what state its folder is in.
 
 use std::{
-    collections::hash_map::DefaultHasher,
+    collections::{BTreeSet, HashSet},
     fs,
-    hash::{Hash, Hasher},
+    os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 
-use super::run::{self, git};
-use crate::paths;
+use super::{
+    ahead,
+    explain::Problem,
+    known,
+    run::{self, git},
+};
+use crate::{paths, util::Fingerprint};
 
 const CONF: &str = "/etc/nxctl.conf";
 
@@ -40,7 +46,8 @@ impl Place {
     }
 
     pub fn is_git(&self) -> bool {
-        self.folder.join(".git").exists()
+        // Nix looks for it in the same way, so the configuration can be a folder in something larger.
+        self.folder.ancestors().any(|folder| folder.join(".git").exists())
     }
 
     /// How Nix is told what to build, seen from the folder.
@@ -57,20 +64,22 @@ impl Place {
     /// Changes whenever something changes that a build would see. The lock file is left out, because every update
     /// brings one of its own.
     pub fn fingerprint(&self) -> String {
-        let mut hasher = DefaultHasher::new();
+        let mut sum = Fingerprint::default().with(&self.host);
         if self.is_git() {
             let without_lock = ["--", ".", ":(exclude)flake.lock"];
             for command in [
                 vec!["rev-parse", "HEAD:./"],
                 [&["diff", "HEAD", "--no-ext-diff", "--binary"][..], &without_lock].concat(),
             ] {
-                run::read(git(&self.folder, &command)).unwrap_or_default().hash(&mut hasher);
+                sum = sum.with(run::read(git(&self.folder, &command)).unwrap_or_default());
             }
         } else {
-            newest(&self.folder, 0).hash(&mut hasher);
+            for (path, time) in newest(&self.folder, 0) {
+                let time = time.and_then(|time| time.duration_since(UNIX_EPOCH).ok()).unwrap_or_default();
+                sum = sum.with(path.as_os_str().as_bytes()).with(time.as_nanos().to_le_bytes());
+            }
         }
-        self.host.hash(&mut hasher);
-        format!("{:016x}", hasher.finish())
+        sum.to_string()
     }
 
     /// Files that Nix will not see until Git knows about them.
@@ -79,19 +88,55 @@ impl Place {
         run::read(git(&self.folder, &list)).unwrap_or_default().lines().map(str::to_string).collect()
     }
 
-    pub fn check_conflicts(&self) -> Result<()> {
-        if self.is_git() {
-            let files = run::read(git(&self.folder, &["diff", "--name-only", "--diff-filter=U"]))?;
-            if let Some(file) = files.lines().next() {
-                bail!("{file} has a conflict that has to be solved first");
+    /// Files that the configuration names and that are there, but that Git does not know, so that Nix does not find
+    /// them.
+    pub fn missing_files(&self) -> Vec<String> {
+        if !self.is_git() {
+            return Vec::new();
+        }
+        let Ok(list) = run::read(git(&self.folder, &["ls-files", "-z"])) else { return Vec::new() };
+        let tracked: HashSet<PathBuf> =
+            list.split_terminator('\0').map(|name| self.folder.join(name)).collect();
+        // Everything below a submodule is known by its folder only, and has rules of its own.
+        let is_known = |path: &Path| path.ancestors().any(|path| tracked.contains(path));
+        let mut wanted = BTreeSet::from([self.folder.join("flake.nix")]);
+        for path in tracked.iter().filter(|path| path.extension().is_some_and(|end| end == "nix")) {
+            if let (Ok(text), Some(folder)) = (fs::read_to_string(path), path.parent()) {
+                wanted.extend(ahead::named_files(&text, folder));
             }
         }
-        Ok(())
+        let wanted =
+            wanted.into_iter().map(|path| if path.is_dir() { path.join("default.nix") } else { path });
+        let missing: BTreeSet<PathBuf> = wanted.filter(|path| path.is_file() && !is_known(path)).collect();
+        let name = |path: &PathBuf| Some(path.strip_prefix(&self.folder).ok()?.display().to_string());
+        missing.iter().filter_map(name).collect()
+    }
+
+    pub fn check_conflicts(&self) -> Result<()> {
+        if !self.is_git() {
+            return Ok(());
+        }
+        let list = run::read(git(&self.folder, &["ls-files", "--unmerged"]))?;
+        // "100644 ce01362 1\tname", once for each side.
+        let mut files: Vec<String> =
+            list.lines().filter_map(|line| Some(line.split_once('\t')?.1.to_string())).collect();
+        files.dedup();
+        if files.is_empty() {
+            return Ok(());
+        }
+        let title = match files.as_slice() {
+            [one] => format!("{one} has a conflict"),
+            _ => format!("{} files have a conflict", files.len()),
+        };
+        Err(Problem::new(title, "Decide which lines stay, then run “git add” for each file.")
+            .because(format!("Git could not bring two versions of {} together.", known::names(&files)))
+            .after_change()
+            .into())
     }
 }
 
 /// Without Git, the times of the files have to do.
-fn newest(folder: &Path, depth: usize) -> Vec<(PathBuf, Option<std::time::SystemTime>)> {
+fn newest(folder: &Path, depth: usize) -> Vec<(PathBuf, Option<SystemTime>)> {
     let mut found = Vec::new();
     for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
         let path = entry.path();
@@ -137,11 +182,36 @@ pub fn remember<T: serde::Serialize>(path: &Path, value: &T) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::util::Scratch;
 
     #[test]
     fn quoted_values() {
         let some = |text: &str| Some(text.to_string());
         assert_eq!(parse("REPO='/home/a b/it'\\''s'\nHOST=desk\n"), (some("/home/a b/it's"), some("desk")));
         assert_eq!(parse("REPO=\"/x\"\n"), (some("/x"), None));
+    }
+
+    #[test]
+    fn files_that_git_does_not_know() {
+        let scratch = Scratch::new("unknown-files");
+        let folder = scratch.0.join("config");
+        fs::create_dir_all(folder.join("users")).unwrap();
+        let place = Place { folder: folder.clone(), host: "desk".into() };
+        let write = |name: &str, text: &str| fs::write(folder.join(name), text).unwrap();
+        write("flake.nix", "{ imports = [ ./host.nix ./users ]; }");
+        write("host.nix", "{ imports = [ ./disk.nix ./gone.nix ]; }");
+        write("disk.nix", "{ }");
+        write("users/default.nix", "{ }");
+        write("notes.nix", "nobody needs this");
+        assert!(!place.is_git() && place.missing_files().is_empty());
+        // The configuration can be a folder in something larger.
+        run::read(git(&scratch.0, &["init", "-q"])).unwrap();
+        assert!(place.is_git());
+        assert_eq!(place.missing_files(), ["flake.nix"]);
+        run::read(git(&folder, &["add", "flake.nix", "host.nix"])).unwrap();
+        assert_eq!(place.missing_files(), ["disk.nix", "users/default.nix"]);
+        run::read(git(&folder, &["add", "."])).unwrap();
+        assert!(place.missing_files().is_empty());
+        assert!(place.check_conflicts().is_ok());
     }
 }

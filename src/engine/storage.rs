@@ -12,6 +12,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use super::{
+    changed::Changed,
     explain::Problem,
     generations::{self, Generation},
     live::{ItemKind, ItemState, Live},
@@ -224,6 +225,7 @@ pub fn collect(expected: u64, live: &Live, cancel: &Cancel) -> Result<u64> {
         {
             if count == 0 {
                 live.step("Delete", "Deleting what nothing needs");
+                live.has_changed(Changed::Store);
             }
             count += 1;
             let mut live = live.lock();
@@ -287,6 +289,7 @@ pub fn optimise(live: &Live, cancel: &Cancel) -> Result<u64> {
             live.counted = (done as usize, all as usize);
         } else if let Some(size) = nixlog::linked(line) {
             live.lock().received += size;
+            live.has_changed(Changed::Store);
         } else if let Some(path) =
             line.split_once("optimising path '").and_then(|(_, rest)| rest.split('\'').next())
         {

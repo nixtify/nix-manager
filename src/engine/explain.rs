@@ -1,7 +1,10 @@
 //! Says what went wrong in a way that helps. Nix is thorough about that, but the one line that matters is hard to find.
 //! What there is to say about it stands in `reasons.rs`.
 
-use std::{collections::VecDeque, fmt};
+use std::{
+    collections::{BTreeSet, VecDeque},
+    fmt,
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -202,6 +205,16 @@ impl Failure {
     pub fn hear(&mut self, line: &str) {
         let line = plain(line);
         if line.starts_with("error:") { keep(&mut self.messages, line) } else { keep(&mut self.others, line) }
+    }
+
+    /// Servers with packages that did not answer. Nix goes on without them and builds what they have.
+    pub fn silent_servers(&self) -> BTreeSet<String> {
+        let server = |text: &String| {
+            let address = text.strip_prefix("unable to download '")?.split_once('\'')?.0;
+            let is_cache = address.ends_with("/nix-cache-info") || address.ends_with(".narinfo");
+            is_cache.then(|| known::host(address).to_string())
+        };
+        self.warnings.iter().filter_map(server).collect()
     }
 
     /// What the configuration warns about, although it works.
@@ -614,6 +627,8 @@ mod tests {
         failure.warn("evaluation warning: The option `a.b' defined in `/nix/store/x-source/host.nix' has been renamed to `a.c'.");
         failure.warn("evaluation warning: Something\nis old.");
         failure.warn("warning: Git tree '/home/demo/n' is dirty");
+        failure.warn("warning: unable to download 'https://cache.example.org/nix-cache-info': HTTP error 500; retrying in 300 ms");
+        assert_eq!(failure.silent_servers().into_iter().collect::<Vec<_>>(), ["cache.example.org"]);
         assert_eq!(failure.notes(), ["a.b is called a.c now. It is in host.nix", "Something is old."]);
     }
 

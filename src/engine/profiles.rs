@@ -88,7 +88,7 @@ struct Element {
 }
 
 /// The link that stands for the profile of this user.
-fn link() -> PathBuf {
+pub(super) fn link() -> PathBuf {
     let usual = paths::state_home().join("nix/profiles/profile");
     let short = paths::home().join(".nix-profile");
     match fs::read_link(&short) {

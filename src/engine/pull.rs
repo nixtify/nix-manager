@@ -6,6 +6,7 @@ use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 
 use super::{
+    changed::Changed,
     explain::Problem,
     live::Live,
     nixlog::{self, Reader},
@@ -109,6 +110,9 @@ pub fn pull(place: &Place, live: &Live) -> Result<usize> {
     let merged = run::read(git(folder, &["merge", "--ff-only", "--autostash", &upstream]));
     if let Some(text) = &local {
         crate::util::write_atomic(&lock, text, 0o644)?;
+    }
+    if merged.is_ok() {
+        live.has_changed(Changed::Configuration);
     }
     place.check_conflicts()?;
     merged.map_err(|error| {

@@ -2,7 +2,7 @@
 
 use std::{
     borrow::Cow,
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
     process::Command,
     time::{Duration, Instant},
@@ -99,6 +99,8 @@ pub struct Plan {
     pub fetches: Vec<String>,
     pub download: u64,
     pub unpacked: u64,
+    /// Servers with packages that did not answer, so what they have is among the builds.
+    pub silent: BTreeSet<String>,
 }
 
 #[derive(Clone, Copy, PartialEq)]

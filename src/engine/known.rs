@@ -198,6 +198,22 @@ pub fn names(list: &[String]) -> String {
     }
 }
 
+/// "12.3 GB", with the units that disks are sold in.
+pub fn size(bytes: u64) -> String {
+    let (mut number, mut unit) = (bytes as f64, "bytes");
+    for next in ["kB", "MB", "GB", "TB"] {
+        if number < 1000.0 {
+            break;
+        }
+        (number, unit) = (number / 1000.0, next);
+    }
+    if unit == "bytes" || number >= 100.0 {
+        format!("{number:.0} {unit}")
+    } else {
+        format!("{number:.1} {unit}")
+    }
+}
+
 /// Starts with a capital letter and has a full stop.
 pub fn sentence(text: &str) -> String {
     ended(&capital(text.trim()))
