@@ -55,6 +55,13 @@ const KEYS: [&str; 11] = [
 /// Names that stand before a whole line of secrets.
 const LINES: [&str; 3] = ["access-tokens", "authorization", "cookie"];
 
+/// Names that only mean something secret in an address, as in `?sig=…`. Longer ones can end like this.
+const PARAMETERS: [&str; 4] = ["auth", "key", "sig", "signature"];
+
+/// How a private key begins and ends. It has many lines, but never as many as this.
+const KEY: (&str, &str) = ("-----begin", "-----end");
+const KEY_LINES: usize = 200;
+
 /// Addresses that everybody has. They say which source or cache has trouble.
 const PUBLIC: [&str; 9] = [
     "github:nixos/",
@@ -74,15 +81,50 @@ const SCHEMES: [&str; 4] = ["://", "github:", "gitlab:", "sourcehut:"];
 /// Names that say nothing about anybody.
 const COMMON: [&str; 5] = ["root", "user", "nix", "nixos", "localhost"];
 
-/// Takes out what opens a door: tokens, passwords, and what is needed to log in to an address.
+/// Takes out what opens a door: tokens, passwords, private keys, and what is needed to log in to an address.
 pub fn secrets(text: &str) -> String {
-    let without = |line: &str| {
-        let line = replace(line, GONE, next_line);
-        let line = replace(&line, GONE, next_token);
-        let line = replace(&line, GONE, next_login);
-        replace(&line, GONE, next_value)
-    };
-    text.split_inclusive('\n').map(without).collect()
+    Secrets::default().take_out(text)
+}
+
+/// Does the same for a text that comes in parts, because a private key can begin in one and end in another.
+#[derive(Default)]
+pub struct Secrets {
+    /// How many more lines can belong to a key.
+    in_key: usize,
+}
+
+impl Secrets {
+    pub fn take_out(&mut self, text: &str) -> String {
+        text.split_inclusive('\n').map(|line| self.without(line)).collect()
+    }
+
+    fn without(&mut self, line: &str) -> String {
+        let mut line = self.without_key(line);
+        for next in [next_line, next_token, next_login, next_parameter, next_value] {
+            line = replace(&line, GONE, next);
+        }
+        line
+    }
+
+    fn without_key(&mut self, line: &str) -> String {
+        let low = line.to_ascii_lowercase();
+        let end = low.trim_end().len();
+        if let Some(start) = low.find(KEY.0).filter(|start| low[*start..].contains("private key")) {
+            self.in_key = if low[start..].contains(KEY.1) { 0 } else { KEY_LINES };
+            return format!("{}{GONE}{}", &line[..start], &line[end..]);
+        }
+        if self.in_key == 0 {
+            return line.into();
+        }
+        self.in_key = if low.contains(KEY.1) { 0 } else { self.in_key - 1 };
+        // Several builds talk at the same time, so not every line belongs to the key. Each begins with a name and "> ".
+        let start = low[..end].rfind("> ").map_or(0, |at| at + 2);
+        let is_of_key = |letter: char| letter.is_ascii_alphanumeric() || "+/=".contains(letter);
+        if start < end && low[start..end].trim_start().chars().all(is_of_key) {
+            return format!("{}{GONE}{}", &line[..start], &line[end..]);
+        }
+        line.into()
+    }
 }
 
 /// Somebody and a computer whose traces are taken out.
@@ -121,10 +163,12 @@ pub fn private(text: &str, person: &Person) -> String {
     }
     let edge = |letter: char| is_edge(letter) || letter == '=' || letter == ':';
     let homes = named_after(&text, "/home/", |before| before.is_none_or(edge));
-    let computers = named_after(&text, "nixosConfigurations.", |_| true);
+    let systems = named_after(&text, "nixos-system-", |_| true);
+    let systems = systems.iter().map(|name| without_version(name).to_string());
+    let computers = named_after(&text, "nixosConfigurations.", |_| true).into_iter().chain(systems).collect();
     text = text.split_inclusive(is_edge).map(without_address).collect();
     text = without_names(text, [&person.names[..], &homes].concat(), "[user]");
-    without_names(text, [&person.computers[..], &computers].concat(), "[computer]")
+    without_names(text, [person.computers.clone(), computers].concat(), "[computer]")
 }
 
 /// Puts something else in the place of everything that `next` finds in the text in small letters, from a place on.
@@ -185,6 +229,18 @@ fn next_login(low: &str, from: usize) -> Option<Range<usize>> {
             &low[start..][..length(&low[start..], |letter| !is_edge(letter) && !"/?#".contains(letter))];
         // This one is the same for everybody.
         host.rfind('@').filter(|end| &host[..*end] != "git").map(|end| start..start + end)
+    })
+}
+
+/// The value in `?sig=value` or `&key=value`.
+fn next_parameter(low: &str, from: usize) -> Option<Range<usize>> {
+    low[from..].match_indices(['?', '&']).find_map(|(at, _)| {
+        let start = from + at + 1;
+        let name = &low[start..][..length(&low[start..], is_of_name)];
+        let start = start + name.len() + 1;
+        let value = low[start - 1..].strip_prefix('=')?;
+        let length = length(value, |letter| !is_edge(letter) && letter != '&');
+        (length > 0 && PARAMETERS.iter().any(|end| name.ends_with(end))).then(|| start..start + length)
     })
 }
 
@@ -257,6 +313,12 @@ fn named_after(text: &str, word: &str, fits: impl Fn(Option<char>) -> bool) -> V
     names.sort();
     names.dedup();
     names
+}
+
+/// "my-desk-27" → "my-desk", because a dot ends the name in the middle of a version.
+fn without_version(name: &str) -> &str {
+    let is_number = |end: &str| end.starts_with(|letter: char| letter.is_ascii_digit());
+    name.rsplit_once('-').filter(|(_, end)| is_number(end)).map_or(name, |(start, _)| start)
 }
 
 fn without_names(text: String, mut names: Vec<String>, with: &str) -> String {
@@ -352,6 +414,29 @@ mod tests {
     }
 
     #[test]
+    fn signed_addresses_and_private_keys_go() {
+        let lines = [
+            (
+                "get https://example.org/a?key=abc&id=1&X-Sig=d/e%3D, then",
+                "get https://example.org/a?key=[removed]&id=1&X-Sig=[removed], then",
+            ),
+            ("a ? key && b ?key", "a ? key && b ?key"),
+            (
+                "it has\nx> -----BEGIN OPENSSH PRIVATE KEY-----\nx> b3BlbnNzaC1r\ny> two words\nx> AAA=\nx> -----END OPENSSH PRIVATE KEY-----\nx> done\n",
+                "it has\nx> [removed]\nx> [removed]\ny> two words\nx> [removed]\nx> -----END OPENSSH PRIVATE KEY-----\nx> done\n",
+            ),
+            (r"k = '-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----'", "k = '[removed]"),
+            ("-----BEGIN CERTIFICATE-----\nabc", "-----BEGIN CERTIFICATE-----\nabc"),
+        ];
+        check(&lines, secrets);
+        let mut parts = Secrets::default();
+        assert_eq!(parts.take_out("-----BEGIN RSA PRIVATE KEY-----"), "[removed]");
+        assert_eq!(parts.take_out("abc"), "[removed]");
+        assert_eq!(parts.take_out("-----END RSA PRIVATE KEY-----"), "-----END RSA PRIVATE KEY-----");
+        assert_eq!(parts.take_out("abc"), "abc");
+    }
+
+    #[test]
     fn ordinary_lines_stay() {
         for line in [
             "syntax error near unexpected token `('",
@@ -380,6 +465,8 @@ mod tests {
                 ".#nixosConfigurations.\"laptop\".config, nixos-system-laptop-27.05",
                 ".#nixosConfigurations.\"[computer]\".config, nixos-system-[computer]-27.05",
             ),
+            // The configuration can have another name than the computer.
+            ("nixos-system-my-box-27.05.drv for my-box", "nixos-system-[computer]-27.05.drv for [computer]"),
             ("user@1000.service failed on nixos", "user@1000.service failed on nixos"),
             ("~/nixos/home/programs/git.nix, programs", "~/nixos/home/programs/git.nix, programs"),
         ];

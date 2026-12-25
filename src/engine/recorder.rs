@@ -23,7 +23,9 @@ use super::{
     history::{self, End, History, Record, Subject, Versions},
     live::Live,
     nixlog::Transcript,
-    place, redact, root, run, store,
+    place,
+    redact::{self, Secrets},
+    root, run, store,
 };
 use crate::util;
 
@@ -163,6 +165,7 @@ impl Recorder {
                 ticket: ticket.clone(),
                 folder: None,
                 transcript: Transcript::default(),
+                secrets: Secrets::default(),
                 is_saved: false,
                 drawn: None,
                 lost: 0,
@@ -194,6 +197,7 @@ struct Writer {
     /// Nothing as long as the disk does not want it.
     folder: Option<Folder>,
     transcript: Transcript,
+    secrets: Secrets,
     is_saved: bool,
     /// When the picture of the job was written.
     drawn: Option<Instant>,
@@ -238,7 +242,7 @@ impl Writer {
             let text = root::words(line).or_else(|| self.transcript.read(line));
             let Some(text) = text else { continue };
             let mut text: String =
-                redact::secrets(&text).lines().map(|line| util::shorten(line, LINE) + "\n").collect();
+                self.secrets.take_out(&text).lines().map(|line| util::shorten(line, LINE) + "\n").collect();
             if self.lost > 0 {
                 text = format!("[… lines that are missing here: {} …]\n{text}", self.lost);
             }
