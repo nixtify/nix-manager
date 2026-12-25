@@ -12,14 +12,17 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    check, generations,
+    check,
+    edit::Edit,
+    generations,
+    lists::{self, Change},
     live::Live,
     lock,
     nixlog::{self, Plan, Reader},
     place::{self, Place},
     root, run,
     store::{self, Changes},
-    switches::{Edit, Values},
+    switches::{self, Values},
 };
 use crate::{paths, util, util::Cancel};
 
@@ -69,6 +72,7 @@ pub struct Prepared {
     pub created: i64,
     pub updated: Vec<String>,
     pub switches: Values,
+    pub programs: Vec<Change>,
     pub changes: Changes,
     /// What somebody should know about how it was built.
     pub warnings: Vec<String>,
@@ -207,13 +211,21 @@ fn forget_worked() {
 
 /// Builds what was ordered. If that does not work, everything is as it was before.
 pub fn prepare(order: &Order, live: &Live, cancel: &Cancel) -> Result<Prepared> {
+    prepare_with(order, &[], live, cancel)
+}
+
+/// The same with changes to the lists of programs. They are written and taken back together with the switches.
+pub fn prepare_with(order: &Order, programs: &[Change], live: &Live, cancel: &Cancel) -> Result<Prepared> {
     live.step(LOOK_UP, "Looking at the configuration");
     order.place.check_conflicts()?;
-    let edit =
-        if order.switches.is_empty() { None } else { Some(Edit::make(&order.place, &order.switches)?) };
+    let mut files = lists::plan(&order.place, programs)?;
+    if !order.switches.is_empty() {
+        files.push(switches::plan(&order.place, &order.switches)?);
+    }
+    let edit = Edit::make(files)?;
     let missing = order.place.unknown_files();
     let warnings = missing.iter().take(3).map(|file| format!("{file} is not in Git, so Nix does not see it"));
-    let result = build(order, edit.clone(), warnings.collect(), live, cancel);
+    let result = build(order, programs, edit.clone(), warnings.collect(), live, cancel);
     if result.is_err()
         && let Some(edit) = edit
     {
@@ -224,8 +236,9 @@ pub fn prepare(order: &Order, live: &Live, cancel: &Cancel) -> Result<Prepared> 
 
 fn build(
     order: &Order,
+    programs: &[Change],
     edit: Option<Edit>,
-    warnings: Vec<String>,
+    mut warnings: Vec<String>,
     live: &Live,
     cancel: &Cancel,
 ) -> Result<Prepared> {
@@ -264,6 +277,7 @@ fn build(
     for (name, path) in [("Running", &running), ("New", &system)] {
         live.line(name, store::split_name(path).1);
     }
+    warnings.extend(lists::left_out(&system));
     let changes = if running.is_empty() || running == system {
         Changes::default()
     } else {
@@ -286,6 +300,7 @@ fn build(
         created: check::now(),
         updated: order.updates.keys().cloned().collect(),
         switches: order.switches.clone(),
+        programs: programs.to_vec(),
         changes,
         warnings,
         lock_before,
@@ -389,7 +404,7 @@ impl Prepared {
     }
 }
 
-/// Switches that were changed for something that was never built, because the program or the computer stopped.
+/// Files that were changed for something that was never built, because the program or the computer stopped.
 pub fn clean_up() {
     if let Some(edit) = Edit::left_over()
         && Prepared::recall().is_none_or(|prepared| prepared.edit.as_ref() != Some(&edit))

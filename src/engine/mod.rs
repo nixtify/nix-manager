@@ -2,11 +2,15 @@
 
 pub mod check;
 pub mod commits;
+pub mod edit;
 pub mod explain;
 pub mod facts;
 pub mod generations;
 pub mod gpu;
 pub mod index;
+pub mod listfile;
+#[allow(dead_code, unused_imports, reason = "The page for it comes next")]
+pub mod lists;
 pub mod live;
 pub mod lock;
 pub mod nixlog;

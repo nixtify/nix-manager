@@ -1,13 +1,20 @@
 //! The switches of the configuration: features, desktop and kernel. They are lines in `features.nix`, and only those
 //! lines are ever changed, in the same way as `nxctl` does it.
 
-use std::{collections::BTreeMap, fs, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+};
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
-use super::place::{self, Place};
-use crate::{paths, util};
+use super::{
+    edit::Rewrite,
+    place::{self, Place},
+};
+use crate::paths;
 
 const CATALOG: &str = "/etc/nxctl/catalog.json";
 
@@ -116,10 +123,19 @@ pub fn file(place: &Place) -> PathBuf {
     place.folder.join("hosts").join(&place.host).join("features.nix")
 }
 
+fn read_file(path: &Path) -> Result<String> {
+    fs::read_to_string(path).with_context(|| format!("Cannot read {}", paths::display(path)))
+}
+
 pub fn read(place: &Place) -> Result<Values> {
+    Ok(parse(&read_file(&file(place))?).0)
+}
+
+/// Works out the file with new values, but does not write it yet.
+pub fn plan(place: &Place, changes: &Values) -> Result<Rewrite> {
     let path = file(place);
-    let text = fs::read_to_string(&path).with_context(|| format!("Cannot read {}", paths::display(&path)))?;
-    Ok(parse(&text).0)
+    let before = read_file(&path)?;
+    Ok(Rewrite { after: render(&before, changes)?, before, path })
 }
 
 /// What a line sets: its key, its value, and where in the line the value is.
@@ -239,59 +255,6 @@ pub fn settle(values: &mut Values) -> Vec<String> {
         notes.push("The shell is now noctalia, because caelestia needs Hyprland alone".into());
     }
     notes
-}
-
-/// A change to the file that can be taken back.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Edit {
-    pub path: PathBuf,
-    pub before: String,
-    pub after: String,
-}
-
-fn note() -> PathBuf {
-    paths::state_dir().join("edit.json")
-}
-
-impl Edit {
-    /// Writes the new values, after making sure that they can be taken back even if the computer stops right now.
-    pub fn make(place: &Place, changes: &Values) -> Result<Self> {
-        let path = file(place);
-        let before =
-            fs::read_to_string(&path).with_context(|| format!("Cannot read {}", paths::display(&path)))?;
-        let edit = Self { after: render(&before, changes)?, before, path };
-        place::remember(&note(), &edit)?;
-        write(&edit.path, &edit.after)?;
-        Ok(edit)
-    }
-
-    /// Puts the old text back, unless somebody has changed the file since.
-    pub fn undo(&self) -> Result<()> {
-        if fs::read_to_string(&self.path)? == self.after {
-            write(&self.path, &self.before)?;
-        }
-        Self::keep()
-    }
-
-    /// The change is there to stay.
-    pub fn keep() -> Result<()> {
-        match fs::remove_file(note()) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
-            _ => Ok(()),
-        }
-    }
-
-    /// A change that was never finished, because the program or the computer stopped.
-    pub fn left_over() -> Option<Self> {
-        place::recall(&note())
-    }
-}
-
-fn write(path: &std::path::Path, text: &str) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    let mode = fs::metadata(path).map_or(0o644, |data| data.permissions().mode() & 0o777);
-    // The file can be a link into another folder, and must stay one.
-    util::write_atomic(&fs::canonicalize(path)?, text.as_bytes(), mode)
 }
 
 #[cfg(test)]
