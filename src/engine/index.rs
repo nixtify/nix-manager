@@ -121,6 +121,11 @@ impl Index {
         self.entries().find(|entry| entry.attribute == attribute)
     }
 
+    /// Whether there is this version of a package, however it is called inside of Nixpkgs.
+    pub fn has(&self, name: &str, version: &str) -> bool {
+        self.entries().any(|entry| entry.name == name && entry.version == version)
+    }
+
     /// Packages for what somebody typed, best first.
     pub fn search(&self, words: &str, limit: usize) -> Vec<Entry<'_>> {
         let words: Vec<String> = words.split_whitespace().map(str::to_lowercase).collect();

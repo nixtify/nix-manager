@@ -44,11 +44,14 @@ impl Head {
         Self { row, number, first, second }
     }
 
-    pub fn show(&self, number: &str, first: &str, second: &str) {
+    /// What is in the way of a job takes the place of the second line, see `State::pause`.
+    pub fn show(&self, number: &str, first: &str, second: &str, pause: Option<String>) {
         self.number.set_visible(!number.is_empty());
         self.number.set_text(Some(number));
         self.first.set_text(Some(first));
-        self.second.set_text(Some(second));
+        self.second.set_text(Some(pause.as_deref().unwrap_or(second)));
+        // It can be longer than the line.
+        self.second.set_tooltip_text(pause.as_deref());
     }
 }
 

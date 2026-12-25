@@ -66,9 +66,9 @@ impl Sources {
             bytes => format!("{} so far", words::size(bytes)),
         };
         if step.lines.is_empty() {
-            self.head.show("", &state.now, &second);
+            self.head.show("", &state.now, &second, state.pause());
         } else {
-            self.head.show(&format!("{here} / {}", step.lines.len()), "sources are here", &second);
+            self.head.show(&format!("{here} / {}", step.lines.len()), "sources are here", &second, state.pause());
         }
         set_text(&self.count, state.speed().map(words::rate).as_deref().unwrap_or_default());
     }

@@ -37,12 +37,13 @@ impl Counting {
         if !reads {
             return;
         }
+        let say = |number: &str, first: &str, second: &str| self.head.show(number, first, second, state.pause());
         let gone = state.count(ItemKind::Delete).0;
         let (done, all) = state.counted;
         let files = state.reading.all();
         match &*step.name {
             prepare::WORK_OUT if files > 0 => {
-                self.head.show(&figure(files), "files read", &state.now);
+                say(&figure(files), "files read", &state.now);
             }
             storage::DELETE => {
                 let of = if state.to_receive > 0 {
@@ -50,15 +51,15 @@ impl Counting {
                 } else {
                     format!("{} parts", figure(gone))
                 };
-                self.head.show(&words::size(state.received), "freed", &of);
+                say(&words::size(state.received), "freed", &of);
             }
             storage::LINK if all > 0 => {
                 let first = format!("{} of {} packages", figure(done), figure(all));
                 let freed = format!("{} freed so far", words::size(state.received));
-                self.head.show(&percent(state.fraction.unwrap_or(0.0)), &first, &freed);
+                say(&percent(state.fraction.unwrap_or(0.0)), &first, &freed);
             }
-            prepare::PASSWORD => self.head.show("", &state.now, "Your desktop asks for it"),
-            _ => self.head.show("", &state.now, ""),
+            prepare::PASSWORD => say("", &state.now, "Your desktop asks for it"),
+            _ => say("", &state.now, ""),
         }
     }
 }

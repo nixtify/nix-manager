@@ -24,6 +24,7 @@ use super::{
     words,
 };
 use crate::engine::{
+    explain::Again,
     history::Task,
     live::{ItemKind, ItemState, State, Step, StepState},
     nixlog::duration,
@@ -164,6 +165,9 @@ fn progress(app: &Rc<App>, job: &Job, state: &State) -> Bar {
 
 /// What is being done right now, in one line.
 pub fn sentence(state: &State) -> String {
+    if let Some(pause) = state.pause() {
+        return pause;
+    }
     let is_first = state.steps.first().is_some_and(|step| step.state == StepState::Active);
     if is_first && state.items.is_empty() && state.received > 0 {
         return format!("{}  ·  {}", state.now, words::size(state.received));
@@ -209,7 +213,7 @@ pub fn notice(symbol: &str, title: &str, text: &str, is_bad: bool) -> gtk::Box {
 
 /// The song stops at the line where it broke, and that line says why.
 fn failed(app: &Rc<App>, content: &gtk::Box, finished: &Finished) -> Bar {
-    let Finished { title, task, problem, live, from, .. } = finished;
+    let Finished { title, task, problem, changed, live, from, .. } = finished;
     let stage = Stage::new(live);
     let (at, name, has_items) = {
         let mut state = live.lock();
@@ -231,8 +235,11 @@ fn failed(app: &Rc<App>, content: &gtk::Box, finished: &Finished) -> Bar {
     clear(body);
     let words = column(6.0);
     words.append(&paragraph(&problem.title, &["figure"]));
-    if !problem.advice.is_empty() {
-        words.append(&paragraph(&problem.advice, &["dim"]));
+    if !problem.text().is_empty() {
+        words.append(&paragraph(&problem.text(), &["dim"]));
+    }
+    if let Some(changed) = changed {
+        words.append(&paragraph(changed.sentence(), &["dim"]));
     }
     body.append(&words);
     if !problem.excerpt.is_empty() {
@@ -256,10 +263,26 @@ fn failed(app: &Rc<App>, content: &gtk::Box, finished: &Finished) -> Bar {
     if *task == Task::Unknown {
         return bar.action(copy.best());
     }
-    let (trying, task) = (Rc::clone(app), task.clone());
-    let again = Action::new("refresh", "Try again", move || trying.again(task.clone()));
     // A moment after the start, the program does not know yet what there is to try.
-    bar.action(copy).action(again.best().ready(app.data.borrow().is_loaded))
+    let is_ready = app.data.borrow().is_loaded;
+    let once_more = |symbol: &'static str, text: &str, task: Task| {
+        let trying = Rc::clone(app);
+        Action::new(symbol, text, move || trying.again(task.clone())).ready(is_ready)
+    };
+    let again = once_more("refresh", "Try again", task.clone());
+    let others = problem.source.as_ref().and_then(|source| task.without(source));
+    let others = others.map(|others| once_more("download", "Update the others", others));
+    // The last one is what helps most.
+    match (problem.again, others) {
+        (Again::AfterChange, None) => bar.action(again).action(copy.best()),
+        (Again::AfterChange, Some(others)) => bar.action(copy).action(again).action(others.best()),
+        (Again::Despite(doubt), others) => {
+            let anyway = task.despite(doubt).map(|task| once_more("next", "Go on anyway", task));
+            let bar = others.into_iter().chain(anyway).fold(bar.action(copy), Bar::action);
+            bar.action(again.best())
+        }
+        (Again::Helps, others) => others.into_iter().fold(bar.action(copy), Bar::action).action(again.best()),
+    }
 }
 
 /// The new system is built. This says what it brings, before anything happens.

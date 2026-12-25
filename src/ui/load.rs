@@ -63,7 +63,7 @@ impl Load {
             (_, 0) => words::size(state.received),
             (_, all) => words::share(if fetched == fetches { all } else { state.received }, all),
         };
-        self.head.show(&percent(part), &first, &self.left(state));
+        self.head.show(&percent(part), &first, &self.left(state), state.pause());
 
         let of = |(done, all): (usize, usize), done_name, name| match all {
             0 => ("Nothing".into(), name),

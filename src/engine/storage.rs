@@ -1,11 +1,17 @@
 //! What takes how much room, and how to get some of it back.
 
-use std::{collections::BTreeMap, ffi::CString, path::Path, process::Command};
+use std::{
+    collections::BTreeMap,
+    ffi::CString,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use super::{
+    changed::Changed,
     explain::Problem,
     generations::{self, Generation},
     live::{ItemKind, ItemState, Live},
@@ -220,6 +226,7 @@ pub fn collect(expected: u64, live: &Live, cancel: &Cancel) -> Result<u64> {
         {
             if count == 0 {
                 live.step(DELETE, "Deleting what nothing needs");
+                live.has_changed(Changed::Store);
             }
             count += 1;
             let mut live = live.lock();
@@ -243,7 +250,7 @@ pub fn collect(expected: u64, live: &Live, cancel: &Cancel) -> Result<u64> {
         }
     })?;
     if !outcome.is_ok() {
-        return Err(std::mem::take(&mut reader.failure).explain().into());
+        return Err(reader.explain(&outcome, PathBuf::new()).into());
     }
     if count > 0 {
         live.result(format!("{} parts", nixlog::figure(count as usize)));
@@ -281,9 +288,12 @@ pub fn optimise(live: &Live, cancel: &Cancel) -> Result<u64> {
             live.fraction = (all > 0).then(|| done as f64 / all as f64);
             live.counted = (done as usize, all as usize);
         } else if let Some(size) = nixlog::linked(line) {
-            let mut live = live.lock();
-            let all = live.received + size;
-            live.receive(all);
+            {
+                let mut live = live.lock();
+                let all = live.received + size;
+                live.receive(all);
+            }
+            live.has_changed(Changed::Store);
         } else if let Some(path) =
             line.split_once("optimising path '").and_then(|(_, rest)| rest.split('\'').next())
         {
@@ -293,7 +303,7 @@ pub fn optimise(live: &Live, cancel: &Cancel) -> Result<u64> {
         reader.line(line);
     })?;
     if !outcome.is_ok() {
-        return Err(std::mem::take(&mut reader.failure).explain().into());
+        return Err(reader.explain(&outcome, PathBuf::new()).into());
     }
     Ok(disk().map_or(0, |now| now.left.saturating_sub(before.left)))
 }
@@ -311,7 +321,7 @@ fn optimised(line: &str) -> Option<(u64, u64)> {
 /// Deletes generations of the system, which needs admin rights.
 pub fn delete(numbers: &[u32], live: &Live, cancel: &Cancel, on_ready: impl Fn()) -> Result<()> {
     if numbers.is_empty() {
-        return Err(Problem::new("Nothing is selected", "").into());
+        return Err(Problem::new("Nothing is selected", "Choose the generations that can go.").into());
     }
     live.step(super::prepare::PASSWORD, "Waiting for the password");
     let numbers: Vec<String> = numbers.iter().map(u32::to_string).collect();

@@ -35,8 +35,8 @@ const APART: f32 = 10.0;
 const BAR: f32 = 4.0;
 /// How long a name needs until all of its letters are found, in seconds.
 const DECODES: f64 = 0.45;
-/// How much light a package has that is done.
-const PAST: f32 = 0.42;
+/// How much light a package has that is done, and its bar.
+const PAST: (f32, f32) = (0.42, 0.3);
 
 /// What a row says about its package. Everything in it is ready to be drawn.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -383,7 +383,7 @@ impl Lane {
         }
         let (look, known) = (look(), self.known());
         let palette = &look.palette;
-        let light = if words.is_over && !words.has_failed { PAST } else { 1.0 };
+        let (light, filled) = if words.is_over && !words.has_failed { PAST } else { (1.0, 1.0) };
         let imp::Layouts { name, small } = self.layouts();
         let apart = pxf(APART).round();
         let base = |layout: &pango::Layout| layout.baseline() as f32 / pango::SCALE as f32;
@@ -442,7 +442,7 @@ impl Lane {
             fill(room, palette.surface_highest.rgba(1.0));
             let part = (own.part.get() as f32 * room).round();
             if part > 0.0 {
-                fill(part.max(bar), palette.surface_highest.mix(palette.primary, light).rgba(1.0));
+                fill(part.max(bar), palette.surface_highest.mix(palette.primary, filled).rgba(1.0));
             }
         }
     }

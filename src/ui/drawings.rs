@@ -181,55 +181,6 @@ impl Blocks {
     }
 }
 
-/// How something went over the last minutes, one column for each number. The newest is on the right.
-pub struct Graph {
-    pub area: gtk::DrawingArea,
-    values: Rc<RefCell<Vec<f64>>>,
-}
-
-impl Graph {
-    pub fn new(height: f32, color: fn(&Palette) -> Color) -> Self {
-        let area = gtk::DrawingArea::builder().hexpand(true).content_height(px(height)).build();
-        let values: Rc<RefCell<Vec<f64>>> = Rc::default();
-        let shown = Rc::clone(&values);
-        area.set_draw_func(move |_, context, width, height| {
-            let look = look();
-            let values = shown.borrow();
-            let (width, height) = (f64::from(width), f64::from(height));
-            let step = f64::from(pxf(8.0)).round();
-            let wide = step - f64::from(pxf(3.0)).round();
-            let count = (width / step).floor() as usize;
-            let most = values.iter().copied().fold(f64::MIN_POSITIVE, f64::max);
-            let start = width - count as f64 * step;
-            let least = f64::from(pxf(3.0));
-            for column in 0..count {
-                // From the right to the left, so the oldest ones fall out.
-                let value =
-                    values.len().checked_sub(count - column).map_or(0.0, |index| values[index] / most);
-                let tall = (value * height).max(least);
-                let place = (start + column as f64 * step, height - tall, wide, tall);
-                rounded(context, place, f64::from(pxf(2.0) * look.corners));
-                let age = column as f32 / count as f32;
-                let color = if value > 0.0 {
-                    look.palette.surface_highest.mix(color(&look.palette), 0.25 + 0.75 * age)
-                } else {
-                    look.palette.surface_highest
-                };
-                paint(context, color, 1.0);
-                let _ = context.fill();
-            }
-        });
-        Self { area, values }
-    }
-
-    pub fn show(&self, values: &[f64]) {
-        if *self.values.borrow() != values {
-            self.values.replace(values.to_vec());
-            self.area.queue_draw();
-        }
-    }
-}
-
 /// The arrangement of the Overview in one of the styles, very small.
 pub fn style(style: Style) -> gtk::DrawingArea {
     let area = gtk::DrawingArea::builder().content_height(px(96.0)).build();

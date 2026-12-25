@@ -9,7 +9,9 @@ use std::{
 
 use serde::{Deserialize, Serialize, Serializer};
 
-use super::{course::Course, past::Past, prepare, reading::Reading, recorder::Log};
+use super::{
+    changed::Changed, course::Course, past::Past, prepare, reading::Reading, recorder::Log, silence::Silence,
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StepState {
@@ -214,9 +216,16 @@ pub struct State {
     /// Files or packages that were looked at, and about how many there are.
     #[serde(skip)]
     pub counted: (usize, usize),
+    /// Why nothing seems to happen.
+    #[serde(skip)]
+    pub silence: Silence,
     /// Whether "Stop" would be a bad idea.
     #[serde(skip)]
     pub is_critical: bool,
+    /// What it knows itself to have changed. Everything else is found by looking.
+    pub changed: Changed,
+    /// Whether something has begun that goes on by itself, and nobody knows yet how it ends.
+    pub is_open: bool,
 }
 
 /// The picture of a job grows in the order in which everything began. Later only the order says what that was.
@@ -278,6 +287,7 @@ impl Live {
         state.fraction = None;
         state.counted = (0, 0);
         state.start_loading(name);
+        state.silence = Silence::default();
         drop(state);
         self.log.step(name);
     }
@@ -326,6 +336,12 @@ impl Live {
         self.lock().now = text.into();
     }
 
+    /// Remembers that something is not as it was before.
+    pub fn has_changed(&self, what: Changed) {
+        let mut state = self.lock();
+        state.changed = state.changed.max(what);
+    }
+
     pub fn tell(&self, symbol: &'static str, text: impl Into<String>, is_bad: bool) {
         self.lock().events.push(Event { symbol, text: text.into(), is_bad });
     }
@@ -341,6 +357,7 @@ impl Live {
         state.fraction = None;
         state.is_critical = false;
         state.stop_loading();
+        state.silence = Silence::default();
     }
 }
 
@@ -373,6 +390,14 @@ impl State {
             step.lines.push(line);
             step.told += 1;
         }
+    }
+
+    /// What to say if the job waits for something, or if nobody has heard of it for a while.
+    pub fn pause(&self) -> Option<String> {
+        let mut active = self.items.iter().filter(|item| item.state == ItemState::Active);
+        let is_loading =
+            self.items.iter().any(|item| item.state == ItemState::Active && item.kind == ItemKind::Download);
+        self.silence.sentence(Instant::now(), active.next().is_some(), is_loading)
     }
 
     pub fn active_step(&self) -> Option<&Step> {

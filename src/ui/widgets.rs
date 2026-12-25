@@ -724,14 +724,13 @@ pub fn describe(widget: &impl IsA<gtk::Widget>, text: &str) {
     widget.upcast_ref::<gtk::Widget>().update_property(&[gtk::accessible::Property::Label(text)]);
 }
 
-/// Runs blocking work on another thread and continues here with its result.
+/// Runs blocking work on another thread and continues here with its result. That always comes, also if the work has a bug.
 pub fn background<T: Send + 'static>(
-    work: impl FnOnce() -> T + Send + 'static,
-    then: impl FnOnce(T) + 'static,
+    work: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
+    then: impl FnOnce(anyhow::Result<T>) + 'static,
 ) {
     glib::spawn_future_local(async move {
-        if let Ok(result) = gtk::gio::spawn_blocking(work).await {
-            then(result);
-        }
+        let result = gtk::gio::spawn_blocking(|| crate::engine::explain::guarded(work)).await;
+        then(result.unwrap_or_else(|_| Err(anyhow::anyhow!("The work was never done"))));
     });
 }
