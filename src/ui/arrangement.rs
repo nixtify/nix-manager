@@ -11,7 +11,7 @@ use super::{
     page::Page,
     pane::Pane,
     style,
-    widgets::{column, label, line, scrolled},
+    widgets::{column, label, line, scrolled, set_text},
 };
 
 /// The row of tabs in a map.
@@ -35,7 +35,13 @@ pub struct Arrangement {
     /// The first map with tabs.
     folded: Option<&'static Plan>,
     tabs: gtk::Box,
-    buttons: RefCell<Vec<(char, gtk::ToggleButton)>>,
+    buttons: RefCell<Vec<Tab>>,
+}
+
+struct Tab {
+    letter: char,
+    button: gtk::ToggleButton,
+    name: gtk::Label,
 }
 
 impl Arrangement {
@@ -88,7 +94,7 @@ impl Arrangement {
         let button = gtk::ToggleButton::builder().child(&words).build();
         pane.bind_property("visible", &button, "visible").sync_create().build();
         let mut buttons = self.buttons.borrow_mut();
-        button.set_group(buttons.first().map(|(_, first)| first));
+        button.set_group(buttons.first().map(|first| &first.button));
         let last = self.app.choices.borrow().tabs.get(&self.page).copied();
         if buttons.is_empty() || last == Some(letter) {
             button.set_active(true);
@@ -104,6 +110,23 @@ impl Arrangement {
             }
         });
         self.tabs.append(&button);
-        buttons.push((letter, button));
+        buttons.push(Tab { letter, button, name: words });
+    }
+
+    /// Gives a tab another name, for a pane that is not always about the same thing.
+    pub fn rename(&self, letter: char, name: &str) {
+        if let Some(tab) = self.buttons.borrow().iter().find(|tab| tab.letter == letter) {
+            set_text(&tab.name, name);
+        }
+    }
+
+    /// Brings a pane into view that can be behind a tab.
+    pub fn open(&self, letter: char) {
+        let buttons = self.buttons.borrow();
+        let button = buttons.iter().find(|tab| tab.letter == letter).map(|tab| tab.button.clone());
+        drop(buttons);
+        if let Some(button) = button {
+            button.set_active(true);
+        }
     }
 }
