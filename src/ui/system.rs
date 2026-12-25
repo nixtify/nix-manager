@@ -1,103 +1,143 @@
-//! The switches of the configuration: what is in the system, the desktop, the kernel and the boot splash.
+//! The switches of the configuration: the desktop, how the computer starts, and what else is in the system. Nothing is
+//! written before a build, and that takes what is chosen on the page Programs as well.
 
-use std::{collections::BTreeSet, rc::Rc};
+mod facts;
+mod rows;
+
+use std::rc::Rc;
 
 use gtk::{Align, prelude::*};
 
 use super::{
     App,
-    page::Page,
-    widgets::{
-        Section, badge, chips, choice, clear, column, columns, empty, insert, label, line, paragraph, px,
-        setting, toggle,
-    },
-    words,
+    arrangement::Arrangement,
+    bar::Bar,
+    head::Head,
+    mosaic::Plan,
+    page::{Living, Page, What},
+    updates::nowhere,
+    widgets::{Slot, empty, waiting},
 };
-use crate::engine::switches::{
-    self, COMPOSITORS, Catalog, Effect, Feature, KERNEL, SESSION, SHELL, SPLASH, Value,
+use crate::engine::{
+    splash,
+    switches::{self, Value, Values},
 };
+use facts::Known;
+pub use facts::{needs, says, sentences, title};
+use rows::Rows;
 
-/// "gnome-tools" → "Gnome tools"
-pub fn title(key: &str) -> String {
-    match key {
-        KERNEL => return "Kernel".into(),
-        COMPOSITORS => return "Compositors".into(),
-        SESSION => return "Starts with".into(),
-        SHELL => return "Shell".into(),
-        SPLASH => return "Boot splash".into(),
-        _ => {}
-    }
-    let words = key.replace('.', ": ").replace('-', " ");
-    let words: Vec<&str> = words.split(' ').map(|word| if word == "ai" { "AI" } else { word }).collect();
-    words::sentence(&words.join(" "))
+/// The desktop and the start on the left, everything else beside them. M is there if there is nothing to choose.
+const PLANS: [Plan; 2] =
+    [Plan { from: 760.0, map: &["MM", "dF", "SF"] }, Plan { from: 0.0, map: &["M", "=", "*"] }];
+
+pub struct System {
+    app: Rc<App>,
+    panes: Arrangement,
+    head: Head,
+    desktop: Rows,
+    start: Rows,
+    features: Rows,
+    missing: Slot<Option<Missing>>,
 }
 
-pub fn fill(app: &Rc<App>, content: &gtk::Box) {
-    clear(content);
-    content.append(&label("System", &["title"]));
-    let data = app.data.borrow();
-    if !data.is_loaded {
-        return;
+/// Why there is nothing to choose.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Missing {
+    /// Nobody knows yet.
+    Reading,
+    Configuration,
+    Switches,
+}
+
+impl System {
+    pub fn new(app: &Rc<App>) -> Self {
+        let (panes, head) = (Arrangement::new(app, Page::System, &PLANS), Head::new());
+        let [desktop, start, features] = ["Desktop", "Start", "Features"].map(|name| Rows::new(app, name));
+        // Their frames end below the last row, or at the bar if there are more.
+        for rows in [&desktop, &start, &features] {
+            rows.pane.set_valign(Align::Start);
+        }
+        let missing = Slot::new();
+        missing.place.set_valign(Align::Center);
+        panes.set_head(&head.widget);
+        panes.put_only('m', &missing.place);
+        panes.put('d', "Desktop", &desktop.pane);
+        panes.put('s', "Start", &start.pane);
+        panes.put('f', "Features", &features.pane);
+        Self { app: Rc::clone(app), panes, head, desktop, start, features, missing }
     }
-    let Some(catalog) = data.catalog.as_ref().filter(|_| !data.switches.is_empty()) else {
-        content.append(&empty(
-            "switches",
-            "This configuration has no switches",
-            "They come from features.nix, in configurations that use nxctl.",
-        ));
-        return;
-    };
-    if let Some(bar) = app.draft_bar(Page::System) {
-        app.dock(bar);
-    }
-    let mut parts: Vec<(usize, gtk::Widget)> = Vec::new();
-    for fill in [desktop, basics] {
-        let part = column(18.0);
-        fill(app, &part, catalog);
-        if part.first_child().is_some() {
-            parts.push((4, part.upcast()));
+
+    fn missing(&self) -> Option<Missing> {
+        let data = self.app.data.borrow();
+        match () {
+            () if !data.is_loaded => Some(Missing::Reading),
+            () if data.place.is_none() => Some(Missing::Configuration),
+            () if data.catalog.is_none() || data.switches.is_empty() => Some(Missing::Switches),
+            () => None,
         }
     }
-    for category in categories(catalog) {
-        let features: Vec<&Feature> = catalog
-            .features
-            .iter()
-            .filter(|one| one.category == category && data.switches.contains_key(&one.name))
-            .collect();
-        if !features.is_empty() {
-            let part = column(18.0);
-            let section = Section::new(&part, &category);
-            let mut size = 1;
-            for feature in features {
-                section.add(&feature_row(app, catalog, feature));
-                size += 1 + feature.parts.len();
+
+    fn show_missing(&self, missing: Option<Missing>) {
+        self.missing.place.set_visible(missing.is_some());
+        self.missing.show(missing, |place, missing| match missing {
+            Some(Missing::Reading) => place.append(&waiting("Reading your configuration")),
+            Some(Missing::Configuration) => place.append(&nowhere(&self.app)),
+            Some(Missing::Switches) => place.append(&empty(
+                "switches",
+                "This configuration has no switches",
+                "They come from features.nix, in configurations that use nxctl.",
+            )),
+            None => {}
+        });
+    }
+}
+
+impl Living for System {
+    fn widget(&self) -> gtk::Widget {
+        self.panes.widget()
+    }
+
+    fn update(&self, _: What) {
+        let missing = self.missing();
+        self.show_missing(missing);
+        let catalog = self.app.data.borrow().catalog.clone().unwrap_or_default();
+        let values = chosen(&self.app);
+        let known = Known { catalog: &catalog, values: &values };
+        let groups = match missing {
+            Some(_) => Default::default(),
+            None => [known.desktop(), known.start(splash::is_there()), known.features()],
+        };
+        for (rows, groups) in [&self.desktop, &self.start, &self.features].into_iter().zip(groups) {
+            rows.update(groups, &known);
+        }
+        match (missing, known.count()) {
+            (Some(_), _) | (None, (_, 0)) => self.head.show("System", ""),
+            (None, (on, all)) => {
+                self.head
+                    .show(&format!("{on} of {all} features are on"), "Nothing changes before you rebuild");
             }
-            parts.push((size, part.upcast()));
         }
     }
-    content.append(&columns(parts));
-}
 
-fn categories(catalog: &Catalog) -> Vec<String> {
-    let mut list = catalog.categories.clone();
-    let others: BTreeSet<&String> = catalog.features.iter().map(|one| &one.category).collect();
-    for other in others {
-        if !list.contains(other) {
-            list.push(other.clone());
+    fn bar(&self) -> Bar {
+        if self.missing().is_some() {
+            return Bar::default();
         }
+        let rest = || Bar::new("Nothing to build", "Your system has everything that is chosen here");
+        self.app.draft_bar(Page::System).unwrap_or_else(rest)
     }
-    list
 }
 
-/// The value as it would be after the next build.
-fn value(app: &App, key: &str) -> Option<Value> {
-    let choices = app.choices.borrow();
-    choices.draft.now().switches.get(key).cloned().or_else(|| app.data.borrow().switches.get(key).cloned())
-}
-
-fn set(app: &Rc<App>, key: &str, value: Value) {
+/// Everything as it would be after the next build.
+fn chosen(app: &App) -> Values {
     let mut values = app.data.borrow().switches.clone();
     values.extend(app.choices.borrow().draft.now().switches.clone());
+    values
+}
+
+/// Takes another value into the draft, and whatever has to change with it.
+fn choose(app: &Rc<App>, key: &str, value: Value) {
+    let mut values = chosen(app);
     values.insert(key.into(), value);
     let notes = switches::settle(&mut values);
     if notes.is_empty() {
@@ -106,146 +146,4 @@ fn set(app: &Rc<App>, key: &str, value: Value) {
         app.tell(notes.join(". "), false)
     }
     app.want(|wanted| wanted.switches = values);
-}
-
-/// Says that the running system does not have this value yet.
-fn mark(app: &App, catalog: &Catalog, key: &str, row: &gtk::Box) {
-    let is_waiting = catalog.current.get(key).zip(value(app, key)).is_some_and(|(now, then)| *now != then);
-    if is_waiting && let Some(control) = row.last_child() {
-        let sign = badge("Not built yet", "mild");
-        row.insert_child_after(&sign, control.prev_sibling().as_ref());
-    }
-}
-
-fn selection(
-    app: &Rc<App>,
-    catalog: &Catalog,
-    section: &Section,
-    key: &'static str,
-    options: &[String],
-    text: &str,
-) {
-    let Some(Value::Text(current)) = value(app, key) else { return };
-    let mut options = options.to_vec();
-    if !options.contains(&current) {
-        options.push(current.clone());
-    }
-    let chosen = options.iter().position(|one| *one == current).unwrap_or(0);
-    let names: Vec<&str> = options.iter().map(String::as_str).collect();
-    let choosing = Rc::clone(app);
-    let known = options.clone();
-    let list = choice(&names, chosen, move |index| {
-        if let Some(name) = known.get(index) {
-            set(&choosing, key, Value::Text(name.clone()));
-        }
-    });
-    let row = setting(&title(key), text, &list);
-    mark(app, catalog, key, &row);
-    section.add(&row);
-}
-
-fn desktop(app: &Rc<App>, content: &gtk::Box, catalog: &Catalog) {
-    let Some(Value::List(chosen)) = value(app, COMPOSITORS) else { return };
-    let section = Section::new(content, "Desktop");
-    let mut options = catalog.choices.compositors.clone();
-    options.extend(chosen.iter().filter(|name| !catalog.choices.compositors.contains(name)).cloned());
-    let row = chips(options.len());
-    row.set_halign(Align::End);
-    for name in options {
-        let is_on = chosen.contains(&name);
-        let chip = gtk::ToggleButton::builder().label(&name).active(is_on).build();
-        let (choosing, chosen) = (Rc::clone(app), chosen.clone());
-        chip.connect_clicked(move |chip| {
-            if is_on && chosen.len() == 1 {
-                chip.set_active(true);
-                choosing.tell("At least one compositor has to stay", false);
-                return;
-            }
-            let mut list = chosen.clone();
-            if is_on {
-                list.retain(|other| *other != name)
-            } else {
-                list.push(name.clone())
-            }
-            set(&choosing, COMPOSITORS, Value::List(list));
-        });
-        insert(&row, &chip);
-    }
-    let line = setting("Compositors", "What the login screen offers", &row);
-    mark(app, catalog, COMPOSITORS, &line);
-    section.add(&line);
-    selection(app, catalog, &section, SESSION, &chosen, "The first choice on the login screen");
-    selection(app, catalog, &section, SHELL, &catalog.choices.shells, "Draws the bar and the launcher");
-}
-
-fn basics(app: &Rc<App>, content: &gtk::Box, catalog: &Catalog) {
-    if value(app, KERNEL).is_none() && value(app, SPLASH).is_none() {
-        return;
-    }
-    let section = Section::new(content, "Start");
-    selection(app, catalog, &section, KERNEL, &catalog.choices.kernel, "Takes effect after a restart");
-    let themes = &catalog.choices.plymouth_themes;
-    selection(app, catalog, &section, SPLASH, themes, "The picture while the computer starts");
-    let Some(Value::Text(theme)) = value(app, SPLASH) else { return };
-    if !crate::engine::splash::is_there() {
-        return;
-    }
-    let preview = super::sheets::splash_button(app, &theme);
-    let setting = setting(
-        "Preview of the boot splash",
-        "It can also be used from the next start on, without a build",
-        &preview,
-    );
-    section.add(&setting);
-}
-
-fn feature_row(app: &Rc<App>, catalog: &Catalog, feature: &Feature) -> gtk::Box {
-    let whole = column(0.0);
-    let is_on = value(app, &feature.name) == Some(Value::Switch(true));
-    let when = match feature.effect {
-        Effect::Now => "",
-        Effect::Relogin => ". Needs a new login",
-        Effect::Reboot => ". Needs a restart",
-    };
-    let row = switch_row(
-        app,
-        catalog,
-        &feature.name,
-        &title(&feature.name),
-        &format!("{}{when}", feature.description.trim_end_matches('.')),
-    );
-    whole.append(&row);
-    // Parts only matter while the whole is on.
-    if is_on && !feature.parts.is_empty() {
-        let parts = column(10.0);
-        parts.add_css_class("details");
-        parts.set_margin_top(px(4.0));
-        for part in &feature.parts {
-            let key = format!("{}.{}", feature.name, part.name);
-            parts.append(&switch_row(app, catalog, &key, &title(&part.name), &part.description));
-        }
-        whole.append(&parts);
-    }
-    whole
-}
-
-fn switch_row(app: &Rc<App>, catalog: &Catalog, key: &str, name: &str, text: &str) -> gtk::Box {
-    // Parts are on unless the file says something else.
-    let is_on = value(app, key).is_none_or(|value| value == Value::Switch(true));
-    let (switching, wanted) = (Rc::clone(app), key.to_string());
-    let switch = toggle(is_on, move |is_on| set(&switching, &wanted, Value::Switch(is_on)));
-    switch.update_property(&[gtk::accessible::Property::Label(name)]);
-    let row = line(16.0);
-    row.add_css_class("setting");
-    let words = column(2.0);
-    words.set_hexpand(true);
-    words.set_valign(Align::Center);
-    words.append(&label(name, &[]));
-    if !text.is_empty() {
-        words.append(&paragraph(&words::sentence(&text.replace('`', "")), &["caption"]));
-    }
-    row.append(&words);
-    row.append(&switch);
-    mark(app, catalog, key, &row);
-    row
 }

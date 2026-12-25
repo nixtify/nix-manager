@@ -206,7 +206,8 @@ fn last_time(took: Option<u64>) -> String {
     format!("It took {time} the last time.")
 }
 
-fn nowhere(app: &Rc<App>) -> gtk::Box {
+/// What a page says that needs a configuration, as long as there is none.
+pub fn nowhere(app: &Rc<App>) -> gtk::Box {
     let whole = column(0.0);
     whole.set_valign(Align::Center);
     whole.append(&empty(

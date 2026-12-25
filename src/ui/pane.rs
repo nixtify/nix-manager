@@ -393,6 +393,7 @@ impl Soft {
         let scroller = super::widgets::scrolled(content);
         scroller.set_propagate_natural_height(true);
         scroller.set_parent(&soft);
+        let viewport = scroller.child().and_downcast::<gtk::Viewport>();
         let adjustment = scroller.vadjustment();
         let watch = |soft: &Self| {
             let soft = soft.downgrade();
@@ -406,7 +407,32 @@ impl Soft {
         adjustment.connect_changed(watch(&soft));
         soft.imp().scroller.replace(Some(scroller));
         soft.set_vexpand(true);
+        // A list moves on its own.
+        if let Some(viewport) = viewport {
+            // GTK stops as soon as what has the focus is at the edge, where it would fade.
+            viewport.set_scroll_to_focus(false);
+            let own = soft.downgrade();
+            let focus = soft.property_expression("root").chain_property::<gtk::Window>("focus-widget");
+            focus.watch(Some(&soft), move || {
+                if let Some(soft) = own.upgrade() {
+                    soft.show_focus();
+                }
+            });
+        }
         soft
+    }
+
+    /// Goes along with the keyboard. Nothing moves away from below a pointer.
+    fn show_focus(&self) {
+        let Some(window) = self.root().and_downcast::<gtk::Window>() else { return };
+        let Some(scroller) = &*self.imp().scroller.borrow() else { return };
+        let Some(content) = scroller.child().and_then(|viewport| viewport.first_child()) else { return };
+        let focus = GtkWindowExt::focus(&window).filter(|focus| focus.is_ancestor(&content));
+        let bounds = focus.and_then(|focus| focus.compute_bounds(&content));
+        if let Some(bounds) = bounds.filter(|_| window.gets_focus_visible()) {
+            let (top, far) = (f64::from(bounds.y()), f64::from(px(style::SOFT)));
+            scroller.vadjustment().clamp_page(top - far, top + f64::from(bounds.height()) + far);
+        }
     }
 
     /// The closer to the end, the less there is to fade.

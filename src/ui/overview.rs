@@ -129,8 +129,6 @@ const CLOCK: Duration = Duration::from_secs(30);
 #[derive(Default)]
 pub struct Known {
     facts: OnceCell<Facts>,
-    /// The store is weighed once at most, or a store that cannot be read would be asked forever.
-    has_weighed: Cell<bool>,
 }
 
 pub struct Overview {
@@ -239,7 +237,7 @@ impl Living for Overview {
         self.generations.update(app);
         self.configuration.update(app, first);
         self.shortcuts.update(app);
-        app.weigh_once();
+        app.weigh_if_old();
     }
 
     fn bar(&self) -> Bar {
@@ -273,12 +271,12 @@ impl App {
     }
 
     /// The number of packages and the sizes come from the store, which takes a while to read.
-    fn weigh_once(self: &Rc<Self>) {
+    fn weigh_if_old(self: &Rc<Self>) {
         let is_old = {
-            let data = self.data.borrow();
-            data.is_loaded && (data.usage.packages == 0 || now() - data.usage.time > OLD)
+            let usage = &self.data.borrow().usage;
+            usage.packages == 0 || now() - usage.time > OLD
         };
-        if is_old && !self.is_working() && !self.overview.has_weighed.replace(true) {
+        if is_old && !self.is_working() {
             self.weigh();
         }
     }
