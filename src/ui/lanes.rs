@@ -189,7 +189,7 @@ mod imp {
             } else {
                 // A few rows ask for what they need, and all others take what they get.
                 let rows = self.seen.get().max(LEAST).min(self.most.get()).min(FEW) as i32;
-                (px(PITCH.0), px(PITCH.1) * rows + px(REST), -1, -1)
+                (px(PITCH.0), px(PITCH.1) * rows.max(1) + px(REST), -1, -1)
             }
         }
 

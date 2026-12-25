@@ -209,8 +209,7 @@ fn note(step: &Step) -> String {
     match step.state {
         StepState::Waiting => String::new(),
         StepState::Skipped => "Not needed".into(),
-        StepState::Active => whole.unwrap_or_default(),
-        StepState::Failed => whole.map_or("Stopped".into(), |time| format!("Stopped after {time}")),
+        StepState::Active | StepState::Failed => whole.unwrap_or_default(),
         StepState::Done => {
             let result = Some(step.result.clone()).filter(|result| !result.is_empty());
             result.into_iter().chain(step.took.map(words::took)).collect::<Vec<_>>().join(", ")
@@ -448,7 +447,7 @@ mod tests {
         };
         assert_eq!(step(StepState::Done, "4,118 files", 7200), "4,118 files, 7 s");
         assert_eq!(step(StepState::Done, "", 300), "under 1 s");
-        assert_eq!(step(StepState::Failed, "", 65_000), "Stopped after 1 min 05 s");
+        assert_eq!(step(StepState::Failed, "", 65_000), "1 min 05 s");
         assert_eq!(
             (step(StepState::Active, "", 300), step(StepState::Active, "", 1300)),
             ("".into(), "1 s".into())

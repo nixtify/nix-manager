@@ -105,18 +105,20 @@ impl Presence {
         self.is_still.set(true);
     }
 
-    fn step(&self, count: usize, seconds: f64) -> bool {
+    /// It only comes once there `is_room`, because its title may still be on the way through its place.
+    fn step(&self, count: usize, seconds: f64, is_room: bool) -> bool {
         if self.is_still.get() {
             return false;
         }
-        self.passed.set(self.passed.get() + seconds);
-        let passed = self.passed.get();
+        let passed = self.passed.get() + seconds;
+        let passed = if self.is_here.get() && !is_room { passed.min(COMES) } else { passed };
+        self.passed.set(passed);
         let moves = if self.is_here.get() {
             let mut parts = self.parts.borrow_mut();
             parts.resize_with(count, Default::default);
             let mut moves = false;
             for (at, (spring, light)) in parts.iter_mut().enumerate() {
-                moves |= passed < COMES + TURN * at as f64 || spring.step(1.0, seconds, 170.0, 0.28);
+                moves |= passed <= COMES + TURN * at as f64 || spring.step(1.0, seconds, 170.0, 0.28);
                 *light = spring.at().clamp(*light, 1.0);
             }
             moves
@@ -131,6 +133,8 @@ impl Presence {
 struct Verse {
     title: pango::Layout,
     note: pango::Layout,
+    /// Only the last part of the note, for a line without room for all of it.
+    brief: pango::Layout,
     body: gtk::Box,
     /// Where the body is, from the top, and how tall.
     area: Cell<(i32, i32)>,
@@ -225,6 +229,7 @@ impl Verses {
             Verse {
                 title: line(title),
                 note: line(""),
+                brief: line(""),
                 body,
                 area: Cell::default(),
                 presence: Presence::default(),
@@ -267,6 +272,7 @@ impl Verses {
         });
         if verse.note.text() != note {
             verse.note.set_text(note);
+            verse.brief.set_text(note.rsplit(", ").next().unwrap_or(note));
             self.queue_draw();
         }
         let before = verse.state.replace(state);
@@ -411,12 +417,13 @@ impl Verses {
         let mut moves = false;
         for (index, (verse, goal)) in self.verses().iter().zip(goals).enumerate() {
             let place = goal.unwrap_or(f64::from(self.height()));
+            let is_room = verse.place.is_near(place, f64::from(px(INNER)));
             for is_moving in [
                 verse.place.step(place, seconds, 190.0, 0.16),
                 verse.size.step(f64::from(u8::from(index == current)), seconds, 190.0, 0.2),
                 verse.light.step(self.light(index, goal.is_some()), seconds, 120.0, 0.0),
                 verse.sung.step(verse.part.get(), seconds, 60.0, 0.0),
-                verse.presence.step(children(&verse.body).count(), seconds),
+                verse.presence.step(children(&verse.body).count(), seconds, is_room),
             ] {
                 moves |= is_moving;
             }
@@ -433,6 +440,7 @@ impl Verses {
             for verse in self.verses() {
                 verse.title.set_font_description(Some(&title));
                 verse.note.set_font_description(Some(&note));
+                verse.brief.set_font_description(Some(&note));
             }
             own.is_settled.set(false);
         }
@@ -559,12 +567,11 @@ impl Verses {
         // On the same line as the title, as far as there is room.
         let base = |layout: &pango::Layout| layout.baseline() as f32 / pango::SCALE as f32;
         let start = (wide as f32 * scale).round() + px(NOTE) as f32;
-        let left = self.width() as f32 - start;
-        if left > pxf(40.0) && !verse.note.text().is_empty() {
-            verse.note.set_width(left as i32 * pango::SCALE);
-            snapshot.translate(&line(start, (base(&verse.title) * scale - base(&verse.note)).round()));
+        let fits = |note: &&pango::Layout| start + note.pixel_size().0 as f32 <= self.width() as f32;
+        if let Some(note) = [&verse.note, &verse.brief].into_iter().find(fits) {
+            snapshot.translate(&line(start, (base(&verse.title) * scale - base(note)).round()));
             let color = palette.on_surface_variant;
-            snapshot.append_layout(&verse.note, &color.rgba(light.max(BESIDE * light.ceil())));
+            snapshot.append_layout(note, &color.rgba(light.max(BESIDE * light.ceil())));
         }
         snapshot.restore();
     }
@@ -582,14 +589,16 @@ mod tests {
     fn content_comes_one_after_another() {
         let presence = Presence::default();
         presence.turn(true);
-        presence.step(2, COMES + 0.01);
+        assert!(presence.step(2, COMES + 0.01, false));
+        assert_eq!(presence.parts.borrow()[0].0.at(), 0.0);
+        presence.step(2, 0.01, true);
         assert!(presence.parts.borrow()[0].0.at() > 0.0);
         assert_eq!(presence.parts.borrow()[1].0.at(), 0.0);
-        while presence.step(2, 0.02) {}
+        while presence.step(2, 0.02, true) {}
         assert!(presence.parts.borrow().iter().all(|(spring, light)| (spring.at(), *light) == (1.0, 1.0)));
         presence.turn(false);
-        assert!(presence.is_visible() && presence.step(2, LEAVES / 2.0));
-        assert!(!presence.step(2, LEAVES) && !presence.is_visible());
+        assert!(presence.is_visible() && presence.step(2, LEAVES / 2.0, false));
+        assert!(!presence.step(2, LEAVES, false) && !presence.is_visible());
     }
 
     #[test]
