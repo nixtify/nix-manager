@@ -4,6 +4,9 @@
 #[allow(dead_code)]
 pub mod battery;
 pub mod check;
+// The page about performance, which follows, needs all of this.
+#[allow(dead_code)]
+pub mod clients;
 pub mod commits;
 pub mod explain;
 pub mod facts;
@@ -11,6 +14,9 @@ pub mod generations;
 // The page about performance, which follows, needs all of this.
 #[allow(dead_code)]
 pub mod gpu;
+// The page about performance, which follows, needs all of this.
+#[allow(dead_code)]
+pub mod groups;
 pub mod index;
 // The page about performance, which follows, needs all of this.
 #[allow(dead_code)]
@@ -24,13 +30,22 @@ pub mod nixlog;
 // The page about performance, which follows, needs all of this.
 #[allow(dead_code)]
 pub mod nvml;
+// The page about performance, which follows, needs all of this.
+#[allow(dead_code)]
+pub mod origin;
 pub mod place;
 pub mod prepare;
 pub mod preview;
 // The page about performance, which follows, needs all of this.
 #[allow(dead_code)]
+pub mod processes;
+// The page about performance, which follows, needs all of this.
+#[allow(dead_code)]
 pub mod processor;
 pub mod profiles;
+// The page about performance, which follows, needs all of this.
+#[allow(dead_code)]
+pub mod program;
 pub mod pull;
 pub mod root;
 pub mod run;
