@@ -322,9 +322,12 @@ pane.console canvas, pane.console .number, pane.console .figure-now, pane.consol
 .figure-heat.bad, .number.bad {{ color: {error}; }}
 .number.none, .figure-now.idle, .idle .number {{ color: {variant}; font-weight: 400; }}
 .captioned {{ min-height: {row}; }}
-.device .aside button.small, button.small.icon {{ min-width: {row}; padding: 0; }}
-.device button.small, .heads button {{ background: transparent; border-color: transparent; color: {variant}; }}
-.device button.small:hover, .heads button:hover {{ background: {hover}; color: {on_hover}; }}
+.captioned.low {{ min-height: {low_row}; }}
+button.small.icon {{ min-width: {row}; padding: 0; }}
+button.grow, .heads button {{ background: transparent; border-color: transparent; color: {variant}; }}
+button.grow {{ opacity: 0.6; }}
+button.grow:hover, .heads button:hover {{ background: {hover}; color: {on_hover}; opacity: 1; }}
+button.grow:focus-visible {{ opacity: 1; }}
 .heads {{ padding: 0 {space_s} {space_xs}; }}
 .heads button {{ min-height: {row}; padding: 0; font-size: {caption}; font-weight: 400; }}
 .heads button.sorted:not(:hover) {{ color: {on_surface}; }}
@@ -393,6 +396,7 @@ scrolledwindow undershoot, scrolledwindow overshoot {{ background: none; }}
         control_l = px(42.0),
         row = px(26.0),
         program = px(30.0),
+        low_row = px(21.0),
         r_sm = radius(3.0),
         r_md = radius(6.0),
         r_lg = radius(9.0),

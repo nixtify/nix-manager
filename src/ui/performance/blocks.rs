@@ -149,7 +149,8 @@ impl Drawing for Cells {
 pub struct Meter {
     /// How much of the row is filled, from 0 to 1, and how bright.
     shows: Cell<(f64, f64)>,
-    /// How many blocks there are. Without a number, as many as there is room for.
+    /// How many blocks there are at most. In a list, where there are many of these, the empty ones are left out. Without
+    /// a number, there are as many as there is room for, and all of them are seen.
     count: Option<usize>,
     wide: f32,
 }
@@ -180,8 +181,10 @@ impl Drawing for Meter {
             let filled = (part * steps.count as f64 - at as f64).clamp(0.0, 1.0);
             let color = if filled > 0.0 {
                 brush.tone(brush.palette.primary, light * (0.35 + 0.65 * filled))
-            } else {
+            } else if self.count.is_none() {
                 brush.empty()
+            } else {
+                break;
             };
             brush.block((x, 0.0, wide, brush.height), color);
         }

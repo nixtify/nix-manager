@@ -36,11 +36,11 @@ pub enum Act {
     Grow,
 }
 
-/// Numbers get this much room, and blocks beside them.
-const NUMBER: f32 = 72.0;
-const BLOCKS: f32 = 78.0;
+/// A block with its gap, and all ten of them.
+const BLOCK: f32 = 6.0;
+const BLOCKS: f32 = 60.0;
 /// Between two columns.
-const APART: f32 = 18.0;
+const APART: f32 = 14.0;
 /// In a list with less width than this there are no blocks, and with more than the second one there are more columns.
 const ROOM: (f32, f32) = (600.0, 900.0);
 
@@ -48,6 +48,8 @@ const ROOM: (f32, f32) = (600.0, 900.0);
 struct Column {
     sort: Sort,
     title: &'static str,
+    /// How much room its longest number takes.
+    wide: f32,
     hint: &'static str,
     /// Only in a list with a lot of room.
     is_more: bool,
@@ -60,6 +62,7 @@ const COLUMNS: [Column; 5] = [
     Column {
         sort: Sort::Processor,
         title: "CPU",
+        wide: 54.0,
         hint: "Part of the whole processor",
         is_more: false,
         text: |usage| Some(percent(usage.processor)),
@@ -68,6 +71,7 @@ const COLUMNS: [Column; 5] = [
     Column {
         sort: Sort::Memory,
         title: "Memory",
+        wide: 70.0,
         hint: "Every block is 1 GiB",
         is_more: false,
         text: |usage| Some(memory(usage.memory)),
@@ -76,6 +80,7 @@ const COLUMNS: [Column; 5] = [
     Column {
         sort: Sort::Graphics,
         title: "GPU",
+        wide: 54.0,
         hint: "Part of the graphics card",
         is_more: false,
         text: |usage| usage.graphics.map(percent),
@@ -84,6 +89,7 @@ const COLUMNS: [Column; 5] = [
     Column {
         sort: Sort::Video,
         title: "VRAM",
+        wide: 70.0,
         hint: "Memory of the graphics card. Every block is 1 GiB",
         is_more: true,
         text: |usage| usage.video_memory.map(memory),
@@ -92,6 +98,7 @@ const COLUMNS: [Column; 5] = [
     Column {
         sort: Sort::Disk,
         title: "Disk",
+        wide: 78.0,
         hint: "Read and written in a second",
         is_more: true,
         text: |usage| traffic(usage).map(rate),
@@ -146,12 +153,12 @@ struct Field {
 }
 
 impl Field {
-    fn new() -> Self {
+    fn new(column: &Column) -> Self {
         let (widget, text) = (line(8.0), label("", &["number"]));
         text.set_xalign(1.0);
-        text.set_width_request(px(NUMBER));
+        text.set_width_request(px(column.wide));
         text.set_ellipsize(pango::EllipsizeMode::None);
-        let meter = Picture::new(Meter::new(Some(10), 8.0), 12.0, |_| {});
+        let meter = Picture::new(Meter::new(Some(10), BLOCK), 12.0, |_| {});
         meter.area.set_hexpand(false);
         meter.area.set_width_request(px(BLOCKS));
         meter.area.set_valign(Align::Center);
@@ -190,7 +197,7 @@ impl Program {
         }
         names.set_hexpand(true);
         widget.append(&names);
-        let fields: Vec<Field> = COLUMNS.iter().map(|_| Field::new()).collect();
+        let fields: Vec<Field> = COLUMNS.iter().map(Field::new).collect();
         fields.iter().for_each(|field| widget.append(&field.widget));
         Self { widget, turn, name, sign, count, fields, key, common: Rc::clone(common) }
     }
@@ -281,7 +288,7 @@ impl Head {
             text.set_xalign(1.0);
             text.set_ellipsize(pango::EllipsizeMode::None);
             let button = button(&text, &format!("Sort by {}. {}", column.title, column.hint), column.sort);
-            button.set_width_request(px(NUMBER));
+            button.set_width_request(px(column.wide));
             let space = gtk::Box::builder().width_request(px(BLOCKS)).build();
             place.append(&button);
             place.append(&space);
@@ -329,7 +336,7 @@ impl Processes {
         aside.append(&count);
         let grow = Rc::clone(&act);
         let button = icon_button("expand", "Show more columns", move || grow(Act::Grow));
-        button.add_css_class("small");
+        button.set_css_classes(&["icon", "small", "grow"]);
         aside.append(&button);
         pane.set_aside(&aside);
         let typed = Rc::clone(&act);

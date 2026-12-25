@@ -18,15 +18,32 @@ pub const PROGRAM: char = 'i';
 /// All that can be made larger, in the order of their numbers on the keyboard.
 pub const LARGE: [char; 7] = [PROCESSOR, GRAPHICS, VIDEO, MEMORY, DISKS, NETWORK, PROCESSES];
 
-/// The widths from which there is room for three columns, and for two.
-const WIDE: f32 = 1000.0;
-const TWO: f32 = 600.0;
 /// How tall a page is that all heights below are written for. Another one has the same shares.
 const TALL: f64 = 860.0;
 /// A device that is not the one that somebody looks at.
-const SMALL: f64 = 80.0;
+const SMALL: f64 = 120.0;
 
-/// Panes below each other: a row of letters, and how tall it is.
+/// How the room is shared out from a certain width on. The processor and the processes are at the left, everything else
+/// is at the right.
+struct Shape {
+    from: f32,
+    /// Of 22 columns in all.
+    left: usize,
+    /// Of those at the left. Without any, the program is below the list and not beside it.
+    program: usize,
+    /// How tall the upper panes are.
+    upper: f64,
+}
+
+/// The first one that fits is used. Below the last one there is no room for two sides.
+const SHAPES: [Shape; 3] = [
+    Shape { from: 1200.0, left: 16, program: 5, upper: 340.0 },
+    Shape { from: 920.0, left: 15, program: 6, upper: 290.0 },
+    Shape { from: 600.0, left: 15, program: 0, upper: 250.0 },
+];
+const COLUMNS: usize = 22;
+
+/// Panes below each other: a row of letters, and how tall it is. Those without a height take what they need.
 type Stack = Vec<(String, f64)>;
 
 /// The maps for one state of the page.
@@ -46,58 +63,56 @@ fn build(large: Option<char>, has_graphics: bool) -> Vec<Plan> {
         let rows = weave(&stacks).into_iter().map(|row| &*row.leak()).collect::<Vec<&'static str>>();
         Plan { from, map: rows.leak() }
     };
-    vec![
-        plan(WIDE, columns(large, has_graphics, true)),
-        plan(TWO, columns(large, has_graphics, false)),
-        plan(0.0, vec![below(large, has_graphics)]),
-    ]
+    let wide = SHAPES.iter().map(|shape| plan(shape.from, columns(large, has_graphics, shape)));
+    wide.chain([plan(0.0, vec![below(large, has_graphics)])]).collect()
 }
 
-/// The processor and the processes at the left, everything else at the right.
-fn columns(large: Option<char>, has_graphics: bool, is_wide: bool) -> Vec<Stack> {
+fn columns(large: Option<char>, has_graphics: bool, shape: &Shape) -> Vec<Stack> {
     let devices: &[char] =
         if has_graphics { &[GRAPHICS, VIDEO, MEMORY, DISKS, NETWORK] } else { &[MEMORY, DISKS, NETWORK] };
-    let is_device = |large: &char| devices.contains(large);
+    let large_device = large.filter(|large| devices.contains(large));
     // The first device is as tall as the processor beside it, and the others share the rest.
-    let upper = match large {
-        Some(PROCESSES) => 160.0,
-        _ if is_wide => 340.0,
-        _ => 250.0,
-    };
-    let rest = devices.len() as f64 - 1.0;
-    let lower = (TALL - upper) / rest - GAP;
-    let device = |letter: &char| match large.filter(is_device) {
-        Some(large) if large == *letter => TALL - rest * (SMALL + GAP),
-        Some(_) => SMALL,
-        None if *letter == devices[0] => upper,
-        None => lower,
-    };
-    let wide = match large.filter(is_device) {
-        Some(_) => (12, 10),
-        None if is_wide => (16, 6),
-        None => (15, 7),
-    };
+    let upper = if large == Some(PROCESSES) { 160.0 } else { shape.upper };
+    let lower = (TALL - upper) / (devices.len() as f64 - 1.0) - GAP;
+    let left = if large_device.is_some() { 12 } else { shape.left };
     let row = |letter: char, wide: usize| letter.to_string().repeat(wide);
-    let right = devices.iter().map(|letter| (row(*letter, wide.1), device(letter))).collect();
+    let right: Stack = match large_device {
+        Some(large) => {
+            // The others stand in pairs below it.
+            let others: Vec<char> = devices.iter().copied().filter(|device| *device != large).collect();
+            let half = (COLUMNS - left) / 2;
+            let pairs: Stack = others
+                .chunks(2)
+                .map(|pair| (pair.iter().map(|one| row(*one, half)).collect(), SMALL))
+                .collect();
+            let rest = pairs.len() as f64 * (SMALL + GAP);
+            [(row(large, COLUMNS - left), TALL - rest)].into_iter().chain(pairs).collect()
+        }
+        None => {
+            let tall = |device: &char| if *device == devices[0] { upper } else { lower };
+            devices.iter().map(|device| (row(*device, COLUMNS - left), tall(device))).collect()
+        }
+    };
     let processor = match large {
         // It ends where the second device does.
         Some(PROCESSOR) => upper + GAP + lower,
-        Some(large) if is_device(&large) => 230.0,
+        _ if large_device.is_some() => 230.0,
         _ => upper,
     };
-    let mut left = vec![(row(PROCESSOR, wide.0), processor)];
+    let mut stack = vec![(row(PROCESSOR, left), processor)];
     let rest = TALL - processor - GAP;
     match large {
-        None | Some(PROCESSOR) if is_wide => {
-            left.push((row(PROCESSES, wide.0 - 5) + &row(PROGRAM, 5), rest));
+        None | Some(PROCESSOR) if shape.program > 0 => {
+            let list = row(PROCESSES, left - shape.program);
+            stack.push((list + &row(PROGRAM, shape.program), rest));
         }
         None => {
-            left.push((row(PROCESSES, wide.0), rest - GAP - 236.0));
-            left.push((row(PROGRAM, wide.0), 236.0));
+            stack.push((row(PROCESSES, left), rest - GAP - 236.0));
+            stack.push((row(PROGRAM, left), 236.0));
         }
-        _ => left.push((row(PROCESSES, wide.0), rest)),
+        _ => stack.push((row(PROCESSES, left), rest)),
     }
-    vec![left, right]
+    vec![stack, right]
 }
 
 const GAP: f64 = style::GAP as f64;
@@ -105,7 +120,6 @@ const GAP: f64 = style::GAP as f64;
 /// Everything below each other, where there is no room for two columns. What a program is doing is a tab beside the list.
 fn below(large: Option<char>, has_graphics: bool) -> Stack {
     const ROW: f64 = 95.0;
-    const TABS: f64 = 36.0;
     let row = |letters: &[char]| -> (String, f64) {
         (letters.iter().flat_map(|letter| std::iter::repeat_n(*letter, 6 / letters.len())).collect(), ROW)
     };
@@ -116,9 +130,9 @@ fn below(large: Option<char>, has_graphics: bool) -> Stack {
     match large {
         None => {
             stack.extend([row(upper), row(&lower)]);
-            others.push(("=".repeat(6), TABS));
+            others.push(("=".repeat(6), 0.0));
         }
-        Some(PROCESSES) => others.push(("=".repeat(6), TABS)),
+        Some(PROCESSES) => others.push(("=".repeat(6), 0.0)),
         Some(PROCESSOR) => {
             stack.clear();
             others.extend([row(upper), row(&lower)]);
@@ -130,7 +144,7 @@ fn below(large: Option<char>, has_graphics: bool) -> Stack {
             );
         }
     }
-    let used: f64 = stack.iter().chain(&others).map(|(_, tall)| tall + GAP).sum();
+    let used: f64 = stack.iter().chain(&others).map(with_gap).sum();
     let letter = large.filter(|large| *large != PROCESSES).unwrap_or('*');
     let main = (letter.to_string().repeat(6), TALL - used);
     // The tabs are above the list, and small devices below the large one.
@@ -143,17 +157,25 @@ fn below(large: Option<char>, has_graphics: bool) -> Stack {
     stack
 }
 
-/// Writes down stacks that stand side by side as one map. There is a new row wherever a pane begins in one of them.
+fn with_gap((_, tall): &(String, f64)) -> f64 {
+    if *tall > 0.0 { tall + GAP } else { 0.0 }
+}
+
+/// Writes down stacks that stand side by side as one map. There is a new row wherever a pane begins in one of them, and
+/// the numbers say how far that is from the next one.
 fn weave(stacks: &[Stack]) -> Vec<String> {
     let starts = |stack: &Stack| {
         let mut next = 0.0;
-        let start = move |(_, tall): &(String, f64)| {
+        let start = move |row: &(String, f64)| {
             let start = next;
-            next += tall + GAP;
+            next += with_gap(row);
             start.round()
         };
         stack.iter().map(start).collect::<Vec<f64>>()
     };
+    if let [only] = stacks {
+        return only.iter().map(|row| format!("{} {}", row.0, with_gap(row))).collect();
+    }
     let mut all: Vec<f64> = stacks.iter().flat_map(starts).chain([TALL + GAP]).collect();
     all.sort_by(f64::total_cmp);
     all.dedup();
@@ -162,7 +184,7 @@ fn weave(stacks: &[Stack]) -> Vec<String> {
             let at = starts(stack).iter().rposition(|start| *start <= edges[0]).unwrap_or(0);
             stack[at].0.as_str()
         });
-        format!("{} {}", letters.collect::<String>(), (edges[1] - edges[0] - GAP).max(0.0))
+        format!("{} {}", letters.collect::<String>(), edges[1] - edges[0])
     };
     all.windows(2).map(row).collect()
 }
@@ -176,7 +198,7 @@ mod tests {
     fn stacks_become_a_map() {
         let left = vec![("cc".to_string(), 340.0), ("pi".to_string(), 500.0)];
         let right = vec![("g".to_string(), 340.0), ("v".to_string(), 240.0), ("m".to_string(), 240.0)];
-        assert_eq!(weave(&[left, right]), ["ccg 340", "piv 240", "pim 240"]);
+        assert_eq!(weave(&[left, right]), ["ccg 360", "piv 260", "pim 260"]);
     }
 
     #[test]
@@ -207,9 +229,7 @@ mod tests {
         assert!(has(PROCESSOR) || large.is_some_and(|large| large != PROCESSOR), "{map:?}");
         assert_eq!(has(GRAPHICS), has_graphics && !(large == Some(PROCESSES) && has('*')), "{map:?}");
         assert!(large.is_none_or(has) || large == Some(PROCESSES) && has('*'), "{large:?} in {map:?}");
-        // The heights and the gaps between them are as tall as the page.
         let sum: f64 = map.iter().map(|row| row.split_once(' ').unwrap().1.parse::<f64>().unwrap()).sum();
-        let gaps = GAP * (map.len() as f64 - 1.0);
-        assert!((sum + gaps - TALL).abs() < 0.01, "{map:?}");
+        assert!((sum - TALL - GAP).abs() < 0.01, "{map:?}");
     }
 }

@@ -94,6 +94,7 @@ pub fn traffic(usage: &Usage) -> Option<f64> {
 #[derive(Default)]
 pub struct Ranking {
     order: Vec<String>,
+    /// How it is sorted, once there were real numbers for that.
     sort: Option<Sort>,
     looks: u32,
 }
@@ -104,7 +105,8 @@ impl Ranking {
         let Some(moment) = &record.moment else { return };
         let worth: HashMap<String, f64> =
             moment.groups.iter().map(|group| (key(group), worth(group, record, sort))).collect();
-        let is_new = self.sort.replace(sort) != Some(sort);
+        let is_new = self.sort != Some(sort);
+        self.sort = moment.is_exact.then_some(sort);
         self.looks += 1;
         let mut names: Vec<String> = moment.groups.iter().map(key).collect();
         if sort == Sort::Name {

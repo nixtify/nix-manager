@@ -12,7 +12,7 @@ use crate::ui::words;
 /// A column with its gap, and the gap.
 const COLUMN: (f32, f32) = (8.0, 2.5);
 /// With less room than this, numbers beside the lines would take it all. Then there are only the lines.
-const LABELED: (f32, f32) = (200.0, 40.0);
+const LABELED: (f32, f32) = (200.0, 56.0);
 /// In less height than this, there is only the upper line.
 const HALVED: f32 = 90.0;
 
@@ -88,18 +88,14 @@ impl Drawing for Columns {
         let (top, ground) =
             ((letter / 2.0).round(), if self.has_foot { ground(brush) } else { brush.height });
         let tall = ground - top;
+        let quiet = palette.outline.mix(palette.on_surface_variant, 0.5);
         let marks: &[f64] = if tall < whole(HALVED) { &[1.0] } else { &[0.5, 1.0] };
         for mark in marks {
             let y = ground - mark * tall;
             brush.line((left, brush.width), y, palette.surface_highest);
             if left > 0.0 {
                 let text = (scale.words)(mark * scale.top);
-                brush.text(
-                    &text,
-                    Side::Before,
-                    (left - whole(8.0), y),
-                    palette.outline.mix(palette.on_surface_variant, 0.4),
-                );
+                brush.text(&text, Side::Before, (left - whole(8.0), y), quiet);
             }
         }
         let steps = steps(brush.width, left);
@@ -127,9 +123,9 @@ impl Drawing for Columns {
             brush.block(place, brush.tone(color, light));
         }
         if self.has_foot {
-            let span = format!("last {}", words::short_span(steps.count as u64 * EVERY.as_secs()));
+            let span = span(steps.count);
             let y = brush.height - letter / 2.0;
-            brush.text(&span, Side::After, (left, y), palette.on_surface_variant);
+            brush.text(&span, Side::After, (left, y), quiet);
         }
     }
 
@@ -139,6 +135,17 @@ impl Drawing for Columns {
         let back = steps.count - 1 - steps.at(x)?;
         let value = shown.course.back(back)?;
         Some(format!("{}, {}", (shown.scale.words)(value), when(back)))
+    }
+}
+
+/// How much time so many looks are, in words that are easy to read: nobody has to know it to the second.
+fn span(looks: usize) -> String {
+    match looks as u64 * EVERY.as_secs() {
+        seconds @ ..105 => match (seconds + 5) / 10 * 10 {
+            60 => "last minute".into(),
+            seconds => format!("last {seconds} s"),
+        },
+        seconds => format!("last {} min", (seconds + 30) / 60),
     }
 }
 
@@ -172,5 +179,7 @@ mod tests {
     #[test]
     fn time_is_said_in_a_few_letters() {
         assert_eq!([0, 12, 30, 75].map(when), ["now", "24 s ago", "1 min ago", "2 min 30 s ago"]);
+        let spans = ["last 40 s", "last minute", "last 90 s", "last 2 min", "last 3 min"];
+        assert_eq!([21, 29, 46, 55, 80].map(span), spans);
     }
 }

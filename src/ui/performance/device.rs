@@ -55,7 +55,7 @@ impl Device {
             aside.append(text);
         }
         let button = icon_button("expand", &format!("Show more about {what}"), turn.clone());
-        button.add_css_class("small");
+        button.set_css_classes(&["icon", "small", "grow"]);
         aside.append(&button);
         pane.set_aside(&aside);
         let click = gtk::GestureClick::new();
