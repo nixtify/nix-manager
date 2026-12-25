@@ -95,7 +95,7 @@ mod imp {
                     let room = width - edges.title - name_end;
                     let wide = aside.measure(Orientation::Horizontal, -1).1.min(room);
                     // Buttons are a little higher than the title, and stand on the same line.
-                    let tall = aside.measure(Orientation::Vertical, wide).1;
+                    let tall = height_at(aside, wide);
                     give(aside, width - edges.title - wide, (row - tall) / 2, wide, tall);
                 }
             }
@@ -136,8 +136,14 @@ mod imp {
             let wide = |widget: &gtk::Widget| widget.measure(Orientation::Horizontal, -1).1;
             let needed = wide(name.upcast_ref()) + edges.gap + wide(&aside) + 2 * edges.title;
             let own = width - 2 * edges.side;
-            (needed > width && own > 0).then(|| aside.measure(Orientation::Vertical, own).1)
+            (needed > width && own > 0).then(|| height_at(&aside, own))
         }
+    }
+
+    /// How tall something is at this width. GTK complains if that is less than it needs.
+    fn height_at(widget: &gtk::Widget, width: i32) -> i32 {
+        let (least, ..) = widget.measure(Orientation::Horizontal, -1);
+        widget.measure(Orientation::Vertical, width.max(least)).1
     }
 
     /// Lets what scrolls fade out where more of it is hidden.

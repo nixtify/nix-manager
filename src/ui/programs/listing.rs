@@ -41,6 +41,8 @@ enum Reason {
 
 pub struct Listing {
     pub pane: Pane,
+    /// The filters, or how much was found.
+    aside: gtk::Box,
     pub list: Rc<List<Line>>,
     app: Rc<App>,
     known: Rc<Knowledge>,
@@ -117,6 +119,7 @@ impl Listing {
         });
         Self {
             pane,
+            aside,
             list,
             app: Rc::clone(app),
             known: Rc::clone(known),
@@ -260,6 +263,8 @@ impl Listing {
             chip.set_active(*filter == chosen);
         }
         self.chips.set_visible(!items.is_empty() && !is_search);
+        // Without anything in it, the line of the frame has no gap.
+        self.aside.set_visible(!items.is_empty() || is_search);
     }
 
     /// Says in the middle of the pane why there is no list.

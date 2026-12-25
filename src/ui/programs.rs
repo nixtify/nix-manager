@@ -286,14 +286,18 @@ impl Living for Programs {
                 Action::new("download", "Update all", move || updating.update_programs(names.clone()));
             return Bar::new(title, detail).action(update.best().ready(!app.is_working()));
         }
-        let Home::Lists(lists) = &data.home else { return Bar::default() };
-        let is_here = |state: &State| *state == State::Built;
-        let built = lists.programs.iter().filter(|one| one.line.is_on && is_here(&one.state)).count();
-        let title = format!("{} in your system", words::count(built, "program"));
-        let Some(last) = data.last_change.clone() else {
+        let (title, detail) = if let Home::Lists(lists) = &data.home {
+            let is_here = |state: &State| *state == State::Built;
+            let built = lists.programs.iter().filter(|one| one.line.is_on && is_here(&one.state)).count();
             let files: Vec<&str> = lists.files.iter().map(|list| list.name.as_str()).collect();
-            return Bar::new(title, files.join(", "));
+            (format!("{} in your system", words::count(built, "program")), files.join(", "))
+        } else if data.is_loaded {
+            let title = format!("{} of your own", words::count(data.programs.len(), "program"));
+            (title, "Your configuration has no list of programs yet".into())
+        } else {
+            return Bar::default();
         };
+        let Some(last) = data.last_change.clone() else { return Bar::new(title, detail) };
         let what = if last.what.is_empty() { "Changed".into() } else { last.what.join(", ") };
         let detail = format!("Yours: {what}, {}", words::ago(last.time));
         let going = Rc::clone(app);

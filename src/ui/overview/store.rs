@@ -93,7 +93,7 @@ fn story(known: &Data, is_weighing: bool, is_narrow: bool) -> Story {
     } else {
         let used = words::size(usage.total.saturating_sub(usage.free));
         let part = usage.free as f64 / usage.total as f64;
-        (format!("{used} in use"), format!("{} can go", words::size(usage.free)), part)
+        (format!("{used} used"), format!("{} can go", words::size(usage.free)), part)
     };
     Story {
         large: number.into(),
@@ -121,7 +121,7 @@ mod tests {
             ("71.2", "GB on the disk", "1,727 packages")
         );
         let (used, free, part) = story.parts.unwrap();
-        assert_eq!((&*used, &*free), ("53.9 GB in use", "17.3 GB can go"));
+        assert_eq!((&*used, &*free), ("53.9 GB used", "17.3 GB can go"));
         assert!((part - 0.243).abs() < 0.001);
     }
 
