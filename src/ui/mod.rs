@@ -61,7 +61,7 @@ use signal_hook::{
 use crate::{
     ID, NAME,
     config::{Emblem, Settings, Style, Ui, WindowMode},
-    engine::{preview::Preview, status, status::Status, store::Kind, switches::Values},
+    engine::{preview::Preview, status, status::Status, switches::Values},
     theme::{self, Palette, Theme},
 };
 use ahead::Ahead;
@@ -123,11 +123,8 @@ struct Choices {
     draft: Values,
     /// What is typed into the search for programs.
     query: String,
-    shows_all: bool,
-    /// The only kind of change that is shown.
-    filter: Option<Kind>,
-    /// What is typed to find a package among the changes, and the title of the list that this is for.
-    sought: (String, String),
+    /// What somebody looks for in the lists of changes, by the title of the list.
+    changes: BTreeMap<String, diff::Choice>,
     /// The source whose news are shown.
     source: Option<String>,
     /// What somebody looks for among the packages of the update.
