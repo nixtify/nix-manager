@@ -86,8 +86,10 @@ mod real {
             eprintln!("    {} {} -> {}", one.name, one.before, one.after);
         }
         let index = index::Index::recall("nixos-unstable").unwrap();
-        let names =
-            |words| index.search(words, 8).iter().map(|one| one.attribute.to_string()).collect::<Vec<_>>();
+        let names = |words| {
+            let found = index.find(words);
+            found.iter().take(8).map(|one| one.entry().attribute.to_string()).collect::<Vec<_>>()
+        };
         for words in ["firefox", "video player", "python", "code editor", "steam"] {
             eprintln!("{words}: {:?}", names(words));
         }
@@ -167,7 +169,7 @@ mod real {
         time("index");
         let searches = Instant::now();
         for words in ["firefox", "video player", "python", "code editor", "steam"] {
-            index.search(words, 40);
+            index.find(words);
         }
         eprintln!("{:?} for one search", searches.elapsed() / 5);
         for name in ["mpv", "steam", "python314Packages.black", "inter"] {

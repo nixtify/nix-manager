@@ -122,6 +122,27 @@ pub enum Caution {
     Module(String),
 }
 
+impl Caution {
+    /// The line that somebody writes into the configuration instead, if one is enough. The attribute is that of the index.
+    pub fn line(&self, attribute: &str) -> Option<String> {
+        match self {
+            Self::Module(module) => Some(format!("{module}.enable = true;")),
+            Self::NoEffect(Part::Font) => Some(format!("fonts.packages = [ pkgs.{attribute} ];")),
+            Self::NoEffect(Part::Kernel) => match attribute.split_once('.') {
+                Some((set, module)) if set.starts_with("linuxPackages") => {
+                    Some(format!("boot.extraModulePackages = [ config.boot.kernelPackages.{module} ];"))
+                }
+                Some(_) => None,
+                None => {
+                    let kind = attribute.strip_prefix("linux")?;
+                    Some(format!("boot.kernelPackages = pkgs.linuxPackages{kind};"))
+                }
+            },
+            Self::NoEffect(Part::Library | Part::Plugin) => None,
+        }
+    }
+}
+
 /// Something that is no program.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
@@ -411,5 +432,22 @@ mod tests {
         }
         let program = Details { program: "black".into(), ..Details::default() };
         assert!(program.cautions(&entry("python314Packages.black", "")).is_empty());
+    }
+
+    #[test]
+    fn what_to_write_instead() {
+        let no_effect = |part, attribute| Caution::NoEffect(part).line(attribute).unwrap_or_default();
+        assert_eq!(
+            Caution::Module("programs.steam".into()).line("steam").unwrap(),
+            "programs.steam.enable = true;"
+        );
+        assert_eq!(no_effect(Part::Font, "inter"), "fonts.packages = [ pkgs.inter ];");
+        assert_eq!(no_effect(Part::Kernel, "linux_zen"), "boot.kernelPackages = pkgs.linuxPackages_zen;");
+        assert_eq!(
+            no_effect(Part::Kernel, "linuxPackages_latest.nvidia_x11"),
+            "boot.extraModulePackages = [ config.boot.kernelPackages.nvidia_x11 ];"
+        );
+        assert_eq!(no_effect(Part::Kernel, "linuxKernel.kernels.linux_7_3"), "");
+        assert_eq!(no_effect(Part::Library, "python314Packages.requests"), "");
     }
 }

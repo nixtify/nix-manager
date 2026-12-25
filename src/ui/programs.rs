@@ -111,8 +111,10 @@ impl App {
                     None => Index::update(&channel)?,
                 };
                 let found: Vec<Found> = index
-                    .search(&query, RESULTS)
-                    .into_iter()
+                    .find(&query)
+                    .iter()
+                    .take(RESULTS)
+                    .map(|one| one.entry())
                     .map(|one| Found {
                         attribute: one.attribute.into(),
                         version: one.version.into(),

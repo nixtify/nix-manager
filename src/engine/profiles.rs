@@ -1,7 +1,7 @@
 //! Programs that a user installed on their own with `nix profile`, next to those of the system.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
     process::Command,
@@ -13,7 +13,8 @@ use serde::Deserialize;
 use super::{
     check::{Check, State},
     generations,
-    index::{self, Index},
+    index::{self, Found, Index},
+    listfile::plain_name,
     live::Live,
     lock::{self, Origin},
     nixlog::{self, Reader},
@@ -43,6 +44,17 @@ impl Entry {
             (Some("legacyPackages" | "packages"), Some(_), Some(rest)) => rest,
             _ => &self.attribute,
         }
+    }
+
+    /// The list of packages that tells about it, if there is one.
+    pub fn channel(&self) -> Option<&str> {
+        self.origin.branch().filter(|branch| self.origin.is_nixpkgs() && index::is_channel(branch))
+    }
+
+    /// Whether Nix wants to be asked before it installs this. If nobody knows, somebody has already agreed.
+    fn is_unfree(&self) -> bool {
+        let index = self.channel().and_then(Index::recall);
+        index.and_then(|index| Some(!index.get(self.short())?.is_free)).unwrap_or(true)
     }
 }
 
@@ -203,29 +215,24 @@ fn differences(before: &BTreeMap<String, String>, after: &BTreeMap<String, Strin
 
 /// Which programs have something new, each with the version that comes, if that is known.
 pub fn news(entries: &[Entry], check: &Check) -> BTreeMap<String, Option<String>> {
-    let mut news = BTreeMap::new();
-    for entry in entries {
-        let State::New(_) = check.state(&entry.origin, &entry.revision) else { continue };
-        let channel =
-            entry.origin.branch().filter(|branch| entry.origin.is_nixpkgs() && index::is_channel(branch));
-        let Some(index) = channel.and_then(Index::recall) else {
-            news.insert(entry.name.clone(), None);
-            continue;
-        };
-        match index.get(entry.short()) {
-            // The source has moved on, but not this program. A version with a suffix is a part of the same one.
-            Some(new)
-                if new.version == entry.version
-                    || entry.version.starts_with(&format!("{}-", new.version)) => {}
-            Some(new) if !new.version.is_empty() => {
-                news.insert(entry.name.clone(), Some(new.version.to_string()));
-            }
-            _ => {
-                news.insert(entry.name.clone(), None);
-            }
-        }
+    let is_new = |entry: &&Entry| matches!(check.state(&entry.origin, &entry.revision), State::New(_));
+    let entries: Vec<&Entry> = entries.iter().filter(is_new).collect();
+    let names: HashSet<String> = entries.iter().filter_map(|entry| plain_name(entry.short())).collect();
+    let mut lists: HashMap<&str, HashMap<String, Found>> = HashMap::new();
+    for channel in entries.iter().filter_map(|entry| entry.channel()) {
+        let pick = || Index::recall(channel).map(|index| index.pick(&names)).unwrap_or_default();
+        lists.entry(channel).or_insert_with(pick);
     }
-    news
+    let news = |entry: &&Entry| {
+        let found = entry.channel().and_then(|channel| lists[channel].get(&plain_name(entry.short())?));
+        let version = found.map(|found| found.entry().version).filter(|version| !version.is_empty());
+        // The source has moved on, but not this program. A version with a suffix is a part of the same one.
+        let is_same = version.is_some_and(|version| {
+            entry.version == version || entry.version.starts_with(&format!("{version}-"))
+        });
+        (!is_same).then(|| (entry.name.clone(), version.map(str::to_string)))
+    };
+    entries.iter().filter_map(news).collect()
 }
 
 fn change(mut command: Command, live: &Live, cancel: &Cancel) -> Result<()> {
@@ -271,16 +278,26 @@ pub fn remove(name: &str, live: &Live, cancel: &Cancel) -> Result<()> {
     change(run::nix(&["profile", "remove", name]), live, cancel)
 }
 
-/// Brings programs to their newest version. Programs that are not free need to be allowed again each time.
-pub fn upgrade(names: &[String], allows_unfree: bool, live: &Live, cancel: &Cancel) -> Result<()> {
+/// Brings programs to their newest version, and says which of them are different now.
+pub fn upgrade(names: &[String], live: &Live, cancel: &Cancel) -> Result<Vec<String>> {
     live.step("Look up", "Asking for new versions");
+    let before = read();
     let mut command = run::nix(&["profile", "upgrade", "--refresh", "--no-write-lock-file"]);
-    if allows_unfree {
+    // They were allowed when they were installed, and Nix has forgotten that.
+    if before.iter().any(|entry| names.contains(&entry.name) && entry.is_unfree()) {
         command.env("NIXPKGS_ALLOW_UNFREE", "1").arg("--impure");
     }
     command.args(names);
     step_when_loading(live);
-    change(command, live, cancel)
+    change(command, live, cancel)?;
+    Ok(renewed(names, &before, &read()))
+}
+
+fn renewed(names: &[String], before: &[Entry], after: &[Entry]) -> Vec<String> {
+    let paths = |list: &[Entry], name: &String| {
+        list.iter().find(|entry| entry.name == *name).map(|entry| entry.paths.clone())
+    };
+    names.iter().filter(|name| paths(before, name) != paths(after, name)).cloned().collect()
 }
 
 /// Goes back to an earlier state of the profile.
@@ -332,6 +349,29 @@ mod tests {
         fs::write(folder.join("manifest.json"), old).unwrap();
         assert_eq!(read_manifest(&folder).unwrap()[0].name, "tool");
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn what_an_update_brings() {
+        let entry = |name: &str, path: &str| Entry {
+            name: name.into(),
+            paths: vec![path.into()],
+            origin: Origin::from_url("github:a/b"),
+            revision: "old".into(),
+            ..Entry::default()
+        };
+        let (before, after) = ([entry("a", "1"), entry("b", "1")], [entry("a", "1"), entry("b", "2")]);
+        assert_eq!(renewed(&["a".into(), "b".into()], &before, &after), ["b"]);
+        assert!(renewed(&["a".into()], &before, &after).is_empty());
+
+        let newest = [("https://github.com/a/b HEAD".to_string(), "new".to_string())].into();
+        let check = Check { newest, ..Check::default() };
+        // One that is locked to a revision has nothing to wait for.
+        let locked =
+            Entry { origin: Origin::from_url(&format!("github:a/b/{}", "1".repeat(40))), ..entry("c", "1") };
+        let current = Entry { revision: "new".into(), ..entry("d", "1") };
+        let news = news(&[entry("a", "1"), locked, current], &check);
+        assert_eq!(news, BTreeMap::from([("a".to_string(), None)]));
     }
 
     #[test]

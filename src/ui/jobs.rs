@@ -996,26 +996,21 @@ impl App {
 
     pub(super) fn update_programs(self: &Rc<Self>, names: Vec<String>) {
         let count = names.len();
-        // They were allowed when they were installed, and Nix has forgotten that.
-        let allows_unfree = {
-            let index = self.slow.borrow().index.clone();
-            let data = self.data.borrow();
-            let is_unfree = |name: &String| {
-                let entry = data.programs.iter().find(|one| one.name == *name);
-                entry
-                    .zip(index.as_ref())
-                    .and_then(|(one, index)| index.get(one.short()))
-                    .is_some_and(|one| !one.is_free)
-            };
-            names.iter().any(is_unfree)
-        };
         let task = Task::UpdatePrograms { names: names.clone() };
         self.start(
             Subject::new(format!("Updating {}", words::count(count, "program")), task),
             &profiles::STEPS,
             false,
-            move |live, cancel| profiles::upgrade(&names, allows_unfree, live, cancel),
-            |_, ()| "Your programs are up to date".into(),
+            move |live, cancel| Ok((profiles::upgrade(&names, live, cancel)?, names)),
+            |_, (renewed, asked)| {
+                let text = match (renewed.as_slice(), asked.as_slice()) {
+                    ([], [name]) => format!("There is nothing newer for {name}"),
+                    ([], _) => "There is nothing newer for your programs".into(),
+                    ([name], _) => format!("{name} is updated"),
+                    (names, _) => format!("{} updated", words::count(names.len(), "program")),
+                };
+                text.into()
+            },
         );
     }
 
