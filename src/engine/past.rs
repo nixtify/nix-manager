@@ -64,7 +64,8 @@ impl Past {
     /// How long the step that loads and builds will still take. `None` if nobody can know.
     pub fn left(&self, state: &State) -> Option<Duration> {
         state.active_step().filter(|step| step.name == prepare::BUILD)?;
-        let loading = if state.received < state.to_receive { loading(state)?.as_secs_f64() } else { 0.0 };
+        let (fetched, fetches) = state.count(ItemKind::Download);
+        let loading = if fetched < fetches { loading(state)?.as_secs_f64() } else { 0.0 };
         let (mut running, mut waiting, mut at_once) = (0.0_f64, 0.0, 0);
         for item in state.items.iter().filter(|item| item.kind == ItemKind::Build) {
             match item.state {
@@ -89,6 +90,10 @@ impl Past {
 
 /// How long the downloads of the current step still take. The first seconds say nothing about that.
 pub fn loading(state: &State) -> Option<Duration> {
+    let (done, all) = state.count(ItemKind::Download);
+    if done == all {
+        return None;
+    }
     let missing = state.to_receive.checked_sub(state.received).filter(|missing| *missing > 0)?;
     let speed = state.average().filter(|_| state.loading_for() >= SETTLES)?;
     // The last seconds count as much as all others together.

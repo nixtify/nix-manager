@@ -10,7 +10,7 @@ use gtk::prelude::*;
 
 use super::{
     App, activity, bar::Bar, filled::Filled, generations, overview, programs, settings, spot, storage,
-    system, updates,
+    system, updates::Updates,
 };
 use crate::config::WindowMode;
 
@@ -85,8 +85,8 @@ impl Page {
 
     fn build(self, app: &Rc<App>) -> Rc<dyn Living> {
         let fill = match self {
+            Self::Updates => return Rc::new(Updates::new(app)),
             Self::Overview => overview::fill,
-            Self::Updates => updates::fill,
             Self::Generations => generations::fill,
             Self::Storage => storage::fill,
             Self::Programs => programs::fill,
@@ -120,6 +120,7 @@ impl What {
     pub const ALL: Self = Self(u8::MAX);
 
     /// Whether at least one of these is among them.
+    #[allow(dead_code, reason = "for pages with parts that are slow to bring in line")]
     pub fn has(self, any: Self) -> bool {
         self.0 & any.0 != 0
     }

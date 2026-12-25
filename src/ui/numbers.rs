@@ -31,6 +31,10 @@ impl Head {
         let words = column(1.0);
         words.set_valign(Align::Center);
         let (first, second) = (fixed(24, &["heading"]), fixed(24, &["dim", "version"]));
+        // For whoever looks whether something moves, see `places.rs`.
+        for (part, name) in [(&number, "job number"), (&first, "job first"), (&second, "job second")] {
+            part.set_widget_name(name);
+        }
         for part in [&first, &second] {
             part.set_hexpand(true);
             words.append(part);
@@ -67,6 +71,7 @@ impl Figures {
             let (number, name) = (fixed(12, &["figure"]), fixed(12, &["caption"]));
             pair.append(&number);
             pair.append(&name);
+            pair.set_widget_name("job figure");
             row.append(&pair);
             (number, name)
         });

@@ -378,45 +378,6 @@ pub struct Lamps {
     lights: Rc<RefCell<Vec<f32>>>,
 }
 
-/// How far something is, where there is no room for a bar.
-pub struct Ring {
-    pub area: gtk::DrawingArea,
-    part: Rc<Cell<f64>>,
-}
-
-impl Ring {
-    pub fn new() -> Self {
-        let side = px(22.0);
-        let area = gtk::DrawingArea::builder().content_width(side).content_height(side).build();
-        area.set_valign(Align::Center);
-        // The words beside it say the same.
-        area.set_accessible_role(gtk::AccessibleRole::Presentation);
-        let part: Rc<Cell<f64>> = Rc::default();
-        let shown = Rc::clone(&part);
-        area.set_draw_func(move |area, context, width, height| {
-            use std::f64::consts::TAU;
-            let (x, y) = (f64::from(width) / 2.0, f64::from(height) / 2.0);
-            let thick = f64::from(pxf(3.0));
-            context.set_line_width(thick);
-            let color = area.color();
-            for (part, alpha) in [(1.0, 0.25), (shown.get(), 1.0)] {
-                context.set_source_rgba(color.red().into(), color.green().into(), color.blue().into(), alpha);
-                context.arc(x, y, x.min(y) - thick / 2.0, -TAU / 4.0, TAU * (part - 0.25));
-                let _ = context.stroke();
-            }
-        });
-        Self { area, part }
-    }
-
-    pub fn show(&self, part: f64) {
-        // What nobody can see is not worth a new picture.
-        if (self.part.get() - part).abs() > 0.005 {
-            self.part.set(part);
-            self.area.queue_draw();
-        }
-    }
-}
-
 /// How many lamps a row has.
 const LAMPS: usize = 30;
 
