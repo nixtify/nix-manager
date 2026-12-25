@@ -76,7 +76,8 @@ impl Living for Storage {
     fn update(&self, _: What) {
         let app = &self.app;
         let (data, is_busy) = (app.data.borrow(), app.busy.weighing.get());
-        self.head.show(&title(&data.usage), &note(&data.usage, data.disk, is_busy));
+        let trouble = app.busy.unreadable.borrow().as_ref().map(|problem| problem.title.clone());
+        self.head.show(&title(&data.usage), &note(&data.usage, data.disk, is_busy, trouble));
         self.head.set_busy(is_busy);
         self.panes.follow();
         self.parts.update(app);
@@ -131,7 +132,7 @@ fn title(usage: &Usage) -> String {
 }
 
 /// The most important first, because a small window cuts off the end.
-fn note(usage: &Usage, disk: Option<Disk>, is_busy: bool) -> String {
+fn note(usage: &Usage, disk: Option<Disk>, is_busy: bool, trouble: Option<String>) -> String {
     let before =
         usage.before.map(|before| format!("It was {} before the clean up", words::size(before.total)));
     let measured = match usage.time {
@@ -139,8 +140,10 @@ fn note(usage: &Usage, disk: Option<Disk>, is_busy: bool) -> String {
         0 => None,
         time => Some(format!("Measured {}", words::ago(time))),
     };
+    // Without any numbers, the panes say it.
+    let trouble = trouble.filter(|_| usage.total > 0);
     let disk = disk.map(|disk| format!("{} free on the disk", words::size(disk.left)));
-    [before, measured, disk].into_iter().flatten().collect::<Vec<_>>().join(". ")
+    [trouble, before, measured, disk].into_iter().flatten().collect::<Vec<_>>().join(". ")
 }
 
 /// A link as people know it: "~/tool/result", or "~/tool" for the shell of a project.
@@ -194,7 +197,8 @@ impl Silence {
             Self::Nothing(title, reason) => empty("box", title, reason).upcast(),
             Self::Broken(problem) => {
                 let whole = column(0.0);
-                whole.append(&empty("alert", &problem.title, &problem.text()));
+                // Its advice is about the report of a job, and this is none.
+                whole.append(&empty("alert", &problem.title, &problem.reason));
                 let trying = Rc::clone(app);
                 let again = button("refresh", "Try again", &[], move || trying.weigh_again());
                 again.set_halign(Align::Center);

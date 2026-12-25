@@ -194,7 +194,13 @@ impl Gains {
         let gains = Gain::all(&data.usage, &data.generations, keep as usize);
         let nothing =
             Silence::Nothing("Nothing more to get back", "Only your system and your programs are left.");
-        let silence = Silence::of(app).or_else(|| gains.is_empty().then_some(nothing));
+        let silence = match Silence::of(app) {
+            // The other pane says why.
+            Some(Silence::Broken(_)) => {
+                Some(Silence::Nothing("Not known", "“Measure” looks into the store once more."))
+            }
+            silence => silence.or_else(|| gains.is_empty().then_some(nothing)),
+        };
         self.quiet.say(app, &self.pane, silence);
 
         let mut rows = self.rows.borrow_mut();
