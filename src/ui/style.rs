@@ -127,7 +127,10 @@ pane > .card {{ padding: 0; }}
 pane .content {{ padding-bottom: {space_m}; }}
 shelf {{ outline: none; }}
 shelf > * {{ outline: 2px solid transparent; outline-offset: -2px; border-radius: {r_md}; }}
-shelf:focus-visible > .cursor {{ outline-color: {secondary}; }}
+shelf:focus-visible > .chosen {{ outline-color: {secondary}; }}
+shelf.choosing > :hover {{ background: {low}; }}
+/* The edge is a shadow, so that it takes no room from the text. */
+shelf.choosing > .chosen {{ background: {container}; box-shadow: inset {edge} 0 0 0 {on_surface}; }}
 .tabs button {{ background: transparent; border-color: transparent; color: {variant}; min-height: {row}; }}
 .tabs button:hover {{ background: {hover}; color: {on_hover}; }}
 .tabs button:checked {{ background: {container}; border-color: {outline}; color: {on_surface}; }}
@@ -252,9 +255,10 @@ flowbox, flowboxchild {{ padding: 0; margin: 0; background: transparent; }}
 .diff label {{ min-height: 0; }}
 .diff .new {{ color: {tertiary}; }}
 .diff .old {{ color: {error}; }}
-.seek {{ color: {variant}; padding: 0 {space_s} {space_xs} {space_s}; }}
+/* As in a terminal: no frame, only a line below it that is lit while somebody types. */
+.seek {{ color: {variant}; padding: 0 {space_s} {space_xs} {space_s}; margin-bottom: {space_xs}; border-bottom: 1px solid {outline}; }}
 .seek entry, .seek entry:hover, .seek entry:focus-within {{ background: transparent; border-color: transparent; padding: 0; min-height: {row}; }}
-.seek:focus-within {{ color: {primary}; }}
+.seek:focus-within {{ color: {primary}; border-color: {variant}; }}
 framed > .head > dropdown.aside, pane.console > dropdown.aside {{ padding: 0; }}
 dropdown.aside > button {{ background: transparent; border-color: transparent; min-height: {row}; padding: 0 {space_xs}; font-size: {caption}; }}
 dropdown.aside > button:hover {{ background: {hover}; color: {on_hover}; }}
@@ -359,6 +363,7 @@ scrolledwindow undershoot, scrolledwindow overshoot {{ background: none; }}
         hair = px(4.0),
         thin = px(3.0),
         tab = px(3.0),
+        edge = px(2.0),
         spot = px(70.0),
         space_xs = px(4.0),
         space_s = px(8.0),

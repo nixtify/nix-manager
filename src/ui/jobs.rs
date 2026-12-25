@@ -67,7 +67,7 @@ pub struct Job {
     pub live: Live,
     /// What came out of it, while that is still shown.
     pub end: RefCell<Option<String>>,
-    task: Task,
+    pub task: Task,
     recorder: Recorder,
     /// The page to go back to.
     from: Page,
