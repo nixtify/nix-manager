@@ -143,6 +143,10 @@ pane:not(.console) shelf.choosing > .chosen {{ background: {surface}; }}
 .tabs button:checked {{ background: {container}; border-color: {outline}; color: {on_surface}; }}
 .source {{ border-bottom: 1px solid {outline}; padding: {space_xs} 0; }}
 .source.still {{ color: {variant}; }}
+.choice {{ padding: {space_s} 0; }}
+.choice .choice {{ padding: {space_xs} 0; }}
+.choice .details {{ padding-bottom: 0; }}
+.switches > .group:first-child {{ padding-top: {space_s}; }}
 .group {{ padding: {space_l} 0 {space_s} 0; }}
 .takes {{ min-height: {held}; margin-top: {space_m}; border-top: 1px solid {outline}; padding: {space_s} 0; }}
 .takes.blank {{ border-color: transparent; }}
@@ -232,6 +236,7 @@ checkbutton:focus-visible > check {{ outline: 2px solid {secondary}; outline-off
 
 dropdown > button {{ padding: 0 {space_m}; }}
 dropdown arrow {{ color: inherit; min-width: {space_l}; min-height: {space_l}; }}
+popover {{ font: inherit; }}
 popover > contents {{
   background: {container}; color: {on_surface}; border: 1px solid {outline}; border-radius: {r_lg};
   padding: {space_xs}; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
@@ -342,11 +347,11 @@ button.way {{ background: transparent; border: none; padding: 0; font-weight: 40
 button.way:hover {{ background: transparent; color: {on_surface}; }}
 button.way:hover .fill {{ background: linear-gradient(to bottom, {surface}, {container} {fade}); }}
 button.way:hover .framed {{ border-color: {hover}; }}
-button.way:hover .head > .section {{ color: {hover}; }}
+button.way:hover .head > .section, button.way:hover .key {{ color: {hover}; }}
 /* A block like those of the bars says that this is what waits for somebody. */
 .way.marked .head > .section, .way.marked .key {{
   color: {primary}; padding-right: calc(2 * {space_s} + {mark});
-  background: linear-gradient({primary}, {primary}) no-repeat calc(100% - {space_s}) 50% / {mark} {mark};
+  background: linear-gradient(currentColor, currentColor) no-repeat calc(100% - {space_s}) 50% / {mark} {mark};
 }}
 .way.marked .key {{ padding-right: calc({space_s} + {mark}); background-position: 100% 50%; }}
 button.way.filled {{

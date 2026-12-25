@@ -58,6 +58,10 @@ const FACTS: [&str; 13] = [
     "Disk",
     "Generation",
 ];
+/// What the modules beside the list say as well. A short list leaves it out.
+const REPEATED: [&str; 4] = ["Packages", "Memory", "Disk", "Generation"];
+/// Most computers have one graphics card, so the line for another one only comes when there is one.
+const SECOND_CARD: usize = 9;
 /// The least height of a line of the list, and the one it takes where there is room.
 const LINE: (f32, f32) = (20.0, 23.0);
 /// How long a value takes to be decoded, and how much later the next one begins, in seconds.
@@ -84,6 +88,7 @@ impl Identity {
         let logo = Logo::new();
         logo.set_vexpand(true);
         logo.set_has_tooltip(false);
+        logo.stay_awake();
         logo.update_property(&[accessible::Property::Label("NixOS")]);
         let list = column(0.0);
         list.set_valign(Align::Center);
@@ -168,13 +173,22 @@ impl Identity {
             () if app.busy.checking.get() => Mode::Looking,
             () => Mode::Done,
         });
-        let Some(facts) = facts.filter(|_| known.is_loaded) else { return };
+        // Every line has its room before its value is known, or the modules below would have to move.
+        let values = facts.filter(|_| known.is_loaded).map(|facts| values(facts, &known, narrow()));
+        for (at, (_, row)) in self.rows.iter().enumerate() {
+            let is_there = has_line(at, values.as_ref().map(|values| &*values[at]), narrow());
+            row.iter().for_each(|widget| widget.set_visible(is_there));
+        }
+        let is_large = !is_console() && !narrow();
+        self.names.iter().for_each(|name| set_class(name, "large", is_large));
+        // Where it is the last module, it stands below the others and not in the middle of what is left.
+        self.widget.set_valign(if narrow() && !is_console() { Align::Start } else { Align::Fill });
+        let (Some(facts), Some(values)) = (facts, values) else { return };
         let whole = format!("{}@{}", facts.user, facts.host);
         match &self.names[..] {
-            [user, sign, host] => {
+            [user, _, host] => {
                 set_text(user, &facts.user);
                 set_text(host, &facts.host);
-                [user, sign, host].into_iter().for_each(|part| set_class(part, "large", !narrow()));
             }
             names => names.iter().for_each(|name| {
                 set_text(name, &whole);
@@ -182,17 +196,11 @@ impl Identity {
         }
         self.list.update_property(&[accessible::Property::Label(&whole)]);
         set_text(&self.release, &release(&known));
-        let values = values(facts, &known, narrow());
-        for ((_, row), value) in self.rows.iter().zip(&values) {
-            row.iter().for_each(|widget| widget.set_visible(!value.is_empty()));
-        }
         if self.values.borrow().is_empty() && self.passed.get() < f64::MAX {
             // They arrive only now, although the page has been there for a moment.
             self.passed.set(0.0);
         }
         self.values.replace(values.into());
-        // Where it is the last module, it stands below the others and not in the middle of what is left.
-        self.widget.set_valign(if narrow() && !is_console() { Align::Start } else { Align::Fill });
         self.write();
     }
 
@@ -240,8 +248,13 @@ fn release(known: &Data) -> String {
     known.running().map(|one| words::release(&one.version)).unwrap_or_default()
 }
 
-/// One value for each of `FACTS`, or nothing where it is not known. Where the list has to be `short`, it leaves out what
-/// the modules beside it say as well.
+/// Whether the list has this line. As long as nothing is known, it has those that nearly every computer has.
+fn has_line(at: usize, value: Option<&str>, is_short: bool) -> bool {
+    let is_likely = value.map_or(at != SECOND_CARD, |value| !value.is_empty());
+    is_likely && !(is_short && REPEATED.contains(&FACTS[at]))
+}
+
+/// One value for each of `FACTS`, or nothing where nobody can know it.
 fn values(facts: &Facts, known: &Data, is_short: bool) -> [String; FACTS.len()] {
     let some = |is_known: bool, text: String| if is_known { text } else { String::new() };
     let release = release(known);
@@ -260,15 +273,18 @@ fn values(facts: &Facts, known: &Data, is_short: bool) -> [String; FACTS.len()] 
         facts.model.clone(),
         some(!facts.kernel.is_empty(), format!("Linux {}", facts.kernel)),
         words::span(facts::uptime()),
-        some(known.usage.packages > 0 && !is_short, words::thousands(known.usage.packages)),
+        match known.usage.packages {
+            0 => "not counted yet".into(),
+            count => words::thousands(count),
+        },
         facts.shell.clone(),
         facts.desktop.clone(),
         some(!facts.processor.is_empty(), format!("{}{threads}", facts.processor)),
         card(0),
         card(1),
-        some(facts.memory > 0 && !is_short, words::memory(facts.memory)),
-        disk.filter(|_| !is_short).unwrap_or_default(),
-        running.filter(|_| !is_short).unwrap_or_default(),
+        some(facts.memory > 0, words::memory(facts.memory)),
+        disk.unwrap_or_default(),
+        running.unwrap_or_default(),
     ]
 }
 
@@ -327,9 +343,17 @@ mod tests {
         assert!(of("OS", &long).starts_with("NixOS 26.11 (Zokor) "));
         assert_eq!(of("CPU", &long), "AMD Ryzen 7 9700X, 16\u{a0}threads");
         assert_eq!(of("CPU", &short), "AMD Ryzen 7 9700X");
-        assert_eq!(["Packages", "Memory", "Generation"].map(|name| of(name, &short)), ["", "", ""]);
+        let lines = |values: Option<&[String]>, is_short: bool| {
+            let has = |at: &usize| has_line(*at, values.map(|values| &*values[*at]), is_short);
+            (0..FACTS.len()).filter(has).map(|at| FACTS[at]).collect::<Vec<_>>()
+        };
+        assert_eq!(lines(Some(&short), true), ["OS", "Uptime", "CPU"]);
+        assert_eq!(lines(Some(&long), false), ["OS", "Uptime", "Packages", "CPU", "Memory", "Generation"]);
         assert_eq!((&*of("Packages", &long), &*of("Memory", &long)), ("1,727", "32.0 GiB"));
         // What nobody knows is left out in both.
         assert_eq!((&*of("Host", &long), &*of("GPU", &long)), ("", ""));
+        // Before anything is known, there is room for what is likely.
+        assert_eq!((lines(None, true).len(), lines(None, false).len()), (8, 12));
+        assert_eq!(FACTS[SECOND_CARD], "GPU");
     }
 }

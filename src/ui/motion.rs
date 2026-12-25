@@ -1,8 +1,8 @@
 //! Movement for the parts that are drawn by hand.
 
-use std::{cell::Cell, time::Duration};
+use std::{cell::Cell, rc::Rc, time::Duration};
 
-use gtk::{glib, prelude::*};
+use gtk::{gio, glib, prelude::*};
 
 /// A number that runs after another one like something on a spring.
 #[derive(Default)]
@@ -59,6 +59,33 @@ pub fn run<W: IsA<gtk::Widget>>(widget: &W, step: impl Fn(&W, f64) -> bool + 'st
         let passed = super::film::step().unwrap_or(passed);
         if step(widget, passed) { glib::ControlFlow::Continue } else { glib::ControlFlow::Break }
     });
+}
+
+/// Does something again and again, but only while the widget is on the screen.
+pub fn repeat<W: IsA<gtk::Widget>>(widget: &W, every: Duration, step: impl Fn(&W) + 'static) {
+    let (step, running) = (Rc::new(step), Rc::new(Cell::new(None::<glib::SourceId>)));
+    let begins = Rc::clone(&running);
+    widget.connect_map(move |widget| {
+        let (widget, step) = (widget.downgrade(), Rc::clone(&step));
+        begins.set(Some(glib::timeout_add_local(every, move || {
+            widget.upgrade().iter().for_each(|widget| step(widget));
+            glib::ControlFlow::Continue
+        })));
+    });
+    widget.connect_unmap(move |_| {
+        if let Some(timer) = running.take() {
+            timer.remove();
+        }
+    });
+}
+
+/// Whether something may move that says nothing: not for people who want no animations or save power, and not where
+/// nobody can see it.
+pub fn may_play(widget: &impl IsA<gtk::Widget>) -> bool {
+    let window = widget.root().and_downcast::<gtk::Window>();
+    super::look().animations
+        && window.is_some_and(|window| !window.is_suspended())
+        && !gio::PowerProfileMonitor::get_default().is_power_saver_enabled()
 }
 
 /// How far something on its way is from its place, in whole pixels of the monitor. With parts of a pixel, lines and

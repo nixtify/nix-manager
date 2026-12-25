@@ -215,24 +215,6 @@ pub fn card(spacing: f32) -> gtk::Box {
     card
 }
 
-/// A setting: what it is on the left, the control on the right. Without enough room the control goes below.
-pub fn setting(title: &str, description: &str, control: &impl IsA<gtk::Widget>) -> gtk::Box {
-    let row = line(16.0);
-    row.add_css_class("setting");
-    let words = column(2.0);
-    words.set_hexpand(true);
-    words.set_valign(Align::Center);
-    words.append(&paragraph(title, &[]));
-    if !description.is_empty() {
-        words.append(&paragraph(description, &["caption"]));
-    }
-    row.append(&words);
-    control.set_valign(Align::Center);
-    row.append(control);
-    set_narrow(row.upcast_ref(), crate::ui::narrow());
-    row
-}
-
 /// Adapts everything inside a page to the room there is.
 pub fn set_narrow(widget: &gtk::Widget, narrow: bool) {
     if widget.has_css_class("sides")
@@ -492,24 +474,6 @@ impl Frame {
     }
 }
 
-/// A titled card whose rows are divided by lines.
-pub struct Section(gtk::Box);
-
-impl Section {
-    pub fn new(page: &gtk::Box, title: &str) -> Self {
-        let card = card(0.0);
-        page.append(&titled(title, None, &card));
-        Self(card)
-    }
-
-    pub fn add(&self, row: &impl IsA<gtk::Widget>) {
-        if self.0.first_child().is_some() {
-            self.0.append(&separator());
-        }
-        self.0.append(row);
-    }
-}
-
 pub fn toggle(active: bool, changed: impl Fn(bool) + 'static) -> gtk::Switch {
     let switch = gtk::Switch::builder().active(active).valign(Align::Center).build();
     switch.connect_active_notify(move |switch| changed(switch.is_active()));
@@ -692,40 +656,10 @@ impl<T: PartialEq> Slot<T> {
     }
 }
 
-/// Small things in a row that goes on in the next line where there is no room.
-pub fn chips(count: usize) -> gtk::FlowBox {
-    gtk::FlowBox::builder()
-        .selection_mode(gtk::SelectionMode::None)
-        .column_spacing(px(8.0) as u32)
-        .row_spacing(px(8.0) as u32)
-        .max_children_per_line(count.max(1) as u32)
-        .halign(Align::Start)
-        .build()
-}
-
 /// GTK wraps everything in a row like this in something that takes the keyboard first and does nothing with it.
 pub fn insert(row: &gtk::FlowBox, widget: &impl IsA<gtk::Widget>) {
     let place = gtk::FlowBoxChild::builder().child(widget).focusable(false).build();
     row.insert(&place, -1);
-}
-
-/// Large parts below each other, or in two columns where there is room. Each goes where there is less so far.
-pub fn columns(parts: Vec<(usize, gtk::Widget)>) -> gtk::Box {
-    let whole = line(20.0);
-    whole.set_homogeneous(true);
-    let count = if crate::ui::wide() { 2 } else { 1 };
-    let mut sides: Vec<(usize, gtk::Box)> = (0..count).map(|_| (0, column(18.0))).collect();
-    for (size, part) in parts {
-        if let Some(side) = sides.iter_mut().min_by_key(|(size, _)| *size) {
-            side.0 += size;
-            side.1.append(&part);
-        }
-    }
-    for (_, side) in sides {
-        side.set_valign(Align::Start);
-        whole.append(&side);
-    }
-    whole
 }
 
 /// Shows the whole text to a pointer where there was no room for it.

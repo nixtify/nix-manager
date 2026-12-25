@@ -19,22 +19,22 @@ mod imp {
     use super::*;
 
     #[derive(Default)]
-    pub struct Columns(pub(super) RefCell<Vec<(gtk::Widget, Side)>>);
+    pub struct Halves(pub(super) RefCell<Vec<(gtk::Widget, Side)>>);
 
     #[glib::object_subclass]
-    impl ObjectSubclass for Columns {
-        const NAME: &'static str = "NixManagerColumns";
-        type Type = super::Columns;
+    impl ObjectSubclass for Halves {
+        const NAME: &'static str = "NixManagerHalves";
+        type Type = super::Halves;
         type ParentType = gtk::Widget;
     }
 
-    impl ObjectImpl for Columns {
+    impl ObjectImpl for Halves {
         fn dispose(&self) {
             self.0.take().into_iter().for_each(|(pane, _)| pane.unparent());
         }
     }
 
-    impl WidgetImpl for Columns {
+    impl WidgetImpl for Halves {
         fn request_mode(&self) -> gtk::SizeRequestMode {
             gtk::SizeRequestMode::HeightForWidth
         }
@@ -58,7 +58,7 @@ mod imp {
         }
     }
 
-    impl Columns {
+    impl Halves {
         /// Each pane is as tall as it wants to be. Its side is always the same, so that it stays there when another one
         /// grows.
         fn places(&self, width: i32) -> Vec<(gtk::Widget, gdk::Rectangle)> {
@@ -80,12 +80,12 @@ mod imp {
 }
 
 glib::wrapper! {
-    pub struct Columns(ObjectSubclass<imp::Columns>)
+    pub struct Halves(ObjectSubclass<imp::Halves>)
         @extends gtk::Widget,
         @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
 }
 
-impl Columns {
+impl Halves {
     pub fn new() -> Self {
         glib::Object::new()
     }

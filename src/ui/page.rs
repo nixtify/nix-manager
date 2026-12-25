@@ -6,12 +6,12 @@ use std::{
     rc::Rc,
 };
 
-use gtk::{gdk, prelude::*};
+use gtk::{StackTransitionType, gdk, prelude::*};
 
 use super::{
-    App, activity, bar::Bar, dots::DotsPage, filled::Filled, generations::Generations, overview::Overview,
-    performance::Performance, programs::Programs, settings::SettingsPage, spot, storage::Storage, system,
-    updates::Updates,
+    App, activity, bar::Bar, dots::DotsPage, generations::Generations, overview::Overview,
+    performance::Performance, programs::Programs, settings::SettingsPage, spot, storage::Storage,
+    system::System, updates::Updates,
 };
 use crate::config::WindowMode;
 
@@ -109,19 +109,18 @@ impl Page {
     }
 
     fn build(self, app: &Rc<App>) -> Rc<dyn Living> {
-        let fill = match self {
-            Self::Overview => return Rc::new(Overview::new(app)),
-            Self::Updates => return Rc::new(Updates::new(app)),
-            Self::Programs => return Programs::new(app),
-            Self::Dots => return Rc::new(DotsPage::new(app)),
-            Self::Performance => return Performance::new(app),
-            Self::Generations => return Rc::new(Generations::new(app)),
-            Self::Storage => return Rc::new(Storage::new(app)),
-            Self::System => system::fill,
-            Self::Settings => return Rc::new(SettingsPage::new(app)),
-            Self::Activity => return Rc::new(activity::Activity::new(app)),
-        };
-        Rc::new(Filled::new(app, self, fill))
+        match self {
+            Self::Overview => Rc::new(Overview::new(app)),
+            Self::Updates => Rc::new(Updates::new(app)),
+            Self::Programs => Programs::new(app),
+            Self::Dots => Rc::new(DotsPage::new(app)),
+            Self::Performance => Performance::new(app),
+            Self::Generations => Rc::new(Generations::new(app)),
+            Self::Storage => Rc::new(Storage::new(app)),
+            Self::System => Rc::new(System::new(app)),
+            Self::Settings => Rc::new(SettingsPage::new(app)),
+            Self::Activity => Rc::new(activity::Activity::new(app)),
+        }
     }
 }
 
@@ -207,7 +206,7 @@ impl Pages {
     pub fn new(has_animations: bool) -> Self {
         let stack = gtk::Stack::builder().hexpand(true).vexpand(true).vhomogeneous(false).build();
         if has_animations {
-            stack.set_transition_type(gtk::StackTransitionType::Crossfade);
+            stack.set_transition_type(StackTransitionType::Crossfade);
             stack.set_transition_duration(FADE);
         }
         Self { stack, built: RefCell::default(), seen: Cell::default() }
@@ -306,20 +305,26 @@ impl App {
         let page = if self.has_page(page) { page } else { Page::Overview };
         self.page.set(page);
         let Some(pages) = self.pages() else { return };
+        let has_bar = || self.view.borrow().as_ref().is_some_and(|view| view.dock.widget.is_visible());
+        let had_bar = has_bar();
         let living = pages.get(self, page);
-        let before = pages.seen.replace(Some(page)).filter(|before| *before != page);
-        if let Some(before) = before.and_then(|before| pages.find(before)) {
+        let before = pages.seen.replace(Some(page));
+        let is_other = before != Some(page);
+        if let Some(before) = before.filter(|_| is_other).and_then(|before| pages.find(before)) {
             before.shown(false);
         }
         self.catch_up();
-        if before.is_some() || pages.stack.visible_child_name().is_none_or(|name| name != page.name()) {
+        if is_other {
             living.shown(true);
             self.show_bar();
         }
         if let Some(view) = &*self.view.borrow() {
             view.sidebar.choose(self, page);
         }
-        pages.stack.set_visible_child_name(page.name());
+        // The old page would lose the room for the bar, or get it, while it fades out.
+        let fade =
+            if has_bar() == had_bar { pages.stack.transition_type() } else { StackTransitionType::None };
+        pages.stack.set_visible_child_full(page.name(), fade);
     }
 
     /// Lets the page take back one thing before Esc closes the window.

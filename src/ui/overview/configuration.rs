@@ -21,11 +21,13 @@ use crate::{engine::pull::Remote, paths};
 
 /// So many lines about the state of the folder, or the commits would have no room.
 const LINES: usize = 3;
+/// So many commits have room in any case, also before they are known.
+const COMMITS: usize = 3;
 
 /// What the module says.
 #[derive(Debug, PartialEq)]
 enum Story {
-    /// In two lines: there is no configuration, or it is not known yet.
+    /// In two lines: there is no configuration.
     Nothing(&'static str, &'static str),
     Folder {
         path: String,
@@ -89,7 +91,7 @@ fn story(known: &Data, has_commits: bool) -> Story {
         return if known.is_loaded {
             Story::Nothing("Not found", "Choose the folder with your flake.nix")
         } else {
-            Story::Nothing("Reading", "")
+            reading(has_commits)
         };
     };
     let recent = known.remote.as_ref().map(|remote| &remote.recent[..]).unwrap_or_default();
@@ -99,6 +101,18 @@ fn story(known: &Data, has_commits: bool) -> Story {
         branch: known.remote.as_ref().map_or("not a Git folder".into(), |remote| remote.branch.clone()),
         lines: lines(known, !has_commits),
         commits: commits.filter(|_| has_commits).collect(),
+    }
+}
+
+/// Nothing is known yet, but it has the room that it will most likely need.
+fn reading(has_commits: bool) -> Story {
+    let names: &[&str] =
+        if has_commits { &["Changes", "Nixpkgs"] } else { &["Changes", "Commit", "Nixpkgs"] };
+    Story::Folder {
+        path: "Reading".into(),
+        branch: String::new(),
+        lines: names.iter().map(|name| (*name, String::new())).collect(),
+        commits: vec![Default::default(); if has_commits { COMMITS } else { 0 }],
     }
 }
 
@@ -171,7 +185,7 @@ fn write(place: &gtk::Box, story: &Story) {
 
 /// The last commits, as many as there is room for.
 fn rows(commits: &[[String; 3]]) -> Rows {
-    let rows = Rows::new(3, 0);
+    let rows = Rows::new(COMMITS, 0);
     rows.set_vexpand(true);
     for [id, title, age] in commits {
         let row = line(12.0);
@@ -214,7 +228,7 @@ mod tests {
 
     #[test]
     fn no_folder_is_no_answer() {
-        assert_eq!(story(&Data::default(), true), Story::Nothing("Reading", ""));
+        assert!(matches!(story(&Data::default(), true), Story::Folder { path, .. } if path == "Reading"));
         let known = Data { is_loaded: true, ..Data::default() };
         assert!(matches!(story(&known, true), Story::Nothing("Not found", _)));
     }

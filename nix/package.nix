@@ -22,6 +22,8 @@ rustPlatform.buildRustPackage {
       (lib.fileset.fileFilter (file: !file.hasExt "png") ../data)
       ../noctalia
       ../src
+      # The tests read which reasons it gives.
+      ./packages.nix
     ];
   };
   cargoLock.lockFile = ../Cargo.lock;
