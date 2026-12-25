@@ -29,6 +29,7 @@ pub struct Action {
     hint: String,
     kind: Kind,
     is_ready: bool,
+    is_busy: bool,
     run: Rc<dyn Fn()>,
 }
 
@@ -82,6 +83,7 @@ impl Action {
             hint: String::new(),
             kind: Kind::Plain,
             is_ready: true,
+            is_busy: false,
             run: Rc::new(run),
         }
     }
@@ -106,7 +108,12 @@ impl Action {
         Self { is_ready, ..self }
     }
 
-    /// What it says in a window without room for all of the words.
+    /// Whether it is at work right now. Its symbol turns, and nobody can press it again.
+    pub fn busy(self, is_busy: bool) -> Self {
+        Self { is_busy, is_ready: self.is_ready && !is_busy, ..self }
+    }
+
+    /// What it says in a window without room for all of the words. Without any, only the symbol stays.
     pub fn short(self, text: impl Into<String>) -> Self {
         Self { short: text.into(), ..self }
     }
@@ -115,8 +122,8 @@ impl Action {
         Self { hint: text.into(), ..self }
     }
 
-    fn looks(&self) -> (&str, &str, &str, &str, Kind, bool) {
-        (self.symbol, &self.text, &self.short, &self.hint, self.kind, self.is_ready)
+    fn looks(&self) -> (&str, &str, &str, &str, Kind, bool, bool) {
+        (self.symbol, &self.text, &self.short, &self.hint, self.kind, self.is_ready, self.is_busy)
     }
 }
 
@@ -154,7 +161,12 @@ impl Button {
             clear(&self.symbol);
             self.symbol.append(&icon(action.symbol));
         }
-        self.widget.set_tooltip_text((!action.hint.is_empty()).then_some(&action.hint));
+        // A button that can be left with its symbol alone still says what it is.
+        let hint =
+            if action.hint.is_empty() && action.short.is_empty() { &action.text } else { &action.hint };
+        self.widget.set_tooltip_text((!hint.is_empty()).then_some(hint));
+        self.widget.update_property(&[gtk::accessible::Property::Label(&action.text)]);
+        set_class(&self.widget, "turning", action.is_busy);
         set_class(&self.widget, "primary", action.kind == Kind::Best);
         set_class(&self.widget, "ghost", action.kind == Kind::Quiet);
         set_class(&self.widget, "danger", action.kind == Kind::Danger);
@@ -164,9 +176,12 @@ impl Button {
 
     fn set_short(&self, is_short: bool) {
         let shows = self.shows.borrow();
+        let is_bare = is_short && shows.short.is_empty();
         set_text(&self.text, if is_short { &shows.short } else { &shows.text });
-        self.symbol.set_visible(!shows.symbol.is_empty() && !is_short);
+        self.text.set_visible(!is_bare);
+        self.symbol.set_visible(!shows.symbol.is_empty() && (is_bare || !is_short));
         set_class(&self.widget, "tight", is_short);
+        set_class(&self.widget, "bare", is_bare);
     }
 }
 
