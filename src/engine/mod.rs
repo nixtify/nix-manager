@@ -1,53 +1,34 @@
 //! Everything that the program knows about NixOS. Nothing in here knows about windows.
 
-// The page about performance, which follows, needs all of this.
-#[allow(dead_code)]
 pub mod battery;
 pub mod check;
-// The page about performance, which follows, needs all of this.
-#[allow(dead_code)]
 pub mod clients;
 pub mod commits;
-// The page about performance, which follows, needs all of this.
+// The page that needs this follows.
 #[allow(dead_code)]
 pub mod ending;
 pub mod explain;
 pub mod facts;
 pub mod generations;
-// The page about performance, which follows, needs all of this.
-#[allow(dead_code)]
 pub mod gpu;
-// The page about performance, which follows, needs all of this.
-#[allow(dead_code)]
 pub mod groups;
 pub mod index;
-// The page about performance, which follows, needs all of this.
-#[allow(dead_code)]
 pub mod kernel;
 pub mod live;
 pub mod lock;
-// The page about performance, which follows, needs all of this.
-#[allow(dead_code)]
 pub mod memory;
 pub mod nixlog;
-// The page about performance, which follows, needs all of this.
-#[allow(dead_code)]
 pub mod nvml;
-// The page about performance, which follows, needs all of this.
-#[allow(dead_code)]
 pub mod origin;
+// This too.
+#[allow(dead_code)]
+pub mod performance;
 pub mod place;
 pub mod prepare;
 pub mod preview;
-// The page about performance, which follows, needs all of this.
-#[allow(dead_code)]
 pub mod processes;
-// The page about performance, which follows, needs all of this.
-#[allow(dead_code)]
 pub mod processor;
 pub mod profiles;
-// The page about performance, which follows, needs all of this.
-#[allow(dead_code)]
 pub mod program;
 pub mod pull;
 pub mod root;
@@ -57,8 +38,6 @@ pub mod status;
 pub mod storage;
 pub mod store;
 pub mod switches;
-// The page about performance, which follows, needs all of this.
-#[allow(dead_code)]
 pub mod traffic;
 pub mod vitals;
 

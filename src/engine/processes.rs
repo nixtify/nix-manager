@@ -109,6 +109,8 @@ pub struct Table {
     clients: Clients,
     round: u64,
     before: Option<Instant>,
+    /// How many threads there were, and the number that the last one got.
+    crowd: Option<String>,
 }
 
 /// What it takes to read about one process.
@@ -142,7 +144,7 @@ impl Table {
         let clients = Clients::new(tree.clone());
         let (reader, users) = (Reader::new(tree.clone()), Users::new(tree.clone()));
         let tools = Tools { tree, reader, users, own, steps: steps.max(1) as f64, page: page.max(1) as u64 };
-        Self { tools, known: BTreeMap::new(), clients, round: 0, before: None }
+        Self { tools, known: BTreeMap::new(), clients, round: 0, before: None, crowd: None }
     }
 
     /// Everything that runs, by its number. The first time, how busy a process is means how busy it was since it
@@ -156,12 +158,7 @@ impl Table {
         let look = Look { now, before, uptime, born: time - uptime, width: width.max(1) as f64 };
         self.round += 1;
 
-        let entries = fs::read_dir(self.tools.tree.at("proc")).into_iter().flatten().flatten();
-        let numbers = entries.filter_map(|entry| entry.file_name().to_str()?.parse().ok());
-        let mut numbers: Vec<u32> = numbers.collect();
-        numbers.sort_unstable();
-        self.known.retain(|number, _| numbers.binary_search(number).is_ok());
-        for number in numbers {
+        for number in self.numbers() {
             self.read(number, &look);
         }
 
@@ -178,6 +175,22 @@ impl Table {
     /// How busy each card is with programs of the user, for cards that do not say more.
     pub fn work_on_cards(&self) -> impl Iterator<Item = f64> {
         self.clients.work_on_cards()
+    }
+
+    /// The numbers of everything that runs. Those that are gone are forgotten.
+    fn numbers(&mut self) -> Vec<u32> {
+        // "0.52 0.61 0.60 2/1571 48213". If nobody came, and there are as many as before, nobody has left either.
+        let crowd = self.tools.tree.text("proc/loadavg").split_once('/').map(|(_, crowd)| crowd.to_string());
+        if crowd.is_some() && crowd == self.crowd {
+            return self.known.keys().copied().collect();
+        }
+        self.crowd = crowd;
+        let entries = fs::read_dir(self.tools.tree.at("proc")).into_iter().flatten().flatten();
+        let numbers = entries.filter_map(|entry| entry.file_name().to_str()?.parse().ok());
+        let mut numbers: Vec<u32> = numbers.collect();
+        numbers.sort_unstable();
+        self.known.retain(|number, _| numbers.binary_search(number).is_ok());
+        numbers
     }
 
     fn read(&mut self, number: u32, look: &Look) {
@@ -469,6 +482,7 @@ pub mod tests {
     fn a_guess_first_and_then_the_truth() {
         let computer = computer("processes");
         let mut table = Table::new(computer.0.clone());
+        let start = Instant::now();
         let first = table.look(4, &[]);
         assert_eq!(first.iter().map(|process| process.id.number).collect::<Vec<_>>(), [2, 40]);
         let kernel = by_number(&first, 2);
@@ -483,7 +497,6 @@ pub mod tests {
         let time = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
         assert!((time - 100 - firefox.started).abs() <= 1);
 
-        let start = Instant::now();
         thread::sleep(Duration::from_millis(100));
         run(&computer, 40, "firefox", 1, 0x40_0100, 5010, 90_000);
         // This one is new, so all of its work was done since the last look.
@@ -492,12 +505,26 @@ pub mod tests {
         let passed = start.elapsed().as_secs_f64();
         for number in [40, 41] {
             let part = by_number(&second, number).usage.processor;
-            assert!((0.1 / passed / 4.0 * 0.95..=0.25).contains(&part), "{part}");
+            assert!((0.1 / passed / 4.0..=0.25).contains(&part), "{part}");
         }
         let read = by_number(&second, 40).usage.read.unwrap();
-        assert!((10_000.0 / passed * 0.95..=100_000.0).contains(&read), "{read}");
+        assert!((10_000.0 / passed..=100_000.0).contains(&read), "{read}");
         computer.remove("proc/40");
         assert_eq!(table.look(4, &[]).len(), 2);
+    }
+
+    #[test]
+    fn the_list_is_only_read_if_it_can_have_changed() {
+        let computer = computer("crowd");
+        let mut table = Table::new(computer.0.clone());
+        computer.write("proc/loadavg", "0.52 0.61 0.60 2/1571 48213\n");
+        assert_eq!(table.look(1, &[]).len(), 2);
+        run(&computer, 41, "make", 40, 0, 10, 99_999);
+        // More of them work, but nobody came.
+        computer.write("proc/loadavg", "0.55 0.61 0.60 3/1571 48213\n");
+        assert_eq!(table.look(1, &[]).len(), 2);
+        computer.write("proc/loadavg", "0.55 0.61 0.60 3/1572 48214\n");
+        assert_eq!(table.look(1, &[]).len(), 3);
     }
 
     #[test]

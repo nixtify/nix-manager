@@ -319,21 +319,20 @@ pub mod tests {
             numbers.map(|(files, number)| clients.look(number, files, true, &mut reader)).collect()
         };
         let memory = |megabytes: u64| Some(Use { busy: 0.0, memory: megabytes << 20 });
+        let start = Instant::now();
         assert_eq!(look(&mut clients, &cards), [memory(2), memory(0), memory(2), None]);
 
-        let start = Instant::now();
         thread::sleep(Duration::from_millis(100));
         for (number, users) in [(100, &first[..]), (101, &first), (102, &[(4, 30)])] {
             open(&computer, number, users, 20_000_000, 1024);
         }
         let seen = look(&mut clients, &cards);
-        let most = 20.0 / 100.0;
-        let least = 20.0 / start.elapsed().as_secs_f64() / 1000.0;
+        let (least, most) = (0.02 / start.elapsed().as_secs_f64(), 0.02 / 0.1);
         // Two users with the same work, one after the other.
         let busy = |place: usize| seen[place].unwrap().busy;
-        assert!((2.0 * least * 0.99..=2.0 * most).contains(&busy(0)), "{}", busy(0));
+        assert!((2.0 * least..=2.0 * most).contains(&busy(0)), "{}", busy(0));
         assert_eq!((busy(1), seen[3]), (0.0, None));
-        assert!((least * 0.99..=most).contains(&busy(2)));
+        assert!((least..=most).contains(&busy(2)));
 
         // A number that falls says nothing, and a file that was closed is gone.
         open(&computer, 102, &[(4, 30)], 10, 512);
