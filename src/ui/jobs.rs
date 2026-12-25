@@ -126,7 +126,8 @@ impl App {
             Page::Activity => before.unwrap_or(Page::Overview),
             page => page,
         };
-        let recorder = Recorder::start(History::open(), subject.clone(), &live);
+        let recorder =
+            Recorder::start(History::open(), self.settings.borrow().jobs.keep, subject.clone(), &live);
         self.job.replace(Some(Job {
             title: subject.title,
             cancel: cancel.clone(),
@@ -239,7 +240,8 @@ impl App {
         let waits = has_worked && has_step(prepare::COMPARE) && self.data.borrow().prepared.is_some();
         let to = if has_worked && has_step(prepare::SWITCH) { Page::Overview } else { job.from };
         let notice = Notice { text: ending.text, bad: ending.is_bad };
-        let message = (!self.is_focused() && !notice.text.is_empty()).then(|| message(&notice, &job.title));
+        let tells = self.settings.borrow().jobs.notify && !self.is_focused();
+        let message = (tells && !notice.text.is_empty()).then(|| message(&notice, &job.title));
         let record = job.recorder.ticket;
         if has_worked && !notice.bad {
             self.show_done(&job.task);
@@ -463,12 +465,13 @@ impl App {
             return;
         };
         let app = Rc::clone(self);
+        let is_nameless = self.settings.borrow().jobs.nameless;
         background(
             move || {
-                let (history, person) = (History::open(), Person::here());
+                let (history, person) = (History::open(), is_nameless.then(Person::here));
                 Ok(match record.number().and_then(|number| history.read(number)) {
-                    Some(record) => report::write(&history, &record, &person),
-                    None => redact::private(&short, &person),
+                    Some(record) => report::write(&history, &record, person.as_ref()),
+                    None => redact::for_others(&short, person.as_ref()),
                 })
             },
             move |text: Result<String>| match text {

@@ -60,7 +60,7 @@ use signal_hook::{
 
 use crate::{
     ID, NAME,
-    config::{Emblem, Settings, Style, Ui, WindowMode},
+    config::{Emblem, Mistakes, Settings, Style, Ui, WindowMode},
     engine::{
         explain::Problem, links::Removed, preview::Preview, status, status::Status, switches::Values,
         usage::Part,
@@ -136,6 +136,8 @@ struct Choices {
     part: Part,
     /// Builds that somebody has let go. They can be taken back until the next clean up.
     let_go: Vec<Removed>,
+    /// What is typed into the settings and not saved yet, by the name of the setting.
+    typed: BTreeMap<&'static str, String>,
     /// The tab that was seen last on a page without room for everything at once.
     tabs: BTreeMap<Page, char>,
 }
@@ -161,6 +163,8 @@ pub struct App {
     gtk: gtk::Application,
     provider: gtk::CssProvider,
     settings: RefCell<Settings>,
+    /// What is in their file and does nothing.
+    mistakes: RefCell<Mistakes>,
     theme: RefCell<Theme>,
     data: RefCell<Data>,
     slow: RefCell<Slow>,
@@ -256,7 +260,7 @@ pub fn run() -> ExitCode {
     match Command::parse(&words) {
         Ok(Command::Open { .. } | Command::Service) => {}
         Ok(Command::Status { is_new }) => {
-            let settings = Settings::load().unwrap_or_default();
+            let (settings, _) = Settings::load();
             let has_answer = !is_new || status::check(&settings);
             println!("{}", Status::read(&settings).line());
             return if has_answer { ExitCode::SUCCESS } else { ExitCode::FAILURE };
@@ -330,15 +334,14 @@ fn choose(settings: &gtk::Settings, name: &str, choice: &str) -> bool {
 
 impl App {
     fn new(application: &gtk::Application) -> Rc<Self> {
-        let (settings, problem) = match Settings::load() {
-            Ok(settings) => (settings, None),
-            Err(error) => (Settings::default(), Some(format!("{error:#}. Using the defaults for now"))),
-        };
+        let (settings, mistakes) = Settings::load();
+        let problem = settings::warning(&mistakes);
         let theme = Theme::load(&settings.ui, desktop_is_light());
         let app = Rc::new(Self {
             gtk: application.clone(),
             provider: gtk::CssProvider::new(),
             settings: RefCell::new(settings),
+            mistakes: RefCell::new(mistakes),
             theme: RefCell::new(theme),
             data: RefCell::default(),
             slow: RefCell::default(),
@@ -489,35 +492,47 @@ impl App {
 
     /// Changes a setting and saves it at once. There is no "Apply" button.
     fn change(self: &Rc<Self>, change: impl FnOnce(&mut Settings)) {
-        let before = self.settings.borrow().ui.clone();
+        let before = self.settings.borrow().clone();
         change(&mut self.settings.borrow_mut());
-        let result = self.settings.borrow().save();
-        if let Err(error) = result {
-            self.tell(format!("{error:#}"), true);
+        let after = self.settings.borrow().clone();
+        match after.save() {
+            // The file is new, and says only what is meant.
+            Ok(()) => drop(self.mistakes.take()),
+            Err(error) => self.tell(format!("{error:#}"), true),
         }
-        let after = self.settings.borrow().ui.clone();
-        if before.window != after.window {
+        if before.ui.window != after.ui.window {
             self.wanted.set(None);
         }
-        if before != after {
-            self.look_changed(&before, &after);
+        if before.ui.hidden != after.ui.hidden {
+            if let Some(view) = &*self.view.borrow() {
+                view.sidebar.choose(self, self.page.get());
+            }
+        } else if before.ui != after.ui {
+            self.look_changed(&before.ui, &after.ui);
         }
+        if (&before.configuration, &before.programs) != (&after.configuration, &after.programs) {
+            self.preview.replace(None);
+            self.load(false);
+        }
+        if before.updates.exact != after.updates.exact {
+            if !after.updates.exact {
+                self.stop_looking_ahead();
+            }
+            self.look_ahead();
+        }
+        self.changed(What::CHOICE);
     }
 
     fn look_changed(self: &Rc<Self>, before: &Ui, after: &Ui) {
         *self.theme.borrow_mut() = Theme::load(after, desktop_is_light());
         self.apply_style();
-        let has_moved = before.side != after.side;
         if before.window != after.window
             || before.scale != after.scale
             || before.size != after.size
-            || (has_moved && self.form() == WindowMode::Panel)
+            || before.style != after.style
+            || (before.side != after.side && self.form() == WindowMode::Panel)
         {
             self.rebuild();
-        } else if has_moved || before.style != after.style {
-            let app = Rc::clone(self);
-            // Later, because the button that asked for this is on the page.
-            glib::idle_add_local_once(move || app.refresh());
         }
     }
 

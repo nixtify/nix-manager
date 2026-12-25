@@ -9,8 +9,8 @@ use std::{
 use gtk::prelude::*;
 
 use super::{
-    App, activity, bar::Bar, filled::Filled, generations, overview::Overview, programs, settings, spot,
-    storage::Storage, system, updates::Updates,
+    App, activity, bar::Bar, filled::Filled, generations, overview::Overview, programs,
+    settings::SettingsPage, spot, storage::Storage, system, updates::Updates,
 };
 use crate::config::WindowMode;
 
@@ -45,6 +45,15 @@ impl Page {
     /// These two stand at the end of the navigation, so that nothing else moves when one comes and goes.
     pub fn is_last(self) -> bool {
         matches!(self, Self::Activity | Self::Settings)
+    }
+
+    /// What it is for, if the program is whole without it. Then the settings can leave it out of the navigation.
+    pub fn optional(self) -> Option<&'static str> {
+        match self {
+            Self::Programs => Some("Search, install and remove programs"),
+            Self::System => Some("Parts of the system, the desktop and the start"),
+            _ => None,
+        }
     }
 
     pub fn named(word: &str) -> Option<Self> {
@@ -95,7 +104,7 @@ impl Page {
             Self::Storage => return Rc::new(Storage::new(app)),
             Self::Programs => programs::fill,
             Self::System => system::fill,
-            Self::Settings => settings::fill,
+            Self::Settings => return Rc::new(SettingsPage::new(app)),
             Self::Activity => activity::fill,
         };
         Rc::new(Filled::new(app, self, fill))
@@ -244,6 +253,16 @@ impl App {
         self.view.borrow().as_ref().map(|view| Rc::clone(&view.pages))
     }
 
+    /// The pages of the navigation in their order, without the two at its end. One that is left out in the settings is
+    /// among them for as long as somebody looks at it.
+    pub(super) fn listed(&self) -> Vec<Page> {
+        let ui = &self.settings.borrow().ui;
+        let is_hidden =
+            |page: &Page| page.optional().is_some() && ui.hides(page.name()) && *page != self.page.get();
+        let is_listed = |page: &Page| !page.is_last() && !is_hidden(page);
+        Page::ALL.into_iter().filter(is_listed).collect()
+    }
+
     /// Shows a page.
     pub(super) fn go(self: &Rc<Self>, page: Page) {
         self.page.set(page);
@@ -259,7 +278,7 @@ impl App {
             self.show_bar();
         }
         if let Some(view) = &*self.view.borrow() {
-            view.sidebar.choose(page);
+            view.sidebar.choose(self, page);
         }
         pages.stack.set_visible_child_name(page.name());
     }
@@ -312,6 +331,16 @@ fn scrollers(widget: &gtk::Widget) -> Vec<gtk::ScrolledWindow> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_that_goes_moves_no_number_of_those_that_stay() {
+        let is_optional: Vec<bool> = Page::ALL
+            .into_iter()
+            .filter(|page| !page.is_last())
+            .map(|page| page.optional().is_some())
+            .collect();
+        assert!(is_optional.is_sorted());
+    }
 
     #[test]
     fn what_is_missed_adds_up() {

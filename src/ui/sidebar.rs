@@ -98,10 +98,15 @@ impl Sidebar {
         Self { widget, buttons, spot: None }
     }
 
-    /// Marks the page that is open.
-    pub fn choose(&self, page: Page) {
+    /// Marks the page that is open, and shows those that the settings do not leave out.
+    pub fn choose(&self, app: &App, page: Page) {
+        let listed = app.listed();
         for (other, button) in &self.buttons {
             button.set_active(*other == page);
+            // The place of the job says on its own whether it is there.
+            if !other.is_last() {
+                button.set_visible(listed.contains(other));
+            }
         }
     }
 

@@ -359,7 +359,7 @@ impl Pane {
 }
 
 impl Soft {
-    fn around(content: &impl IsA<gtk::Widget>) -> Self {
+    pub fn around(content: &impl IsA<gtk::Widget>) -> Self {
         let soft: Self = glib::Object::new();
         content.set_margin_end(imp::beside());
         let scroller = super::widgets::scrolled(content);

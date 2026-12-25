@@ -72,11 +72,12 @@ progressbar.edge > trough, progressbar.edge > trough > progress {{ min-height: {
 .message.wrong > widget {{ color: {error}; }}
 
 
-button.sample, .card button.sample {{ background: {surface}; border: 2px solid transparent; border-radius: {r_lg}; padding: {space_m} {space_s} {space_s}; }}
-button.sample:hover, .card button.sample:hover {{ background: {surface}; color: {on_surface}; border-color: {outline}; }}
-button.sample:checked, .card button.sample:checked {{ background: {surface}; color: {on_surface}; border-color: {primary}; }}
+button.sample {{ background: {surface}; border: 2px solid transparent; border-radius: {r_lg}; padding: {space_m} {space_xs} {space_s}; }}
+button.sample:hover {{ background: {surface}; color: {on_surface}; border-color: {outline}; }}
+button.sample:checked {{ background: {surface}; color: {on_surface}; border-color: {primary}; }}
 button.sample:checked .caption {{ color: {primary}; opacity: 1; font-weight: 600; }}
-.setting .caption.accent {{ color: {primary}; }}
+.rows {{ padding: {space_xs} 0 {space_m}; }}
+.rows > separator {{ margin: {space_s} 0; }}
 
 /* The side panel. */
 .slim .panel {{ box-shadow: 0 {space_xs} {space_l} rgba(0, 0, 0, 0.4); }}
