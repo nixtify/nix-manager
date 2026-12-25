@@ -9,8 +9,8 @@ use std::{
 use gtk::prelude::*;
 
 use super::{
-    App, activity, bar::Bar, filled::Filled, generations, overview, programs, settings, spot, storage,
-    system, updates::Updates,
+    App, activity, bar::Bar, filled::Filled, generations, overview, performance::Performance, programs,
+    settings, spot, storage, system, updates::Updates,
 };
 use crate::config::WindowMode;
 
@@ -24,6 +24,7 @@ pub enum Page {
     Generations,
     Storage,
     Programs,
+    Performance,
     System,
     /// The job. Its button is the place for the job in the sidebar.
     Activity,
@@ -31,12 +32,13 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Overview,
         Self::Updates,
         Self::Generations,
         Self::Storage,
         Self::Programs,
+        Self::Performance,
         Self::System,
         Self::Activity,
         Self::Settings,
@@ -58,6 +60,7 @@ impl Page {
             Self::Generations => "Generations",
             Self::Storage => "Storage",
             Self::Programs => "Programs",
+            Self::Performance => "Performance",
             Self::System => "System",
             Self::Settings => "Settings",
             Self::Activity => "Activity",
@@ -71,6 +74,7 @@ impl Page {
             Self::Generations => "layers",
             Self::Storage => "drive",
             Self::Programs => "box",
+            Self::Performance => "cpu",
             Self::System => "switches",
             Self::Settings => "settings",
             Self::Activity => "flake",
@@ -86,6 +90,7 @@ impl Page {
     fn build(self, app: &Rc<App>) -> Rc<dyn Living> {
         let fill = match self {
             Self::Updates => return Rc::new(Updates::new(app)),
+            Self::Performance => return Performance::new(app),
             Self::Overview => overview::fill,
             Self::Generations => generations::fill,
             Self::Storage => storage::fill,
