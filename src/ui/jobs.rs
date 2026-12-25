@@ -134,10 +134,9 @@ impl App {
             from,
             hold: self.gtk.hold(),
         }));
+        self.changed(What::JOB);
         if is_large {
             self.go(Page::Activity);
-        } else {
-            self.changed(What::JOB);
         }
         let app = Rc::downgrade(self);
         glib::timeout_add_local(BEAT, move || {
