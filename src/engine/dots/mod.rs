@@ -11,6 +11,8 @@ mod git;
 mod lines;
 mod moves;
 mod sync;
+#[cfg(test)]
+mod tests;
 mod trouble;
 mod versions;
 
