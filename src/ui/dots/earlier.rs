@@ -12,7 +12,7 @@ use super::{
         widgets::{label, line, set_text},
         words,
     },
-    who,
+    MOMENT, who,
 };
 use crate::engine::dots::Standing;
 
@@ -39,6 +39,7 @@ impl VersionRow {
         let [time, who, note] =
             [&["version"][..], &["quiet"], &["caption"]].map(|classes| label("", classes));
         time.set_ellipsize(EllipsizeMode::None);
+        time.set_width_chars(MOMENT);
         note.set_ellipsize(EllipsizeMode::None);
         who.set_hexpand(true);
         for part in [&time, &who, &note] {

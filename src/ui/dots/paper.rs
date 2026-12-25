@@ -55,6 +55,10 @@ impl Paper {
             .cursor_visible(false)
             .wrap_mode(gtk::WrapMode::WordChar)
             .css_classes(["paper", "mono"])
+            .left_margin(px(style::INSET))
+            .right_margin(px(style::INSET))
+            .pixels_above_lines(px(style::AIR.0))
+            .pixels_below_lines(px(style::AIR.0))
             .build();
         view.update_property(&[gtk::accessible::Property::Label("What has changed")]);
         let paper = Self { view, shows: RefCell::default() };
@@ -82,8 +86,7 @@ impl Paper {
             match ink {
                 Ink::Name => {
                     tag.set_weight(pango::Weight::Semibold.into_glib());
-                    tag.set_pixels_above_lines(px(style::BESIDE));
-                    tag.set_pixels_below_lines(px(style::BESIDE / 2.0));
+                    tag.set_pixels_above_lines(px(style::AIR.1));
                 }
                 Ink::Added => tag.set_paragraph_background_rgba(Some(&color.rgba(style::TINTS.0))),
                 Ink::Removed => tag.set_paragraph_background_rgba(Some(&color.rgba(style::TINTS.1))),

@@ -148,7 +148,7 @@ fn answered(known: &Known, state: &State) -> String {
         (Some((said, time)), None) if state.asked.is_none_or(|asked| asked <= *time) => {
             format!("{said}, {}", words::ago(*time))
         }
-        (_, None) => when("The server was asked"),
+        (_, None) => when("Server asked"),
     }
 }
 

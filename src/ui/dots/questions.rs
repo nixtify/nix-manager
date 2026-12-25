@@ -8,22 +8,16 @@ use super::{
     super::{
         App,
         page::What,
-        widgets::{clear, column, label, line, paragraph, set_text},
-        words,
+        widgets::{clear, column, label, line},
     },
     known::Choice,
     look::Look,
 };
-use crate::{
-    engine::dots::{Traffic, Winner},
-    paths::display,
-};
+use crate::engine::dots::{Traffic, Winner};
 
 pub struct Questions {
     pub place: gtk::Box,
     app: Rc<App>,
-    note: gtk::Label,
-    rows: gtk::Box,
     shows: RefCell<Vec<Question>>,
 }
 
@@ -37,12 +31,10 @@ struct Question {
 
 impl Questions {
     pub fn new(app: &Rc<App>) -> Self {
-        let (place, note, rows) = (column(8.0), paragraph("", &["caption"]), column(4.0));
+        let place = column(4.0);
         place.add_css_class("questions");
-        place.append(&note);
-        place.append(&rows);
         place.set_visible(false);
-        Self { place, app: Rc::clone(app), note, rows, shows: RefCell::default() }
+        Self { place, app: Rc::clone(app), shows: RefCell::default() }
     }
 
     pub fn show(&self, look: Option<&Look>, traffic: Option<&Traffic>, choice: &Choice, is_working: bool) {
@@ -61,13 +53,10 @@ impl Questions {
             shows.iter().map(|question| question.file.as_ref()).eq(asked.iter().copied())
         };
         if !is_same {
-            clear(&self.rows);
+            clear(&self.place);
             let questions = asked.into_iter().map(|file| self.ask(file.cloned(), all.len()));
             self.shows.replace(questions.collect());
         }
-        let copies = self.app.dots.borrow().place.as_ref().map(|dots| display(&dots.copies));
-        let note = "Choose which one stays. Both are kept as copies in";
-        set_text(&self.note, &format!("{note} {}", copies.unwrap_or_default()));
         for question in &*self.shows.borrow() {
             for (winner, button) in &question.answers {
                 button.set_active(match &question.file {
@@ -83,7 +72,8 @@ impl Questions {
         let row = line(12.0);
         let name = match &file {
             Some(file) => file.iter().skip(1).collect::<PathBuf>().display().to_string(),
-            None => format!("All {}", words::count(count, "file")),
+            None if count == 2 => "Both files".into(),
+            None => format!("All {count} files"),
         };
         let words = label(&name, &[]);
         words.set_hexpand(true);
@@ -98,7 +88,7 @@ impl Questions {
             row.append(&button);
             (winner, button)
         });
-        self.rows.append(&row);
+        self.place.append(&row);
         Question { file, answers }
     }
 }

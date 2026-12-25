@@ -97,7 +97,11 @@ impl App {
     pub(super) fn put_dots(self: &Rc<Self>, state: State) {
         {
             let mut known = self.dots.borrow_mut();
-            self.choices.borrow_mut().dots.fit(&state, known.needs_login());
+            let choice = &mut self.choices.borrow_mut().dots;
+            choice.fit(&state, known.needs_login());
+            if choice.folder.is_none() {
+                known.look = None;
+            }
             known.state = Some(Arc::new(state));
         }
         self.dots_changed(What::DATA);

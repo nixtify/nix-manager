@@ -41,6 +41,8 @@ const PLANS: [Plan; 2] = [
 ];
 /// Seconds after which an open page looks again.
 const AGAIN: u32 = 60;
+/// Letters of "Yesterday, 20:30", so that what comes after it stands below each other.
+const MOMENT: i32 = 16;
 
 pub struct DotsPage {
     app: Rc<App>,

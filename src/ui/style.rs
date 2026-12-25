@@ -27,8 +27,10 @@ pub const LEAST: f32 = 96.0;
 pub const TINTS: (f32, f32) = (0.1, 0.14);
 /// The sign in front of a line of a file.
 pub const SIGN: f32 = 16.0;
-/// Between two files in one text.
-pub const BESIDE: f32 = 12.0;
+/// Above and below each of its lines, and above the next file.
+pub const AIR: (f32, f32) = (3.0, 16.0);
+/// How far the text of a row is inside of it.
+pub const INSET: f32 = 8.0;
 /// Where more is hidden, this much fades out.
 pub const SOFT: f32 = 22.0;
 
@@ -88,7 +90,7 @@ button.sample:checked .caption {{ color: {primary}; opacity: 1; font-weight: 600
 .slim .scrim {{ border-radius: {r_panel}; }}
 .slim .page {{ padding: {card}; }}
 .slim .dock {{ padding: {space_m} {card}; }}
-.slim .dock button {{ padding: 0 {space_m}; }}
+.slim .dock button:not(.bare) {{ padding: 0 {space_m}; }}
 .slim .dock button.primary {{ min-width: 0; padding: 0 {card}; }}
 .strip {{ background: {low}; border-bottom: 1px solid {outline}; padding: {space_s}; }}
 .strip button.nav {{ padding: 0 {space_s}; }}
@@ -118,8 +120,10 @@ pane .content {{ padding-bottom: {space_m}; }}
 shelf {{ outline: none; }}
 shelf > * {{ outline: 2px solid transparent; outline-offset: -2px; border-radius: {r_md}; }}
 shelf:focus-visible > .chosen {{ outline-color: {secondary}; }}
-shelf.choosing > :hover:not(.part) {{ background: {low}; }}
+shelf.choosing > :hover {{ background: {low}; }}
+shelf.choosing > .part:hover {{ background: transparent; }}
 shelf > .part {{ font-size: {caption}; color: {variant}; }}
+shelf > .part > label {{ margin-bottom: {space_xs}; }}
 /* The edge is a shadow, so that it takes no room from the text. */
 shelf.choosing > .chosen {{ background: {container}; box-shadow: inset {edge} 0 0 0 {on_surface}; }}
 .tabs button {{ background: transparent; border-color: transparent; color: {variant}; min-height: {row}; }}

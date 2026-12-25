@@ -45,7 +45,7 @@ impl Group {
     fn name(self) -> &'static str {
         match self {
             Self::Shared => "In your repository",
-            Self::Elsewhere => "In your repository, not used here",
+            Self::Elsewhere => "Not used here",
             Self::Own => "Only on this computer",
         }
     }
@@ -174,7 +174,9 @@ impl Row for FolderRow {
     }
 
     fn show(&self, of: &Entry) {
+        // A title belongs to what is below it.
         self.symbol.set_visible(!Self::is_title(of));
+        self.name.set_valign(if Self::is_title(of) { Align::End } else { Align::Center });
         let (name, fact, is_urgent, is_faint) = match of {
             Entry::Title(group) => (group.name(), "", false, false),
             Entry::Folder(item) => (&*item.shown, &*item.fact, item.is_urgent, !item.is_shared),

@@ -13,7 +13,9 @@ use super::{
         widgets::{Slot, column, empty, label, line, paragraph, set_text, text_button},
         words,
     },
+    MOMENT,
     known::Known,
+    look::Look,
     offer::{Deed, Offer, offer},
     paper::Paper,
     questions::Questions,
@@ -28,6 +30,9 @@ use crate::{
     },
     paths::display,
 };
+
+/// Letters of "999.9 MB".
+const SIZE: i32 = 8;
 
 /// What stands in place of a folder.
 #[derive(Clone, Debug, PartialEq)]
@@ -87,12 +92,15 @@ impl FolderPane {
         let name = look.map(|look| look.folder.name.to_string_lossy());
         self.pane.set_title(name.as_deref().unwrap_or("Dots"));
         let config = crate::paths::config_home();
-        set_text(&self.path, &look.map_or(String::new(), |look| display(&config.join(&look.folder.name))));
-        self.path.set_visible(look.is_some());
+        let is_here = |look: &&Look| !matches!(look.folder.standing, Standing::Unused | Standing::Coming);
+        let path = look.filter(is_here).map(|look| display(&config.join(&look.folder.name)));
+        self.path.set_visible(path.is_some());
+        set_text(&self.path, &path.unwrap_or_default());
 
         let choices = self.app.choices.borrow();
-        let own = known.place.as_ref().map_or("", |dots| &dots.computer);
-        let offered = look.map(|look| offer(look, own, self.app.is_working()));
+        let offered = look
+            .zip(known.place.as_ref())
+            .map(|(look, dots)| offer(look, &dots.computer, &dots.copies, self.app.is_working()));
         self.offer.show(offered, |place, offer| {
             if let Some(offer) = offer {
                 write_offer(&self.app, place, offer);
@@ -223,6 +231,7 @@ struct FileRow {
     app: Rc<App>,
     widget: gtk::Box,
     name: gtk::Label,
+    who: gtk::Label,
     when: gtk::Label,
     size: gtk::Label,
 }
@@ -231,17 +240,19 @@ impl FileRow {
     fn new(app: Rc<App>) -> Self {
         let widget = line(16.0);
         widget.add_css_class("folder");
-        let [name, when, size] =
-            [&[][..], &["caption"], &["caption", "version"]].map(|classes| label("", classes));
+        let name = label("", &[]);
+        let [who, when, size] = [(); 3].map(|()| label("", &["caption", "version"]));
         name.set_hexpand(true);
         name.set_ellipsize(EllipsizeMode::Middle);
-        size.set_ellipsize(EllipsizeMode::None);
-        size.set_width_chars(8);
+        for (part, width) in [(&when, MOMENT), (&size, SIZE)] {
+            part.set_ellipsize(EllipsizeMode::None);
+            part.set_width_chars(width);
+        }
         size.set_xalign(1.0);
-        for part in [&name, &when, &size] {
+        for part in [&name, &who, &when, &size] {
             widget.append(part);
         }
-        Self { app, widget, name, when, size }
+        Self { app, widget, name, who, when, size }
     }
 }
 
@@ -260,9 +271,9 @@ impl Row for FileRow {
     fn show(&self, of: &File) {
         let known = self.app.dots.borrow();
         let own = known.place.as_ref().map_or("", |dots| &dots.computer);
-        let by = of.by.as_ref().map(|commit| format!("{}, ", who(commit, own))).unwrap_or_default();
         set_text(&self.name, &of.path.display().to_string());
-        set_text(&self.when, &format!("{by}{}", words::moment(of.time)));
+        set_text(&self.who, &of.by.as_ref().map_or(String::new(), |commit| who(commit, own)));
+        set_text(&self.when, &words::moment(of.time));
         set_text(&self.size, &words::size(of.bytes));
     }
 }

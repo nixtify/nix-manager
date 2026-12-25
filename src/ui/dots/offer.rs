@@ -1,6 +1,6 @@
 //! How the chosen folder stands in plain words, and what can be done with it.
 
-use std::ffi::OsString;
+use std::{ffi::OsString, path::Path};
 
 use super::{
     super::words,
@@ -16,7 +16,7 @@ use crate::{
 /// Reasons that are named. The others are the same in other words.
 const REASONS: usize = 4;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Offer {
     pub title: String,
     pub text: String,
@@ -79,10 +79,15 @@ impl Deed {
     }
 }
 
-/// `own` is the name of this computer.
-pub fn offer(look: &Look, own: &str, is_working: bool) -> Offer {
+/// `own` is the name of this computer, and `copies` the place for what is replaced.
+pub fn offer(look: &Look, own: &str, copies: &Path, is_working: bool) -> Offer {
     let mut offer = match &look.version {
         Some(version) => way_back(look, version, own),
+        None if look.sheets.iter().any(|sheet| sheet.is_torn) => Offer {
+            title: "Changed on both computers".into(),
+            text: format!("Choose what stays. Both versions are kept in {}", display(copies)),
+            ..Offer::default()
+        },
         None => standing(look),
     };
     let waits = look.is_offered() && look.cautions.is_none();
@@ -115,9 +120,8 @@ fn way_back(look: &Look, version: &str, own: &str) -> Offer {
                 format!("Taking this back changes {}. What is there now is kept", words::count(count, "file"))
             }
         },
-        warnings: Vec::new(),
         deeds,
-        hurdle: None,
+        ..Offer::default()
     }
 }
 
@@ -178,7 +182,7 @@ fn standing(look: &Look) -> Offer {
         text: [size(folder), Some(text)].into_iter().flatten().collect::<Vec<_>>().join(". "),
         warnings: warnings.collect(),
         deeds,
-        hurdle: None,
+        ..Offer::default()
     }
 }
 
@@ -200,25 +204,31 @@ mod tests {
     }
 
     fn deeds(look: &Look) -> Vec<&'static str> {
-        offer(look, "desk", false).deeds.iter().map(Deed::text).collect()
+        offer(look, "desk", Path::new("/copies"), false).deeds.iter().map(Deed::text).collect()
     }
 
     #[test]
     fn nothing_is_taken_in_before_its_files_were_read() {
         let mut look = look(Standing::Here, None);
-        assert_eq!(offer(&look, "desk", false).hurdle, Some("Its files are still being looked at"));
+        assert_eq!(
+            offer(&look, "desk", Path::new("/copies"), false).hurdle,
+            Some("Its files are still being looked at")
+        );
         look.problem = Some(Problem::new("Broken", ""));
-        assert!(offer(&look, "desk", false).hurdle.is_some());
+        assert!(offer(&look, "desk", Path::new("/copies"), false).hurdle.is_some());
         (look.cautions, look.problem) = (Some(Vec::new()), None);
-        assert_eq!((offer(&look, "desk", false).hurdle, deeds(&look)), (None, vec!["Take in"]));
-        assert!(offer(&look, "desk", true).hurdle.is_some());
+        assert_eq!(
+            (offer(&look, "desk", Path::new("/copies"), false).hurdle, deeds(&look)),
+            (None, vec!["Take in"])
+        );
+        assert!(offer(&look, "desk", Path::new("/copies"), true).hurdle.is_some());
     }
 
     #[test]
     fn a_folder_with_a_password_says_so() {
         let secret = Caution::Secret("hosts.yml".into(), 1);
         let look = look(Standing::Here, Some(vec![secret, Caution::Cache("cache".into())]));
-        let offer = offer(&look, "desk", false);
+        let offer = offer(&look, "desk", Path::new("/copies"), false);
         assert_eq!(offer.deeds[0].text(), "Take in all the same");
         assert_eq!(offer.warnings.iter().map(|(_, is_bad)| *is_bad).collect::<Vec<_>>(), [true, false]);
         assert!(offer.text.contains("Better leave it out"));
@@ -251,7 +261,7 @@ mod tests {
         look.version = Some("abc".into());
         assert_eq!(deeds(&look), ["Close"]);
         look.rest = 2;
-        let offer = offer(&look, "desk", false);
+        let offer = offer(&look, "desk", Path::new("/copies"), false);
         assert_eq!(offer.deeds[1], Deed::TakeBack { name: "app".into(), commit: "abc".into() });
         assert!(offer.text.starts_with("Taking this back changes 2 files"));
     }
