@@ -15,15 +15,29 @@ use serde::{Deserialize, Serialize};
 use super::{explain::Problem, run, store::STORE};
 use crate::paths;
 
-/// All links that lead to the same thing. It only goes if none of them is left.
+/// All links that keep the same thing: those that lead to one build, or those of one development shell. It only goes if
+/// none of them is left.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Link {
+    /// What a build has made, or the folder that a shell is for.
     pub target: String,
     pub places: Vec<PathBuf>,
     /// When the newest of them was made, in seconds since 1970. Nothing if nobody may know.
     pub made: Option<i64>,
     /// Whether somebody made them with a build and can remove them. Others belong to programs that may miss them.
     pub can_go: bool,
+}
+
+impl Link {
+    /// The project whose development shell this is.
+    pub fn shell(&self) -> Option<&Path> {
+        shell(self.places.first()?)
+    }
+}
+
+/// The project that has this link for its development shell. `direnv` keeps many links for one of them.
+pub fn shell(place: &Path) -> Option<&Path> {
+    place.ancestors().skip(1).find(|folder| folder.ends_with(".direnv"))?.parent()
 }
 
 /// Looks at the links that Nix knows for this target.
@@ -131,6 +145,13 @@ mod tests {
 
     use super::*;
     use crate::util::Scratch;
+
+    #[test]
+    fn a_shell_belongs_to_its_project() {
+        let shell = |place: &str| read(TARGET, &[place]).shell().map(Path::to_path_buf);
+        assert_eq!(shell("/srv/tool/.direnv/flake-inputs/a-source"), Some("/srv/tool".into()));
+        assert_eq!((shell("/srv/tool/result"), shell("/srv/.direnv")), (None, None));
+    }
 
     const TARGET: &str = "/nix/store/00qyr7b83jxs7chgnazgzlncj36812jr-tool-1.0";
 

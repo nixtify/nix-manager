@@ -17,9 +17,7 @@ use super::{
     Need,
     module::{Headline, Module, at_bottom, data, ends},
 };
-
-/// Less than this is not worth to clean up.
-const NOTHING: u64 = 1_000_000;
+use crate::engine::usage::SMALL;
 
 #[derive(Debug, Default, PartialEq)]
 struct Story {
@@ -90,7 +88,7 @@ fn story(known: &Data, is_weighing: bool, is_narrow: bool) -> Story {
     let (number, unit) = size.split_once(' ').unwrap_or((&size, ""));
     // The title has to do where there is no room for more.
     let rest = if is_narrow { unit.into() } else { format!("{unit} on the disk") };
-    let parts = if usage.free < NOTHING {
+    let parts = if usage.free < SMALL {
         ("all of it is in use".into(), String::new(), 0.0)
     } else {
         let used = words::size(usage.total.saturating_sub(usage.free));

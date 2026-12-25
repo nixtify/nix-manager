@@ -1,4 +1,5 @@
-//! Ways to get room back, the one that brings most first. Each says what becomes free if only this one goes.
+//! Ways to get more room than a clean up brings, the one that brings most first. Each says what becomes free if only
+//! this one goes.
 
 use std::{
     cell::RefCell,
@@ -16,22 +17,17 @@ use super::{
         widgets::{column, label, leave, line, paragraph, px, set_text, text_button},
         words,
     },
-    Quiet, SMALL, Silence, name, package,
+    Quiet, Silence, listed, name,
 };
 use crate::engine::{
     generations::Generation,
     links::Link,
     store::split_name,
-    usage::{Holder, Part, Usage},
+    usage::{Holder, SMALL, Usage},
 };
-
-/// So many names have room in a line.
-const NAMES: usize = 3;
 
 #[derive(Clone, Debug, PartialEq)]
 enum Way {
-    /// What nothing needs: its largest packages, and how many there are.
-    Free(Vec<String>, usize),
     Build(Link),
     /// These generations, and how many older ones there are.
     Older(BTreeSet<u32>, usize),
@@ -58,13 +54,11 @@ impl Gain {
 
     /// Everything that brings something, the largest first.
     fn all(usage: &Usage, generations: &[Generation], keep: usize) -> Vec<Self> {
-        let free = usage.contents.get(&Part::Free).cloned().unwrap_or_default();
-        let names = free.largest.iter().take(NAMES).map(|item| package(&item.name).to_string());
-        let mut gains = vec![Self::new(Way::Free(names.collect(), free.count()), usage.free)];
-        gains.extend(usage.holders.iter().map(|Holder { link, whole, alone }| Self {
+        let build = |Holder { link, whole, alone }: &Holder| Self {
             whole: Some(*whole),
             ..Self::new(Way::Build(link.clone()), *alone)
-        }));
+        };
+        let mut gains: Vec<Self> = usage.holders.iter().map(build).collect();
         let (older, size) = usage.older_ones(generations, keep);
         let count = generations.iter().filter(|one| !one.is_protected()).count();
         gains.push(Self::new(Way::Older(older, count), size));
@@ -81,7 +75,6 @@ impl Gain {
     /// What tells it from all others.
     fn key(&self) -> String {
         match &self.way {
-            Way::Free(..) => "free".into(),
             Way::Build(link) => link.target.clone(),
             Way::Older(..) => "older".into(),
             Way::Running(_) => "running".into(),
@@ -91,7 +84,6 @@ impl Gain {
 
     fn title(&self) -> String {
         match &self.way {
-            Way::Free(..) => "Not needed by anything".into(),
             Way::Build(link) => name(link),
             Way::Older(numbers, _) => words::count(numbers.len(), "older generation"),
             Way::Running(_) => "Old programs that still run".into(),
@@ -101,7 +93,6 @@ impl Gain {
 
     fn detail(&self) -> String {
         match &self.way {
-            Way::Free(names, count) => listed(names, *count),
             Way::Build(link) => {
                 let made = link.made.map(|made| format!(", {}", words::age(made)));
                 format!("{}{}", kind(link), made.unwrap_or_default())
@@ -114,7 +105,7 @@ impl Gain {
                 stay => format!("The newest {stay} of them stay"),
             },
             Way::Running(names) if names.is_empty() => "Close them, or restart the computer".into(),
-            Way::Running(names) => format!("Close {}", listed(names, names.len())),
+            Way::Running(names) => format!("Close {}", listed(names)),
             Way::Twice => "Nix can keep each file only once. That takes some minutes".into(),
         }
     }
@@ -122,7 +113,6 @@ impl Gain {
     /// More about it, for whoever points at it.
     fn hint(&self) -> String {
         match &self.way {
-            Way::Free(..) => "“Clean up” deletes it".into(),
             Way::Build(link) => {
                 let places: Vec<String> =
                     link.places.iter().map(|place| place.display().to_string()).collect();
@@ -143,7 +133,6 @@ impl Gain {
     /// What the button says, and what that means. Some things only somebody else can do.
     fn action(&self) -> Option<(&'static str, &'static str)> {
         match &self.way {
-            Way::Free(..) => Some(("Show", "Shows what is in there")),
             Way::Build(link) if link.can_go => {
                 Some(("Let go", "Removes only the link. The next clean up gives the room back"))
             }
@@ -155,7 +144,6 @@ impl Gain {
 
     fn act(self, app: &Rc<App>) {
         match self.way {
-            Way::Free(..) => app.choose_part(Part::Free),
             Way::Build(link) => app.let_go_of(link),
             Way::Older(numbers, _) => {
                 app.choices.borrow_mut().marked = numbers;
@@ -167,21 +155,11 @@ impl Gain {
     }
 }
 
-/// "firefox, mesa, llvm and 12 more"
-fn listed(names: &[String], count: usize) -> String {
-    let first = names.iter().take(NAMES).cloned().collect::<Vec<_>>();
-    match count.saturating_sub(first.len()) {
-        0 => first.join(", "),
-        more => format!("{} and {} more", first.join(", "), words::thousands(more)),
-    }
-}
-
 /// What a link leads to, in words.
 fn kind(link: &Link) -> String {
     let (name, version) = split_name(&link.target);
-    let is_shell = link.places.iter().any(|place| place.iter().any(|folder| folder == ".direnv"));
     match name {
-        _ if is_shell => "For the shell of a project".into(),
+        _ if link.shell().is_some() => "The development shell of a project".into(),
         _ if name.starts_with("nixos-system-") => "A build of a whole system".into(),
         "home-manager-generation" => "A build of your home".into(),
         _ => format!("A build of {name} {version}").trim_end().into(),
@@ -199,10 +177,10 @@ pub struct Gains {
 
 impl Gains {
     pub fn new(app: &Rc<App>) -> Self {
-        let pane = Pane::new("Ways to get room back");
-        let (list, shared) = (column(0.0), label("", &["caption", "foot"]));
+        let pane = Pane::new("Ways to get more room");
+        let (list, shared) = (column(0.0), paragraph("", &["caption", "foot"]));
         shared.set_tooltip_text(Some(
-            "Builds and programs often need the same packages. Those are only free once none of them is left",
+            "Several of them need the same packages. Those are only free once none of them is left",
         ));
         pane.set_content(&list);
         pane.add_row(&shared);
@@ -214,7 +192,8 @@ impl Gains {
         let data = app.data.borrow();
         let keep = app.settings.borrow().generations.keep;
         let gains = Gain::all(&data.usage, &data.generations, keep as usize);
-        let nothing = Silence::Nothing("Nothing to get back", "Everything in the store is needed.");
+        let nothing =
+            Silence::Nothing("Nothing more to get back", "Only your system and your programs are left.");
         let silence = Silence::of(app).or_else(|| gains.is_empty().then_some(nothing));
         self.quiet.say(app, &self.pane, silence);
 
@@ -240,7 +219,7 @@ impl Gains {
             above = Some(row.widget.clone().upcast());
         }
         let shared = data.usage.shared();
-        let text = format!("Another {} are shared, and go with the last of these", words::size(shared));
+        let text = format!("{} more once all builds and old programs are gone", words::size(shared));
         set_text(&self.shared, if shared >= SMALL { &text } else { "" });
     }
 }
@@ -345,10 +324,10 @@ mod tests {
         let gains = Gain::all(&usage(), &generations(4), 10);
         let keys: Vec<String> = gains.iter().map(Gain::key).collect();
         let build = usage().holders[0].link.target.clone();
-        assert_eq!(keys, [build.as_str(), "free", "older", "running", "twice"]);
-        assert_eq!(gains[2].title(), "2 older generations");
-        assert_eq!(gains[2].detail(), "The newest of them stays");
-        assert_eq!(gains[4].size, None);
+        assert_eq!(keys, [build.as_str(), "older", "running", "twice"]);
+        assert_eq!(gains[1].title(), "2 older generations");
+        assert_eq!(gains[1].detail(), "The newest of them stays");
+        assert_eq!(gains[3].size, None);
         let clean = Usage { total: 1, is_optimised: true, ..Usage::default() };
         assert_eq!(Gain::all(&clean, &generations(1), 10), []);
     }
@@ -359,7 +338,7 @@ mod tests {
         usage.holders[0].link.can_go = false;
         let gains = Gain::all(&usage, &generations(4), 10);
         let texts: Vec<_> = gains.iter().map(|gain| gain.action().map(|(text, _)| text)).collect();
-        assert_eq!(texts, [None, Some("Show"), Some("Choose"), None, Some("Optimise")]);
+        assert_eq!(texts, [None, Some("Choose"), None, Some("Optimise")]);
     }
 
     #[test]
@@ -370,15 +349,7 @@ mod tests {
         assert_eq!(kind("etc", "/srv/result"), "A build of etc");
         assert_eq!(
             kind("nix-shell-env", "/srv/tool/.direnv/flake-profile-1-link"),
-            "For the shell of a project"
+            "The development shell of a project"
         );
-    }
-
-    #[test]
-    fn long_lists_are_short() {
-        let names: Vec<String> = ["a", "b", "c", "d", "e"].map(String::from).into();
-        assert_eq!(listed(&names, 5), "a, b, c and 2 more");
-        assert_eq!(listed(&names, 1205), "a, b, c and 1,202 more");
-        assert_eq!((listed(&names[..2], 2), listed(&[], 0)), ("a, b".into(), String::new()));
     }
 }

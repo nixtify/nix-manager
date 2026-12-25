@@ -26,7 +26,7 @@ use crate::{
         explain::Problem,
         links::{self, Link},
         storage::Disk,
-        usage::{Part, Usage},
+        usage::{Part, SMALL, Usage},
     },
     paths,
 };
@@ -39,8 +39,8 @@ const PLANS: [Plan; 2] =
     [Plan { from: 700.0, map: &["bb", "CG"] }, Plan { from: 0.0, map: &["b", "=", "*"] }];
 /// The pane that a choice in the bar opens, where it is a tab.
 const CONTENT: char = 'c';
-/// Less than this is not worth a word.
-const SMALL: u64 = 1_000_000;
+/// So many names have room in a line.
+const NAMES: usize = 3;
 /// After so many seconds, whoever comes to the page gets new numbers.
 const OLD: i64 = 600;
 
@@ -63,7 +63,7 @@ impl Storage {
         panes.set_head(&head.widget);
         panes.put('b', "In the store", &parts.pane);
         panes.put(CONTENT, "What is in it", &content.pane);
-        panes.put('g', "Get room back", &gains.pane);
+        panes.put('g', "Get more room", &gains.pane);
         Self { app: Rc::clone(app), panes, head, parts, content, gains }
     }
 }
@@ -143,8 +143,11 @@ fn note(usage: &Usage, disk: Option<Disk>, is_busy: bool) -> String {
     [before, measured, disk].into_iter().flatten().collect::<Vec<_>>().join(". ")
 }
 
-/// A link as people know it: "~/tool/result".
+/// A link as people know it: "~/tool/result", or "~/tool" for the shell of a project.
 fn name(link: &Link) -> String {
+    if let Some(project) = link.shell() {
+        return paths::display(project);
+    }
     let first = link.places.first().map(|place| paths::display(place)).unwrap_or_default();
     match link.places.len() {
         0 | 1 => first,
@@ -152,9 +155,13 @@ fn name(link: &Link) -> String {
     }
 }
 
-/// A package as people know it. Nix calls everything that it has fetched to build from by the same name.
-fn package(name: &str) -> &str {
-    if name == "source" { "source code" } else { name }
+/// "firefox, mesa, llvm and 12 more"
+fn listed(names: &[String]) -> String {
+    let first = names.iter().take(NAMES).cloned().collect::<Vec<_>>().join(", ");
+    match names.len().saturating_sub(NAMES) {
+        0 => first,
+        more => format!("{first} and {} more", words::thousands(more)),
+    }
 }
 
 /// Why a pane has nothing to list.
@@ -290,9 +297,16 @@ mod tests {
         let link =
             |places: &[&str]| Link { places: places.iter().map(Into::into).collect(), ..Link::default() };
         assert_eq!(name(&link(&["/srv/tool/result"])), "/srv/tool/result");
+        assert_eq!(name(&link(&["/srv/tool/.direnv/flake-profile", "/srv/tool/.direnv/b"])), "/srv/tool");
         assert_eq!(
             name(&link(&["/srv/a/result", "/srv/b/result", "/srv/c/result"])),
             "/srv/a/result and 2 more"
         );
+    }
+    #[test]
+    fn long_lists_are_short() {
+        let names: Vec<String> = ["a", "b", "c", "d", "e"].map(String::from).into();
+        assert_eq!(listed(&names), "a, b, c and 2 more");
+        assert_eq!((listed(&names[..2]), listed(&[])), ("a, b".into(), String::new()));
     }
 }

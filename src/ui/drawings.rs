@@ -40,20 +40,18 @@ pub fn rounded(context: &cairo::Context, (x, y, width, height): (f64, f64, f64, 
 /// A place in a bar: where it is and how large.
 pub type Place = (f64, f64, f64, f64);
 
-/// A block for something that is in use.
-pub fn block(context: &cairo::Context, place: Place, color: Color) {
+/// A block for something that is in use, in the color that is set.
+pub fn block(context: &cairo::Context, place: Place) {
     rounded(context, place, f64::from(pxf(2.0) * look().corners));
-    paint(context, color, 1.0);
     let _ = context.fill();
 }
 
 /// Only the edge of a block: room that can be given back.
-pub fn hollow(context: &cairo::Context, (x, y, width, height): Place, color: Color) {
+pub fn hollow(context: &cairo::Context, (x, y, width, height): Place) {
     // A line of one pixel is sharp if its middle is in the middle of a pixel.
     let place = (x + 0.5, y + 0.5, width - 1.0, height - 1.0);
     rounded(context, place, f64::from(pxf(2.0) * look().corners));
     context.set_line_width(1.0);
-    paint(context, color, 1.0);
     let _ = context.stroke();
 }
 
@@ -77,9 +75,8 @@ pub fn amounts(counts: [usize; 3], most: usize) -> gtk::DrawingArea {
             // Even a single one gets a block, which can make two more than there would be.
             for _ in 0..(*count as f64 / each).ceil() as usize {
                 let place = (f64::from(at) * step, 0.0, wide, f64::from(height));
-                rounded(context, place, f64::from(pxf(2.0) * look.corners));
                 paint(context, color, 0.75);
-                let _ = context.fill();
+                block(context, place);
                 at += 1;
             }
         }
@@ -116,9 +113,8 @@ impl Blocks {
                 let full = (done - index as f64).clamp(0.0, 1.0) as f32;
                 let color = look.palette.surface_highest.mix(main, full);
                 let x = (index as f64 * step).round();
-                rounded(context, (x, 0.0, wide, height), f64::from(pxf(2.0) * look.corners));
                 paint(context, color, 1.0);
-                let _ = context.fill();
+                block(context, (x, 0.0, wide, height));
             }
         });
         Self { area, part, color }
@@ -368,24 +364,21 @@ impl Lamps {
             let wide = f64::from(width) + gap;
             let count = ((wide / f64::from(pxf(LAMPS.1))) as usize).clamp(1, LAMPS.0);
             let step = wide / count as f64;
-            let (color, radius) = (area.color(), f64::from(pxf(2.0) * look().corners));
+            let color = area.color();
             let paint = |part: f32| context.set_source_color(&color.with_alpha(color.alpha() * part));
-            context.set_line_width(1.0);
             for (at, lamp) in shown.get().lamps(count).into_iter().enumerate() {
                 let (start, end) = ((at as f64 * step).round(), ((at + 1) as f64 * step).round());
-                let (wide, tall) = (end - start - gap, f64::from(height));
-                let _ = match lamp {
+                let place = (start, 0.0, end - start - gap, f64::from(height));
+                match lamp {
                     Lamp::Lit(light) => {
-                        rounded(context, (start, 0.0, wide, tall), radius);
                         paint(0.18 + 0.82 * light);
-                        context.fill()
+                        block(context, place);
                     }
                     Lamp::Hollow => {
-                        rounded(context, (start + 0.5, 0.5, wide - 1.0, tall - 1.0), radius);
                         paint(0.5);
-                        context.stroke()
+                        hollow(context, place);
                     }
-                };
+                }
             }
         });
         Self { area, shows }

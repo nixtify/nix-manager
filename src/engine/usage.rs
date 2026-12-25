@@ -30,6 +30,12 @@ use super::{
 const LISTED: usize = 200;
 /// After a day nobody asks any more what the last clean up has brought.
 const FRESH: i64 = 86_400;
+/// Less than this is not worth a word.
+pub const SMALL: u64 = 1_000_000;
+/// The sources of a program that somebody would ask about are larger than this.
+const LARGE: u64 = 20_000_000;
+/// How Nix calls everything that it has fetched to build from.
+const SOURCE: &str = "source";
 
 /// Why something is in the store. A path counts for the first of these that needs it, and only there. So the older
 /// generations have just what goes together with them.
@@ -60,6 +66,15 @@ pub struct Item {
     /// How many paths it has in the store.
     pub paths: usize,
     pub size: u64,
+}
+
+/// What keeps the part `Other`. What several of them need counts for none of them alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Keeper {
+    Running,
+    Builds,
+    Shells,
+    Several,
 }
 
 /// The packages of a part, the largest first.
@@ -112,6 +127,8 @@ pub struct Usage {
     /// What goes with the older generations if only so many of them stay, counted from zero.
     pub without_older: Vec<u64>,
     pub holders: Vec<Holder>,
+    /// How much of the part `Other` only these need. Together that is all of it.
+    pub keepers: BTreeMap<Keeper, u64>,
     /// Programs that run and are the only ones that still need something, and how much that is.
     pub running: (Vec<String>, u64),
     /// Whether Nix takes care on its own of files that are there twice.
@@ -251,7 +268,9 @@ impl Store {
         let (mut system, mut programs, mut running) =
             (Vec::<&str>::new(), Vec::<&str>::new(), Vec::<&str>::new());
         system.extend(list.iter().filter(|one| one.is_protected()).map(|one| one.path.as_str()));
-        let (mut linked, mut numbers) = (BTreeMap::<&str, Vec<&str>>::new(), BTreeSet::new());
+        // The links of one thing, and what they lead to, by the name of that thing.
+        let mut linked = BTreeMap::<&str, (Vec<&str>, Vec<&str>)>::new();
+        let mut numbers = BTreeSet::new();
         for (root, path) in roots.iter().filter(|(_, path)| graph.has(path)) {
             match Owner::of(root) {
                 Owner::Generation if list.iter().any(|one| one.path == *path) => {}
@@ -262,13 +281,20 @@ impl Store {
                     running.push(path);
                     numbers.extend(process(root));
                 }
-                Owner::Link => linked.entry(path).or_default().push(root),
+                Owner::Link => {
+                    let shell = links::shell(Path::new(root)).and_then(Path::to_str);
+                    let (places, targets) = linked.entry(shell.unwrap_or(path)).or_default();
+                    places.push(root);
+                    targets.push(path);
+                }
             }
         }
         // All of a kind at once. One after the other would go through the same packages hundreds of times.
         let [system, programs, running] = [system, programs, running].map(|paths| graph.below(paths));
-        let links =
-            linked.iter().map(|(target, places)| (links::read(target, places), below(target))).collect();
+        let link = |(name, (places, targets)): (&str, (Vec<&str>, Vec<&str>))| {
+            (links::read(name, &places), graph.below(targets))
+        };
+        let links = linked.into_iter().map(link).collect();
         let running = Running { names: Vec::new(), set: running };
         let graph = Arc::new(graph);
         let mut store = Self { graph, generations, system, programs, links, running, is_optimised: false };
@@ -336,7 +362,7 @@ impl Store {
         let mut next = |part: Part, set: &Set| {
             let own = set.without(&counted);
             counted.join(&own);
-            contents.insert(part, Content::of(graph.packages(&own)));
+            contents.insert(part, Content::of(graph.packages(&own), &|path| graph.size_of(path)));
             graph.size(&own)
         };
         let system = next(Part::System, &self.system);
@@ -367,10 +393,31 @@ impl Store {
             generations: self.generations.iter().map(weigh_generation).collect(),
             without_older: (0..=list.len()).map(without_older).collect(),
             holders,
+            keepers: self.keepers(),
             running: (self.running.names.clone(), alone),
             is_optimised: self.is_optimised,
             before: None,
         }
+    }
+
+    /// What only one kind of keeper needs, without what counts for the system or the programs of the user.
+    fn keepers(&self) -> BTreeMap<Keeper, u64> {
+        let mut counted = self.system.clone();
+        counted.join(&self.programs);
+        let mut kinds =
+            [Keeper::Running, Keeper::Builds, Keeper::Shells].map(|kind| (kind, self.graph.nothing()));
+        kinds[0].1.join(&self.running.set);
+        for (link, set) in &self.links {
+            kinds[if link.shell().is_some() { 2 } else { 1 }].1.join(set);
+        }
+        let (mut once, mut often) = (counted.clone(), counted.clone());
+        for (_, set) in &kinds {
+            often.join(&once.both(set));
+            once.join(set);
+        }
+        let several = self.graph.size(&often.without(&counted));
+        let alone = kinds.iter().map(|(kind, set)| (*kind, self.graph.size(&set.without(&often))));
+        alone.chain([(Keeper::Several, several)]).collect()
     }
 
     /// What each link keeps, the one that would bring most first, and what only running programs need.
@@ -406,7 +453,8 @@ impl Store {
 }
 
 impl Content {
-    fn of(packages: Packages) -> Self {
+    fn of(mut packages: Packages, size_of: &dyn Fn(&str) -> u64) -> Self {
+        tell_apart(&mut packages, size_of, &|path| Path::new(path).join(ALL_PACKAGES).exists());
         let item = |(name, package): (String, Package)| {
             let (paths, size) = (package.count(), package.size);
             let mut versions: Vec<String> = package.versions.into_iter().collect();
@@ -417,6 +465,26 @@ impl Content {
         largest.sort_by_key(|item| Reverse(item.size));
         let others = largest.split_off(largest.len().min(LISTED));
         Self { others: (others.len(), others.iter().map(|item| item.size).sum()), largest }
+    }
+}
+
+/// A file that only the sources of Nixpkgs have.
+const ALL_PACKAGES: &str = "pkgs/top-level/all-packages.nix";
+
+/// Says of what the largest sources are. Nearly always that is Nixpkgs, from an update or an input of a project.
+fn tell_apart(packages: &mut Packages, size_of: &dyn Fn(&str) -> u64, is_nixpkgs: &dyn Fn(&str) -> bool) {
+    let Some(sources) = packages.0.get_mut(SOURCE) else { return };
+    let mut found = Package::default();
+    let paths = std::mem::take(&mut sources.paths);
+    (found.paths, sources.paths) =
+        paths.into_iter().partition(|path| size_of(path) > LARGE && is_nixpkgs(path));
+    found.size = found.paths.iter().map(|path| size_of(path)).sum();
+    sources.size -= found.size;
+    if sources.paths.is_empty() {
+        packages.0.remove(SOURCE);
+    }
+    if !found.paths.is_empty() {
+        packages.0.insert("nixpkgs source".into(), found);
     }
 }
 
@@ -547,6 +615,54 @@ mod tests {
         let [item] = &usage.contents[&Part::Free].largest[..] else { panic!("one package") };
         assert_eq!((item.name.as_str(), item.size, item.paths), ("firefox", 2048 + 4096, 2));
         assert_eq!(item.versions, ["159.0", "160.0"]);
+    }
+
+    #[test]
+    fn keepers_add_up() {
+        let graph = sample(&[
+            ("system", 1, &[]),
+            ("mpv", 2, &["system", "ffmpeg"]),
+            ("ffmpeg", 4, &[]),
+            ("tool", 8, &["ffmpeg", "llvm"]),
+            ("llvm", 16, &[]),
+            ("shell", 32, &["llvm"]),
+            ("input", 64, &[]),
+            ("other", 128, &["llvm", "tool"]),
+        ]);
+        let roots = [
+            ("/run/current-system", "system"),
+            ("{censored}", "mpv"),
+            ("/home/demo/tool/result", "tool"),
+            ("/home/demo/other/result", "other"),
+            ("/home/demo/tool/.direnv/flake-profile-1-link", "shell"),
+            ("/home/demo/tool/.direnv/flake-inputs/input", "input"),
+        ];
+        let roots: Vec<Root> = roots.iter().map(|(root, name)| (root.to_string(), path(name))).collect();
+        let usage = Store::of(graph, &[], &roots, Vec::new()).usage();
+        let own = |keeper| usage.keepers[&keeper];
+        assert_eq!(own(Keeper::Running), 2);
+        assert_eq!(own(Keeper::Builds), 8 + 128);
+        assert_eq!(own(Keeper::Shells), 32 + 64);
+        assert_eq!(own(Keeper::Several), 4 + 16);
+        assert_eq!(usage.keepers.values().sum::<u64>(), usage.other);
+        // All links of a shell are one thing.
+        let shell = usage.holders.iter().find(|holder| holder.link.shell().is_some()).unwrap();
+        assert_eq!((shell.link.places.len(), shell.alone), (2, 32 + 64));
+    }
+
+    #[test]
+    fn sources_of_nixpkgs_have_a_name() {
+        let package = |size, paths: &[&str]| Package {
+            size,
+            paths: paths.iter().map(ToString::to_string).collect(),
+            ..Package::default()
+        };
+        let size_of = |path: &str| if path == "small" { 5 } else { LARGE + 1 };
+        let sources = package(2 * LARGE + 7, &["a", "b", "small"]);
+        let mut packages = Packages(BTreeMap::from([(SOURCE.to_string(), sources)]), BTreeSet::new());
+        tell_apart(&mut packages, &size_of, &|path| path != "b");
+        assert_eq!(packages.0["nixpkgs source"], package(LARGE + 1, &["a"]));
+        assert_eq!(packages.0[SOURCE], package(LARGE + 6, &["b", "small"]));
     }
 
     #[test]

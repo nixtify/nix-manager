@@ -10,7 +10,7 @@ use gtk::{cairo, prelude::*};
 
 use super::super::{
     App,
-    drawings::{block, hollow},
+    drawings::{block, hollow, paint},
     look,
     motion::{self, Spring},
     pane::Pane,
@@ -40,7 +40,7 @@ pub fn words(part: Part) -> (&'static str, &'static str) {
         Part::Programs => {
             ("Your programs", "What you have installed for yourself, with earlier versions of it.")
         }
-        Part::Other => ("Also in use", "Builds that a link keeps, and programs that still run."),
+        Part::Other => ("In use elsewhere", "Builds in folders, development shells, and programs that run."),
         Part::Older => ("Older generations", "Only needed to go back to how your system was."),
         Part::Free => {
             ("Not needed", "Old versions and files from builds. Nothing on this computer uses them.")
@@ -128,11 +128,17 @@ fn entry(part: Part) -> (gtk::ToggleButton, gtk::Label) {
 /// Draws a block of a part at this place. The chosen part is bright, and what can go has nothing inside.
 fn draw(context: &cairo::Context, palette: &Palette, (part, is_chosen): (Part, bool), x: f64, height: f64) {
     let place = (x, 0.0, f64::from(pxf(STEP - SPACE)).round(), height);
+    let light: f32 = if is_chosen { 1.0 } else { 0.38 };
     match part {
-        Part::Free if is_chosen => hollow(context, place, palette.primary),
-        Part::Free => hollow(context, place, palette.on_surface_variant.mix(palette.surface, 0.3)),
-        _ if is_chosen => block(context, place, palette.primary),
-        _ => block(context, place, palette.surface_highest.mix(palette.primary, 0.38)),
+        Part::Free => {
+            // A thin line needs more light than an area.
+            paint(context, palette.surface_highest.mix(palette.primary, light.max(0.6)), 1.0);
+            hollow(context, place);
+        }
+        _ => {
+            paint(context, palette.surface_highest.mix(palette.primary, light), 1.0);
+            block(context, place);
+        }
     }
 }
 
@@ -238,9 +244,9 @@ impl Bar {
                 let part = (part, part == drawn.chosen.get());
                 layout.blocks(place).for_each(|x| draw(context, &look.palette, part, x, height));
             }
-            let color = look.palette.surface.mix(look.palette.surface_highest, 0.6);
+            paint(context, look.palette.surface.mix(look.palette.surface_highest, 0.6), 1.0);
             let wide = f64::from(pxf(STEP - SPACE)).round();
-            layout.blocks(&layout.empty).for_each(|x| block(context, (x, 0.0, wide, height), color));
+            layout.blocks(&layout.empty).for_each(|x| block(context, (x, 0.0, wide, height)));
         });
         let pointed = Rc::clone(&shown);
         area.connect_query_tooltip(move |area, x, _, _, tooltip| {
