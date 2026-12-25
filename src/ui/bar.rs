@@ -214,6 +214,7 @@ pub struct Dock {
     /// What the window itself has in front of the words of a page.
     front: gtk::Widget,
     part: gtk::ProgressBar,
+    words: gtk::Box,
     title: gtk::Label,
     detail: gtk::Label,
     between: gtk::Box,
@@ -251,6 +252,7 @@ impl Dock {
             row,
             front,
             part,
+            words,
             title,
             detail,
             between,
@@ -308,13 +310,19 @@ impl Dock {
         buttons().for_each(|button| button.set_short(false));
         let wanted = |widget: &gtk::Widget| widget.measure(gtk::Orientation::Horizontal, -1).1;
         let words = wanted(self.title.upcast_ref()).max(wanted(self.detail.upcast_ref()));
-        let others = [&self.front, self.between.upcast_ref(), self.place.upcast_ref()];
-        let others = others.into_iter().filter(|part| part.is_visible());
-        let others: i32 = others.map(|part| wanted(part) + self.row.spacing()).sum();
+        let others = || -> i32 {
+            let others = [&self.front, self.between.upcast_ref(), self.place.upcast_ref()];
+            let others = others.into_iter().filter(|part| part.is_visible());
+            others.map(|part| wanted(part) + self.row.spacing()).sum()
+        };
         let width = self.row.width();
-        if width > 0 && others + words.min(px(style::WORDS)) > width {
+        let is_tight = width > 0 && others() + words.min(px(style::WORDS)) > width;
+        if is_tight {
             buttons().for_each(|button| button.set_short(true));
         }
+        // A few letters of a sentence say nothing.
+        let has_words = !is_tight || others() + words.min(px(style::WORDS) / 2) <= width;
+        self.words.set_opacity(f64::from(u8::from(has_words)));
     }
 }
 
