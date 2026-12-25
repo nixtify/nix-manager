@@ -23,6 +23,8 @@ const TABS: char = '=';
 /// Plan { from: 700.0, map: &["SSPPP", "ccPPP"] }    S and P take the room that is left, c is as tall as it needs
 /// Plan { from: 0.0, map: &["=", "*"] }              tabs, and below them the pane that is chosen
 /// ```
+///
+/// A page that makes one of its panes larger has other maps for that, see `rearrange`.
 pub struct Arrangement {
     /// Only a window that is too low for the least height of all panes scrolls as a whole.
     scroller: gtk::ScrolledWindow,
@@ -67,6 +69,11 @@ impl Arrangement {
     /// What stands above the panes.
     pub fn set_head(&self, head: &impl IsA<gtk::Widget>) {
         self.whole.prepend(head);
+    }
+
+    /// Takes other maps, and moves the panes to their new places. Which of them are tabs stays the same.
+    pub fn rearrange(&self, plans: &'static [Plan]) {
+        self.mosaic.rearrange(plans);
     }
 
     /// Puts a pane where the maps have this small letter. The keyboard goes through the panes in the order in which
