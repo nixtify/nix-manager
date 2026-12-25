@@ -127,7 +127,10 @@ pane > .card {{ padding: 0; }}
 pane .content {{ padding-bottom: {space_m}; }}
 shelf {{ outline: none; }}
 shelf > * {{ outline: 2px solid transparent; outline-offset: -2px; border-radius: {r_md}; }}
-shelf:focus-visible > .cursor {{ outline-color: {secondary}; }}
+shelf:focus-visible > .chosen {{ outline-color: {secondary}; }}
+shelf.choosing > :hover {{ background: {low}; }}
+/* The edge is a shadow, so that it takes no room from the text. */
+shelf.choosing > .chosen {{ background: {container}; box-shadow: inset {edge} 0 0 0 {on_surface}; }}
 .tabs button {{ background: transparent; border-color: transparent; color: {variant}; min-height: {row}; }}
 .tabs button:hover {{ background: {hover}; color: {on_hover}; }}
 .tabs button:checked {{ background: {container}; border-color: {outline}; color: {on_surface}; }}
@@ -359,6 +362,7 @@ scrolledwindow undershoot, scrolledwindow overshoot {{ background: none; }}
         hair = px(4.0),
         thin = px(3.0),
         tab = px(3.0),
+        edge = px(2.0),
         spot = px(70.0),
         space_xs = px(4.0),
         space_s = px(8.0),

@@ -33,8 +33,11 @@ pub trait Row: 'static {
 
 /// A list. It is put into a `Pane` as it is and scrolls there.
 ///
-/// Whatever is set, the row at the upper edge stays where it is, or the one under the mouse. While the mouse is inside, no
-/// row changes its place with another one.
+/// Whatever is set, the row at the upper edge stays where it is, or the one under the mouse. While the mouse is
+/// inside, no row changes its place with another one.
+///
+/// With `when_chosen`, one row can be chosen, for a page that says more about it somewhere else. A click and the arrow
+/// keys choose, Enter and a double click open.
 pub struct List<R: Row> {
     pub widget: Shelf,
     store: Rc<Store<R>>,
@@ -61,7 +64,7 @@ impl<R: Row> List<R> {
         let store = &self.store;
         let anchor = self.widget.anchor();
         let before = (0..store.count()).map(|at| store.key(at)).collect::<Vec<_>>();
-        store.things.replace(things);
+        store.things.replace(things.into_iter().map(Rc::new).collect());
         let wanted: Vec<String> =
             store.things.borrow().iter().map(|thing| R::key(thing).to_string()).collect();
         let is_held = self.widget.imp().is_inside.get();
@@ -74,25 +77,56 @@ impl<R: Row> List<R> {
         self.widget.scroll_to(0.0);
     }
 
-    /// Runs when somebody clicks a row, or presses Enter on it.
-    #[expect(dead_code, reason = "the packages of an update have nothing to open, but other lists do")]
+    /// Runs when somebody presses Enter on a row or clicks it twice, or once if rows cannot be chosen.
     pub fn when_opened(&self, open: impl Fn(&R::Of) + 'static) {
         let store = Rc::clone(&self.store);
-        let open = move |at: usize| {
-            if let Some(thing) = store.things.borrow().get(store.order.borrow()[at]) {
-                open(thing);
+        self.widget.imp().open.replace(Some(Rc::new(move |at| {
+            if let Some(thing) = at.and_then(|at| store.thing(at)) {
+                open(&thing);
             }
-        };
-        self.widget.imp().open.replace(Some(Rc::new(open)));
+        })));
+    }
+
+    /// Lets somebody choose a row, and runs when that is another one. It gets `None` once when what is chosen is not in
+    /// the list any more, so that the page can say so: the list never chooses something else on its own. If it comes back,
+    /// its row is marked again.
+    pub fn when_chosen(&self, choose: impl Fn(Option<&R::Of>) + 'static) {
+        let store = Rc::clone(&self.store);
+        self.widget.add_css_class("choosing");
+        self.widget.imp().choose.replace(Some(Rc::new(move |at| {
+            choose(at.and_then(|at| store.thing(at)).as_deref());
+        })));
+    }
+
+    /// Chooses what has this key and brings it into view, now or as soon as it is in the list. `when_chosen` does not
+    /// run for that. Nothing happens if it is chosen already, so a page can say this on every update.
+    pub fn choose(&self, key: Option<&str>) {
+        let own = self.widget.imp();
+        if own.cursor.borrow().as_deref() == key {
+            return;
+        }
+        own.cursor.replace(key.map(str::to_string));
+        own.is_sought.set(key.is_some());
+        own.is_here.set(self.widget.at().is_some());
+        own.mark();
+        self.widget.seek();
     }
 }
 
 struct Store<R: Row> {
     make: Box<dyn Fn() -> R>,
     rows: RefCell<Vec<R>>,
-    things: RefCell<Vec<R::Of>>,
+    things: RefCell<Vec<Rc<R::Of>>>,
     /// Where each place in the list finds its thing.
     order: RefCell<Vec<usize>>,
+}
+
+impl<R: Row> Store<R> {
+    /// Not borrowed, because whoever gets it may give the list something new to show.
+    fn thing(&self, at: usize) -> Option<Rc<R::Of>> {
+        let place = *self.order.borrow().get(at)?;
+        self.things.borrow().get(place).cloned()
+    }
 }
 
 /// What the widget needs to know about the things, whatever they are.
@@ -157,8 +191,8 @@ fn keep_order(before: &[String], wanted: &[String]) -> Vec<usize> {
     order
 }
 
-/// What happens with the row at this place when somebody opens it.
-type Open = Rc<dyn Fn(usize)>;
+/// What happens with the row at this place.
+type Act = Rc<dyn Fn(Option<usize>)>;
 
 /// Where every row is. They are read downwards, one column after the other.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -266,9 +300,14 @@ mod imp {
         /// The least width of a column at 100%, and how many there are at most.
         pub(super) columns: Cell<(f32, usize)>,
         slots: RefCell<Vec<Slot>>,
-        pub(super) open: RefCell<Option<Open>>,
-        /// The row that the keyboard is at.
+        pub(super) open: RefCell<Option<Act>>,
+        pub(super) choose: RefCell<Option<Act>>,
+        /// The row that is chosen, or that the keyboard is at.
         pub(super) cursor: RefCell<Option<String>>,
+        /// Whether it still has to be brought into view.
+        pub(super) is_sought: Cell<bool>,
+        /// Whether it is in the list.
+        pub(super) is_here: Cell<bool>,
         pub(super) is_inside: Cell<bool>,
         /// Where the mouse is, above the visible part.
         pub(super) mouse: Cell<(i32, i32)>,
@@ -286,7 +325,10 @@ mod imp {
                 columns: Cell::new((0.0, 1)),
                 slots: RefCell::default(),
                 open: RefCell::default(),
+                choose: RefCell::default(),
                 cursor: RefCell::default(),
+                is_sought: Cell::default(),
+                is_here: Cell::default(),
                 is_inside: Cell::default(),
                 mouse: Cell::default(),
             }
@@ -362,12 +404,13 @@ mod imp {
                     slot.widget.size_allocate(&place, -1);
                 }
             }
-            if shown < grid.within(seen).count() {
-                // More room than ever before. Rows cannot be written while the window is being laid out.
+            if shown < grid.within(seen).count() || self.is_sought.get() {
+                // More room than ever before. Nothing can be written or moved while the window is being laid out.
                 let shelf = self.obj().downgrade();
                 glib::idle_add_local_once(move || {
                     if let Some(shelf) = shelf.upgrade() {
                         shelf.imp().fill(false);
+                        shelf.seek();
                     }
                 });
             }
@@ -468,11 +511,17 @@ mod imp {
             self.slots.borrow().len() - 1
         }
 
-        /// Shows where the keyboard is.
+        /// Shows which row is chosen, or where the keyboard is.
         pub(super) fn mark(&self) {
             let cursor = self.cursor.borrow();
             for slot in &*self.slots.borrow() {
-                set_class(&slot.widget, "cursor", cursor.is_some() && slot.key == *cursor);
+                let is_here = cursor.is_some() && slot.key == *cursor;
+                set_class(&slot.widget, "chosen", is_here);
+                if is_here {
+                    self.obj().update_relation(&[gtk::accessible::Relation::ActiveDescendant(
+                        slot.widget.upcast_ref(),
+                    )]);
+                }
             }
         }
     }
@@ -509,11 +558,13 @@ impl Shelf {
 
         let click = gtk::GestureClick::new();
         let shelf = self.downgrade();
-        click.connect_released(move |_, _, x, y| {
+        click.connect_released(move |_, times, x, y| {
             let Some(shelf) = shelf.upgrade() else { return };
             let own = shelf.imp();
-            if let Some(at) = own.grid(shelf.width()).at(x as i32, y as i32 + own.top()) {
-                shelf.move_to(at);
+            let Some(at) = own.grid(shelf.width()).at(x as i32, y as i32 + own.top()) else { return };
+            shelf.grab_focus();
+            shelf.move_to(at);
+            if times == 2 || own.choose.borrow().is_none() {
                 shelf.open();
             }
         });
@@ -564,6 +615,11 @@ impl Shelf {
         }
         own.fill(true);
         self.queue_resize();
+        self.seek();
+        let is_here = self.at().is_some();
+        if own.is_here.replace(is_here) && !is_here {
+            self.tell_choice();
+        }
     }
 
     fn find(&self, key: &str) -> Option<usize> {
@@ -587,12 +643,40 @@ impl Shelf {
     fn move_to(&self, at: usize) {
         let own = self.imp();
         let Some(store) = own.store.get().filter(|store| at < store.count()) else { return };
-        own.cursor.replace(Some(store.key(at)));
-        own.mark();
+        let key = Some(store.key(at));
+        if own.cursor.replace(key.clone()) != key {
+            own.is_here.set(true);
+            own.is_sought.set(false);
+            own.mark();
+            self.tell_choice();
+        }
+    }
+
+    fn tell_choice(&self) {
+        let choose = self.imp().choose.borrow().clone();
+        if let Some(choose) = choose {
+            choose(self.at());
+        }
+    }
+
+    /// Brings the chosen row into view if somebody still waits for that.
+    fn seek(&self) {
+        let own = self.imp();
+        if own.is_sought.get()
+            && self.height() > 0
+            && let Some(at) = self.at()
+        {
+            own.is_sought.set(false);
+            self.reveal(at);
+        }
+    }
+
+    /// Scrolls no further than it has to. One more row is visible in both directions, because the edges are soft.
+    fn reveal(&self, at: usize) {
+        let own = self.imp();
         let grid = own.grid(self.width());
-        // One more row is visible in both directions, because the edges are soft.
-        let (row, top, height) = (grid.top(at), own.top(), self.height());
-        let highest = row + 2 * grid.tall - height;
+        let (row, top) = (grid.top(at), own.top());
+        let highest = row + 2 * grid.tall - self.height();
         self.scroll_to(f64::from(top.max(highest).min((row - grid.tall).max(0))));
     }
 
@@ -607,13 +691,16 @@ impl Shelf {
             Some(at) => grid.step(at, key, page),
             None => (grid.count > 0 && matches!(key, gdk::Key::Down | gdk::Key::Up)).then_some(0),
         };
-        next.inspect(|at| self.move_to(*at)).is_some()
+        let Some(next) = next else { return false };
+        self.move_to(next);
+        self.reveal(next);
+        true
     }
 
     fn open(&self) -> bool {
         let open = self.imp().open.borrow().clone();
         match (open, self.at()) {
-            (Some(open), Some(at)) => {
+            (Some(open), at @ Some(_)) => {
                 open(at);
                 true
             }
