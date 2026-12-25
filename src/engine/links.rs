@@ -82,7 +82,7 @@ pub fn remove(link: &Link) -> Result<Removed> {
         let leads =
             fs::read_link(place).is_ok_and(|to| to.starts_with(STORE) && to == Path::new(&link.target));
         if !data.is_symlink() || !leads {
-            bail!(Problem::new(&format!("{shown} is something else by now"), "Nothing was removed"));
+            bail!(Problem::new(format!("{shown} is something else by now"), "Nothing was removed"));
         }
         places.push((place.clone(), data.mtime()));
     }
