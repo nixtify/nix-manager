@@ -11,7 +11,7 @@ use crate::{
         index::{self, Index},
         lock::{self, Input},
         place::{self, Place},
-        prepare::{self, Prepared},
+        prepare::Prepared,
         profiles::{self, Entry, Version},
         pull::Remote,
         storage::{self, Disk, Usage},
@@ -49,7 +49,6 @@ pub struct Data {
 impl Data {
     /// Everything that can be read in a moment, and nothing from the network.
     pub fn load(settings: &Settings) -> Self {
-        prepare::clean_up();
         let place = Place::find(&settings.configuration.folder, &settings.configuration.host);
         let inputs = place.as_ref().and_then(|place| lock::read(&place.lock()).ok()).unwrap_or_default();
         let check = Check::recall();

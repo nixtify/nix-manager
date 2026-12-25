@@ -31,10 +31,13 @@ mod number {
     pub const LOG_LINE: u32 = 101;
     pub const PHASE: u32 = 104;
     pub const PROGRESS: u32 = 105;
+    pub const POST_BUILD_LOG_LINE: u32 = 107;
 }
 
 /// How many of the last lines of a build are kept, in case it fails.
 const TAIL: usize = 40;
+/// What Nix says beyond this level is only about itself.
+const TALKATIVE: u32 = 4;
 
 #[derive(Deserialize)]
 struct Line<'a> {
@@ -309,11 +312,54 @@ impl Reader {
     }
 }
 
+/// Writes out what Nix says as lines that people can read. Only the numbers of its progress are left out.
+#[derive(Default)]
+pub struct Transcript {
+    builds: HashMap<u64, String>,
+}
+
+impl Transcript {
+    pub fn read(&mut self, line: &str) -> Option<String> {
+        let Some(json) = line.strip_prefix("@nix ") else { return Some(explain::plain(line)) };
+        let Ok(line) = serde_json::from_str::<Line>(json) else { return Some(explain::plain(line)) };
+        let first = line.fields.first().map(Field::text).unwrap_or_default();
+        let text = match (line.action, line.kind) {
+            ("msg", _) => line.msg.into_owned(),
+            ("start", number::BUILD) => {
+                self.builds.insert(line.id, builder(first).into());
+                format!("building '{first}'")
+            }
+            ("start", _) if line.level <= TALKATIVE && !line.text.is_empty() => line.text.into_owned(),
+            ("result", number::LOG_LINE | number::POST_BUILD_LOG_LINE) => self.said(line.id, first),
+            ("result", number::PHASE) => self.said(line.id, &format!("Running phase: {first}")),
+            ("stop", _) => {
+                self.builds.remove(&line.id);
+                return None;
+            }
+            _ => return None,
+        };
+        Some(explain::plain(&text))
+    }
+
+    /// Several builds talk at the same time, so each line says whose it is.
+    fn said(&self, id: u64, text: &str) -> String {
+        self.builds.get(&id).map_or_else(|| text.into(), |name| format!("{name}> {text}"))
+    }
+}
+
+/// What stands before every line of a build in a transcript: "/nix/store/4q77…-mpv-0.42.0.drv" → "mpv-0.42.0"
+pub fn builder(path: &str) -> &str {
+    let name =
+        path.strip_prefix(store::STORE).and_then(|name| name.split_once('-')).map_or(path, |(_, name)| name);
+    name.trim_end_matches(".drv")
+}
+
 /// Runs a Nix command and shows its work. The result is what it printed.
 pub fn follow(command: Command, cancel: &Cancel, reader: &mut Reader) -> Result<String> {
     let mut command = command;
     command.args(["--log-format", "internal-json"]);
-    let outcome = run::follow(command, cancel, |line| reader.line(line))?;
+    let log = reader.live.log.clone();
+    let outcome = run::follow(command, &log, cancel, |line| reader.line(line))?;
     if !outcome.is_ok() {
         return Err(std::mem::take(&mut reader.failure).explain().into());
     }
@@ -452,6 +498,26 @@ mod tests {
         let problem = reader.failure.explain();
         assert_eq!(problem.title, "bad 1.0 could not be built");
         assert_eq!(problem.excerpt, "it broke");
+    }
+
+    #[test]
+    fn a_transcript_leaves_numbers_out() {
+        let mut transcript = Transcript::default();
+        let lines: Vec<String> = LOG.lines().skip(6).filter_map(|line| transcript.read(line)).collect();
+        assert_eq!(
+            lines,
+            [
+                "copying",
+                "building '/nix/store/wnkxxsbp8nimzhfvbrdswcvd1jnllnpw-bad-1.0.drv'",
+                "bad-1.0> Running phase: buildPhase",
+                "bad-1.0> it broke",
+            ]
+        );
+        assert_eq!(transcript.read("\u{1b}[1mplain\u{1b}[0m").as_deref(), Some("plain"));
+        assert_eq!(
+            transcript.read("@nix {\"action\":\"msg\",").as_deref(),
+            Some("@nix {\"action\":\"msg\",")
+        );
     }
 
     #[test]

@@ -161,7 +161,11 @@ systems from the Nix store.
 - An update writes the new versions into a copy of `flake.lock` and builds the system from it. The copy replaces the file
   after the build.
 - Differences between systems come from `nix path-info`, which knows what each system consists of.
-- There is one process. It ends when the window is closed and no job runs.
+- There is one process. It ends when the window is closed and no job runs. If a job ended without a window, the program
+  stays for up to an hour, because most desktops only pass on a click on its notification while it runs.
+- Every job leaves a record below `~/.local/state/nix-manager/history`, with all that Nix said and without passwords. A
+  failure is shown until you close it, also after a restart. "Copy" makes a report of it that leaves out your name, your
+  computer and private addresses.
 
 ## Build from source
 

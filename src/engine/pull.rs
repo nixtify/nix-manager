@@ -7,10 +7,13 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     explain::Problem,
+    live::Live,
+    nixlog::{self, Reader},
     place::Place,
     prepare,
     run::{self, git},
 };
+use crate::util::Cancel;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Commit {
@@ -77,7 +80,7 @@ pub fn fetch(place: &Place) -> Result<()> {
 }
 
 /// Brings the new commits into the folder. The own changes stay, and so do the revisions that this computer uses.
-pub fn pull(place: &Place) -> Result<usize> {
+pub fn pull(place: &Place, live: &Live) -> Result<usize> {
     let folder = &place.folder;
     place.check_conflicts()?;
     let Some(remote) = Remote::read(place) else { bail!("This is not a Git folder") };
@@ -112,7 +115,9 @@ pub fn pull(place: &Place) -> Result<usize> {
         excerpt: error.to_string(),
     })?;
     if local.is_some() {
-        run::read(place.nix(&["flake", "lock"]))?;
+        // The files are new already, so stopping here would leave them without what belongs to them.
+        let cancel = Cancel::default();
+        nixlog::follow(place.nix(&["flake", "lock"]), &cancel, &mut Reader::new(live).without_tiles())?;
     }
     Ok(remote.waiting.len())
 }
@@ -162,7 +167,7 @@ mod tests {
         assert_eq!((remote.waiting.len(), remote.waiting[0].title.as_str()), (1, "Change one"));
         assert_eq!((remote.changed, remote.ahead), (1, 0));
         let before = place.fingerprint();
-        assert_eq!(pull(&place).unwrap(), 1);
+        assert_eq!(pull(&place, &Live::default()).unwrap(), 1);
         assert_eq!(fs::read_to_string(here.join("one")).unwrap(), "new\n");
         assert_eq!(fs::read_to_string(here.join("two")).unwrap(), "mine\n");
         assert_ne!(before, place.fingerprint());

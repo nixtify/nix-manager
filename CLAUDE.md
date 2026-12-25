@@ -15,6 +15,8 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
   - `store.rs`: the graph of the store, and the difference between two systems. `preview.rs` guesses the difference
     before anything is downloaded, with the list of packages from `index.rs`.
   - `generations.rs`, `storage.rs`, `profiles.rs`, `switches.rs`, `splash.rs`: one page each.
+  - `history.rs`: the record that every job leaves, so that no result is lost. `recorder.rs` writes it while the job
+    runs, `redact.rs` takes out what is secret or private, `report.rs` makes a text for somebody who helps.
   - `status.rs`: what `nix-manager status` and `check` print for bars and scripts.
   - `facts.rs` says what computer this is and what is wrong with it, `vitals.rs` how busy it is right now, `gpu.rs`
     the same for the graphics card. A card that sleeps is never woken up.

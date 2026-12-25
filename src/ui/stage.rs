@@ -53,7 +53,7 @@ pub struct Stage {
 impl Stage {
     pub fn new(live: &Live, arrives: bool) -> Self {
         let steps = live.lock().steps.clone();
-        let titles: Vec<&str> = steps.iter().map(|step| step.name).collect();
+        let titles: Vec<&str> = steps.iter().map(|step| &*step.name).collect();
         let verses = Verses::new(&titles, arrives);
         let bodies: Vec<Body> = titles.iter().map(|name| Body::of(name)).collect();
         for (at, body) in bodies.iter().enumerate() {
@@ -129,7 +129,7 @@ impl Stage {
 
     fn draw(&self, state: &State) {
         let is_cleaning = state.items.first().is_some_and(|item| item.kind == ItemKind::Delete);
-        let mode = match state.active_step().map(|step| step.name) {
+        let mode = match state.active_step().map(|step| &*step.name) {
             None if self.is_closed.get() => Mode::Done,
             _ if is_cleaning => {
                 // Without knowing how much there is, it gets smaller and smaller, but never goes completely.
@@ -404,7 +404,7 @@ impl Count {
     fn show(&self, state: &State, step: &Step, room: f32) {
         let (done, all) = state.counted;
         let gone = state.count(ItemKind::Delete).0;
-        match step.name {
+        match &*step.name {
             prepare::WORK_OUT if done > 0 => {
                 let about = if all > 0 { format!("of about {}", figure(all)) } else { String::new() };
                 let first = if state.fraction.is_some_and(|part| part < 0.97) || all == 0 {

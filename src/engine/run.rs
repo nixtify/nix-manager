@@ -14,6 +14,7 @@ use std::{
 
 use anyhow::{Context, Result, bail};
 
+use super::recorder::Log;
 use crate::util::Cancel;
 
 /// A Nix command that works the same whatever the user's own settings say.
@@ -123,9 +124,15 @@ impl Outcome {
 }
 
 /// Runs a long command and passes on every line of its error output, which is where progress goes. "Stop" ends it
-/// together with everything it started.
-pub fn follow(mut command: Command, cancel: &Cancel, mut line: impl FnMut(&str)) -> Result<Outcome> {
+/// together with everything it started. The log gets everything.
+pub fn follow(
+    mut command: Command,
+    log: &Log,
+    cancel: &Cancel,
+    mut line: impl FnMut(&str),
+) -> Result<Outcome> {
     cancel.check()?;
+    log.command(&command);
     let name = command.get_program().to_string_lossy().into_owned();
     // SAFETY: `prctl` is allowed between fork and exec. It only asks to be told when this program ends.
     unsafe {
@@ -169,15 +176,23 @@ pub fn follow(mut command: Command, cancel: &Cancel, mut line: impl FnMut(&str))
     let mut reader = BufReader::with_capacity(1 << 16, stderr);
     let mut bytes = Vec::new();
     while reader.read_until(b'\n', &mut bytes).unwrap_or(0) > 0 {
-        line(String::from_utf8_lossy(&bytes).trim_end_matches(['\n', '\r']));
+        let text = String::from_utf8_lossy(&bytes);
+        let text = text.trim_end_matches(['\n', '\r']);
+        log.line(text);
+        line(text);
         bytes.clear();
     }
     let status = child.wait();
     ended.store(true, Ordering::Relaxed);
     let _ = guard.join();
     let stdout = printed.join().unwrap_or_default();
+    stdout.lines().for_each(|text| log.line(text));
     cancel.check()?;
-    Ok(Outcome { code: status?.code(), stdout })
+    let code = status?.code();
+    if code != Some(0) {
+        log.line(&code.map_or("(it was killed)".into(), |code| format!("(it ended with {code})")));
+    }
+    Ok(Outcome { code, stdout })
 }
 
 fn signal(child: &Child, number: i32) {
@@ -233,7 +248,8 @@ mod tests {
     fn stopping_reaches_what_was_started() {
         let cancel = Cancel::default();
         let start = Instant::now();
-        let result = follow(shell("echo ready >&2; sleep 20 | cat"), &cancel, |_| cancel.cancel());
+        let result =
+            follow(shell("echo ready >&2; sleep 20 | cat"), &Log::default(), &cancel, |_| cancel.cancel());
         assert!(result.is_err());
         assert!(start.elapsed() < Duration::from_secs(5));
     }

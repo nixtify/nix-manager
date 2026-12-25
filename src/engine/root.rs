@@ -27,6 +27,16 @@ struct News {
     done: Option<i32>,
 }
 
+/// What the helper says, without the wrapping. Nothing else says anything in this form.
+pub fn words(line: &str) -> Option<String> {
+    let news: News = serde_json::from_str(line).ok()?;
+    Some(match news {
+        News { line, .. } if !line.is_empty() => line,
+        News { error, .. } if !error.is_empty() => format!("error: {error}"),
+        _ => line.into(),
+    })
+}
+
 /// How the switch went.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Done {
@@ -84,7 +94,7 @@ pub fn run(
     let watched = Cancel::default();
     let outcome = {
         let cancel_until_ready = CancelUntil::new(cancel, &watched);
-        run::follow(command, &watched, |line| {
+        run::follow(command, &live.log, &watched, |line| {
             let Ok(news) = serde_json::from_str::<News>(line) else {
                 words.push(line.to_string());
                 return;

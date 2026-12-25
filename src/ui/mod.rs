@@ -228,9 +228,9 @@ pub struct App {
     /// What happened in the sources that somebody looked at, by name and newest revision.
     ways: RefCell<BTreeMap<(String, String), updates::Way>>,
     job: RefCell<Option<jobs::Job>>,
-    /// The end of the last large job, until somebody has seen it.
+    /// The last job that did not work, until somebody closes it.
     finished: RefCell<Option<jobs::Finished>>,
-    again: RefCell<Option<jobs::Again>>,
+    unseen: RefCell<Option<jobs::Unseen>>,
     notice: RefCell<Option<Notice>>,
     view: RefCell<Option<window::View>>,
     /// The size of the monitor that the window was on last.
@@ -246,6 +246,8 @@ pub struct App {
     monitors: RefCell<Vec<gio::FileMonitor>>,
     reload_pending: Cell<bool>,
     quitting: Cell<bool>,
+    /// The session ends, and nobody decided that a job has to stop.
+    is_shut_down: Cell<bool>,
     /// The page is brought in line as soon as the mouse is up.
     waits: Cell<bool>,
 }
@@ -261,6 +263,8 @@ enum Command {
     Status {
         is_new: bool,
     },
+    /// Waits for what the desktop asks for, see the service file in `data/`.
+    Service,
     Version,
     Help,
 }
@@ -276,6 +280,7 @@ impl Command {
             [] => Ok(Self::Open { as_panel, page: None }),
             ["status"] if !as_panel => Ok(Self::Status { is_new: false }),
             ["check"] if !as_panel => Ok(Self::Status { is_new: true }),
+            ["--gapplication-service"] if !as_panel => Ok(Self::Service),
             ["--version"] if !as_panel => Ok(Self::Version),
             ["--help" | "-h"] => Ok(Self::Help),
             [word] => match Page::named(word) {
@@ -302,7 +307,7 @@ pub fn run() -> ExitCode {
     // Here and not in the program that already runs, so that the answer reaches the right terminal.
     let words: Vec<String> = std::env::args().skip(1).collect();
     match Command::parse(&words) {
-        Ok(Command::Open { .. }) => {}
+        Ok(Command::Open { .. } | Command::Service) => {}
         Ok(Command::Status { is_new }) => {
             let settings = Settings::load().unwrap_or_default();
             let has_answer = !is_new || status::check(&settings);
@@ -332,6 +337,15 @@ pub fn run() -> ExitCode {
         app,
         move |application| {
             app.replace(Some(App::new(application)));
+        }
+    ));
+    application.connect_activate(glib::clone!(
+        #[strong]
+        app,
+        move |_| {
+            if let Some(app) = &*app.borrow() {
+                app.open(false, None);
+            }
         }
     ));
     application.connect_command_line(move |_, line| {
@@ -388,7 +402,7 @@ impl App {
             ways: RefCell::default(),
             job: RefCell::default(),
             finished: RefCell::default(),
-            again: RefCell::default(),
+            unseen: RefCell::default(),
             notice: RefCell::new(problem.map(|text| Notice { text, bad: true })),
             view: RefCell::default(),
             screen: Cell::default(),
@@ -401,6 +415,7 @@ impl App {
             monitors: RefCell::default(),
             reload_pending: Cell::new(false),
             quitting: Cell::new(false),
+            is_shut_down: Cell::new(false),
             waits: Cell::new(false),
         });
         if let Some(settings) = gtk::Settings::default() {
@@ -416,8 +431,20 @@ impl App {
         app.apply_style();
         app.watch_theme();
         app.quit_on_signals();
+        app.offer_actions();
+        app.look_back();
         app.load(true);
         app
+    }
+
+    /// What the desktop can ask for through D-Bus.
+    fn offer_actions(self: &Rc<Self>) {
+        let show = gio::SimpleAction::new("show-job", Some(glib::VariantTy::UINT32));
+        let app = Rc::clone(self);
+        show.connect_activate(move |_, number| {
+            app.show_job(number.and_then(glib::Variant::get).unwrap_or_default());
+        });
+        self.gtk.add_action(&show);
     }
 
     fn quit_on_signals(self: &Rc<Self>) {
@@ -426,7 +453,8 @@ impl App {
         std::thread::spawn(move || signals.forever().all(|signal| sender.send_blocking(signal).is_ok()));
         let app = Rc::clone(self);
         glib::spawn_future_local(async move {
-            while receiver.recv().await.is_ok() {
+            while let Ok(signal) = receiver.recv().await {
+                app.is_shut_down.set(signal == SIGTERM);
                 app.quit();
             }
         });
@@ -582,6 +610,8 @@ mod tests {
         assert_eq!(parse("panel"), open(true, None));
         assert_eq!(parse("panel updates"), open(true, Some(Page::Updates)));
         assert_eq!(parse("status"), Ok(Command::Status { is_new: false }));
+        // What the service file in `data/` says.
+        assert_eq!(parse("--gapplication-service"), Ok(Command::Service));
         for wrong in ["panel status", "updates storage", "elsewhere", "panel panel"] {
             assert!(parse(wrong).is_err(), "{wrong}");
         }

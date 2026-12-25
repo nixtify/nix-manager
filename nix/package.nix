@@ -39,9 +39,10 @@ rustPlatform.buildRustPackage {
   ];
   nativeCheckInputs = [ gitMinimal ];
 
-  # The one of the system comes first. This is for those who have none.
+  # What is there comes first. A desktop that starts the program for a notification may know none of these folders, and
+  # not everybody has Git.
   preFixup = ''
-    gappsWrapperArgs+=(--suffix PATH : ${lib.makeBinPath [ gitMinimal ]})
+    gappsWrapperArgs+=(--suffix PATH : /run/wrappers/bin:/run/current-system/sw/bin:${lib.makeBinPath [ gitMinimal ]})
   '';
 
   postInstall = ''
@@ -49,6 +50,9 @@ rustPlatform.buildRustPackage {
     install -Dm644 data/$id.desktop -t $out/share/applications
     install -Dm644 data/$id.svg -t $out/share/icons/hicolor/scalable/apps
     install -Dm644 data/$id.metainfo.xml -t $out/share/metainfo
+    mkdir -p $out/share/dbus-1/services
+    substitute data/$id.service.in $out/share/dbus-1/services/$id.service \
+      --subst-var-by program $out/bin/nix-manager
 
     # Noctalia finds it once it is linked into its folder of plugins.
     mkdir -p $out/share/noctalia/plugins

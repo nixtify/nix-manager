@@ -1,13 +1,19 @@
 //! What a job is doing right now, written by the job and read by the window.
 
 use std::{
+    borrow::Cow,
     collections::{HashMap, VecDeque},
     sync::{Arc, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+use serde::{Deserialize, Serialize, Serializer};
+
+use super::recorder::Log;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StepState {
+    #[default]
     Waiting,
     Active,
     Done,
@@ -16,18 +22,24 @@ pub enum StepState {
     Failed,
 }
 
-#[derive(Clone, Debug)]
+/// The parts that are not kept are only good while the step runs.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Step {
-    pub name: &'static str,
+    pub name: Cow<'static, str>,
+    #[serde(skip)]
     pub symbol: &'static str,
     pub state: StepState,
+    #[serde(skip)]
     started: Option<Instant>,
     pub took: Option<Duration>,
     /// What came out of it, in a few words.
     pub result: String,
     /// What it did, one line for each, the newest last.
+    #[serde(skip)]
     pub lines: Vec<Line>,
     /// How many lines there were so far, with those that are gone already.
+    #[serde(skip)]
     pub told: usize,
 }
 
@@ -69,15 +81,17 @@ impl Step {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ItemKind {
+    #[default]
     Download,
     Build,
     Delete,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ItemState {
+    #[default]
     Waiting,
     Active,
     Done,
@@ -85,7 +99,8 @@ pub enum ItemState {
 }
 
 /// One package that is downloaded, built or deleted. Each of them is a tile in the picture of the job.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Item {
     pub name: String,
     pub version: String,
@@ -94,10 +109,14 @@ pub struct Item {
     pub done: u64,
     pub size: u64,
     /// What a build is busy with, in words that people know.
+    #[serde(skip)]
     pub phase: &'static str,
     /// The last thing that a build said.
+    #[serde(skip)]
     pub said: String,
+    #[serde(skip)]
     pub since: Option<Instant>,
+    #[serde(skip)]
     pub ended: Option<Instant>,
 }
 
@@ -120,33 +139,53 @@ pub struct Event {
     pub is_bad: bool,
 }
 
-#[derive(Default)]
+/// The parts that are not kept are only good while the job runs.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct State {
     pub steps: Vec<Step>,
     /// What is happening, in one short sentence.
+    #[serde(skip)]
     pub now: String,
+    #[serde(serialize_with = "in_order")]
     pub items: Vec<Item>,
+    #[serde(skip)]
     places: HashMap<String, usize>,
+    #[serde(skip)]
     pub events: Vec<Event>,
     /// How far the current step is, for steps without tiles.
+    #[serde(skip)]
     pub fraction: Option<f64>,
     /// Bytes that came over the network, and how many there will be.
     pub received: u64,
     pub to_receive: u64,
     /// Bytes that all downloads have when they are unpacked.
     pub to_unpack: u64,
+    #[serde(skip)]
     speeds: VecDeque<(Instant, u64)>,
     /// Bytes per second over the last minutes, one number for each beat of `RATE`.
     pub rates: Vec<f64>,
     /// The highest of them.
     pub fastest: f64,
+    #[serde(skip)]
     rated: Option<(Instant, u64)>,
-    /// When the first and the last bytes arrived.
-    arrived: Option<(Instant, Instant)>,
+    /// When the first bytes arrived, and how long it took from there to the last ones.
+    #[serde(skip)]
+    arrived: Option<Instant>,
+    arriving: Duration,
     /// Files or packages that were looked at, and about how many there are.
+    #[serde(skip)]
     pub counted: (usize, usize),
     /// Whether "Stop" would be a bad idea.
+    #[serde(skip)]
     pub is_critical: bool,
+}
+
+/// The picture of a job grows in the order in which everything began. Later only the order says what that was.
+fn in_order<S: Serializer>(items: &[Item], to: S) -> Result<S::Ok, S::Error> {
+    let mut items: Vec<&Item> = items.iter().collect();
+    items.sort_by_key(|item| item.since.or(item.ended));
+    items.serialize(to)
 }
 
 /// How often the speed of downloads is written down.
@@ -156,36 +195,29 @@ const RATES: usize = 90;
 /// How many lines of one step are kept. More than that nobody sees.
 const LINES: usize = 60;
 
-/// Shared between the thread that works and the window that shows it.
+/// Shared between the thread that works, the window that shows it and the recorder that writes it down.
 #[derive(Clone, Default)]
-pub struct Live(Arc<Mutex<State>>);
+pub struct Live {
+    state: Arc<Mutex<State>>,
+    /// Takes everything that other programs say about the work.
+    pub log: Log,
+}
 
 impl Live {
     pub fn new(steps: &[(&'static str, &'static str)]) -> Self {
-        let steps = steps
-            .iter()
-            .map(|&(name, symbol)| Step {
-                name,
-                symbol,
-                state: StepState::Waiting,
-                started: None,
-                took: None,
-                result: String::new(),
-                lines: Vec::new(),
-                told: 0,
-            })
-            .collect();
-        Self(Arc::new(Mutex::new(State { steps, ..State::default() })))
+        let waiting = |&(name, symbol)| Step { name: Cow::Borrowed(name), symbol, ..Step::default() };
+        let state = State { steps: steps.iter().map(waiting).collect(), ..State::default() };
+        Self { log: Log::new(), ..Self::from(state) }
     }
 
     /// Whether both belong to the same job.
     pub fn is(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
+        Arc::ptr_eq(&self.state, &other.state)
     }
 
     pub fn lock(&self) -> MutexGuard<'_, State> {
         // A thread that failed in the middle leaves numbers behind that are at worst a little old.
-        self.0.lock().unwrap_or_else(|broken| broken.into_inner())
+        self.state.lock().unwrap_or_else(|broken| broken.into_inner())
     }
 
     /// Goes on to a step and ends the one before.
@@ -204,8 +236,11 @@ impl Live {
         state.fraction = None;
         state.counted = (0, 0);
         // Every step loads something of its own.
-        (state.received, state.rated, state.arrived) = (0, None, None);
+        (state.received, state.rated) = (0, None);
+        (state.arrived, state.arriving) = (None, Duration::ZERO);
         state.speeds.clear();
+        drop(state);
+        self.log.step(name);
     }
 
     /// Adds a line to what the current step has done.
@@ -256,7 +291,20 @@ impl Live {
     }
 }
 
+/// Something that was written down, to be shown once more.
+impl From<State> for Live {
+    fn from(state: State) -> Self {
+        Self { state: Arc::new(Mutex::new(state)), log: Log::default() }
+    }
+}
+
 impl State {
+    /// All that is left to show if only the name of the last step was written down.
+    pub fn in_step(name: &str) -> Self {
+        let step = Step { name: Cow::Owned(name.into()), state: StepState::Active, ..Step::default() };
+        Self { steps: vec![step], ..Self::default() }
+    }
+
     fn end_step(&mut self, end: StepState) {
         if let Some(step) = self.steps.iter_mut().find(|step| step.state == StepState::Active) {
             step.state = end;
@@ -278,22 +326,17 @@ impl State {
         self.steps.iter().find(|step| step.state == StepState::Active)
     }
 
+    /// The step that is being done, or the last one that was.
+    pub fn last_step(&self) -> Option<&Step> {
+        let is_begun = |step: &&Step| !matches!(step.state, StepState::Waiting | StepState::Skipped);
+        self.steps.iter().rev().find(is_begun)
+    }
+
     /// Adds a tile for something in the store, or finds the one that is there.
     pub fn item(&mut self, path: &str, kind: ItemKind) -> &mut Item {
         let place = *self.places.entry(path.to_string()).or_insert_with(|| {
             let (name, version) = super::store::split_name(path);
-            self.items.push(Item {
-                name: name.into(),
-                version: version.into(),
-                kind,
-                state: ItemState::Waiting,
-                done: 0,
-                size: 0,
-                phase: "",
-                said: String::new(),
-                since: None,
-                ended: None,
-            });
+            self.items.push(Item { name: name.into(), version: version.into(), kind, ..Item::default() });
             self.items.len() - 1
         });
         &mut self.items[place]
@@ -321,7 +364,7 @@ impl State {
     pub fn receive(&mut self, total: u64) {
         let now = Instant::now();
         if total > self.received {
-            self.arrived = Some((self.arrived.map_or(now, |(first, _)| first), now));
+            self.arriving = now - *self.arrived.get_or_insert(now);
         }
         self.received = total;
         if self.speeds.back().is_none_or(|(time, _)| now - *time > Duration::from_millis(250)) {
@@ -357,8 +400,7 @@ impl State {
 
     /// Bytes per second from the first to the last one that arrived.
     pub fn average(&self) -> Option<f64> {
-        let (first, last) = self.arrived?;
-        let seconds = (last - first).as_secs_f64();
+        let seconds = self.arriving.as_secs_f64();
         (seconds > 0.3).then(|| self.received as f64 / seconds)
     }
 

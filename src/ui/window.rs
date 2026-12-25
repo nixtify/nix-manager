@@ -10,7 +10,7 @@ use gtk::{Align, gdk, glib, prelude::*};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use super::{
-    App, Page, SIZE, look,
+    App, Notice, Page, SIZE, look,
     motion::{Spring, run},
     style::BODY,
     widgets::{
@@ -202,6 +202,7 @@ impl App {
             view.window.set_visible(true);
             view.window.present();
         }
+        self.is_seen_now();
     }
 
     /// Creates the window again, for everything that cannot change while it is open.
@@ -585,7 +586,9 @@ impl App {
         row.append(&stop);
         let app = Rc::clone(self);
         let dismiss = icon_button("close", "Hide this message", move || {
-            app.finished.replace(None);
+            if app.tells_of_failure() {
+                app.put_away();
+            }
             app.hush();
         });
         dismiss.set_valign(Align::Start);
@@ -594,6 +597,14 @@ impl App {
         let progress = gtk::ProgressBar::new();
         frame.append(&progress);
         Status { frame, text, progress, show, stop, dismiss }
+    }
+
+    /// Whether the line at the bottom is about a job that did not work, which is explained on another page.
+    fn tells_of_failure(&self) -> bool {
+        let (notice, finished) = (self.notice.borrow(), self.finished.borrow());
+        let is_about_it =
+            |notice: &Notice| finished.as_ref().is_some_and(|finished| finished.problem.title == notice.text);
+        self.page.get() != Page::Activity && notice.as_ref().is_some_and(is_about_it)
     }
 
     pub(super) fn update_status(&self) {
@@ -615,9 +626,7 @@ impl App {
         for widget in [status.progress.upcast_ref::<gtk::Widget>(), status.stop.upcast_ref()] {
             widget.set_visible(job.is_some());
         }
-        // What went wrong is explained on the other page.
-        let has_more = self.finished.borrow().is_some();
-        status.show.set_visible(job.is_some() || has_more);
+        status.show.set_visible(job.is_some() || self.tells_of_failure());
         status.dismiss.set_visible(job.is_none());
         let is_bad = job.is_none() && notice.as_ref().is_some_and(|notice| notice.bad);
         if is_bad {
@@ -679,6 +688,11 @@ impl App {
         if let Some(view) = self.view.take() {
             view.leave();
         }
+    }
+
+    /// Whether there is a window, even if it makes room for another one at the moment.
+    pub(super) fn has_window(&self) -> bool {
+        self.view.borrow().is_some()
     }
 
     /// Whether there is anything to look at, focused or not.

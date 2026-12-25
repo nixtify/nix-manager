@@ -130,7 +130,7 @@ fn model(field: impl Fn(&str) -> String) -> Option<String> {
 }
 
 /// The line about somebody in the list of accounts. Without a name, the number of the user has to do.
-fn account<'a>(accounts: &'a str, name: &str, id: u32) -> Vec<&'a str> {
+pub(super) fn account<'a>(accounts: &'a str, name: &str, id: u32) -> Vec<&'a str> {
     let is_wanted = |parts: &Vec<&str>| {
         if name.is_empty() { parts.get(2) == Some(&&*id.to_string()) } else { parts.first() == Some(&name) }
     };
