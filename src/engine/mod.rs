@@ -15,6 +15,7 @@ pub mod prepare;
 pub mod preview;
 pub mod profiles;
 pub mod pull;
+pub mod redact;
 pub mod root;
 pub mod run;
 pub mod splash;
