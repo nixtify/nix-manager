@@ -18,7 +18,10 @@
   "bar": {
     "updates": "Updates",
     "none": "None",
+    "unknown": "Nothing known",
     "more": "{count} more",
+    "silent": "No answer from",
+    "failed": "Did not work",
     "packages": "Packages",
     "checked": "Last check",
     "system": "System",
@@ -41,7 +44,7 @@
     },
     "hide_when_current": {
       "label": "Hide without updates",
-      "description": "The widget also stays when a new system is ready or a restart is needed."
+      "description": "The widget also stays when a new system is ready, a restart is needed or something did not work."
     }
   }
 }

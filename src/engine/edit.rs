@@ -53,18 +53,28 @@ impl Edit {
         Ok(Some(edit))
     }
 
-    /// Puts the old texts back, except in files that somebody has changed since.
-    pub fn undo(&self) -> Result<()> {
+    /// Puts the old texts back. The answer names the files that stay as they are, because somebody has changed them since.
+    pub fn undo(&self) -> Result<Vec<String>> {
         self.undo_with(&note())
     }
 
-    fn undo_with(&self, note: &Path) -> Result<()> {
-        let is_ours = |file: &&Rewrite| fs::read_to_string(&file.path).is_ok_and(|text| text == file.after);
-        let results: Vec<Result<()>> =
-            self.0.iter().filter(is_ours).map(|file| write(&file.path, &file.before)).collect();
+    fn undo_with(&self, note: &Path) -> Result<Vec<String>> {
+        let (mut others, mut result) = (Vec::new(), Ok(()));
+        for file in &self.0 {
+            match fs::read_to_string(&file.path) {
+                Ok(text) if text == file.after => {
+                    let written = write(&file.path, &file.before);
+                    // One that does not work does not keep the others from it.
+                    result = result.and(written);
+                }
+                Ok(text) if text == file.before => {}
+                _ => others.push(paths::display(&file.path)),
+            }
+        }
         // The note stays if one of them did not work, so that the next start tries it again.
-        results.into_iter().collect::<Result<()>>()?;
-        forget(note)
+        result?;
+        forget(note)?;
+        Ok(others)
     }
 
     /// Makes the change once more, unless somebody has changed one of the files since.
@@ -132,7 +142,7 @@ mod tests {
         assert_eq!(texts(&files), ["new", "new"]);
         // Nothing but the note is left of the program that made the change.
         let left: Edit = place::recall(&note).unwrap();
-        left.undo_with(&note).unwrap();
+        assert!(left.undo_with(&note).unwrap().is_empty());
         assert_eq!(texts(&files), ["old", "old"]);
         assert_eq!(fs::metadata(&files[0].path).unwrap().permissions().mode() & 0o777, 0o600);
         assert!(!note.exists());
@@ -144,7 +154,7 @@ mod tests {
         let (note, folder, files) = start("since");
         let edit = Edit::make_with(&note, files.clone()).unwrap().unwrap();
         fs::write(&files[0].path, "mine").unwrap();
-        edit.undo_with(&note).unwrap();
+        assert_eq!(edit.undo_with(&note).unwrap(), [paths::display(&files[0].path)]);
         assert_eq!(texts(&files), ["mine", "old"]);
         fs::remove_dir_all(folder).unwrap();
     }

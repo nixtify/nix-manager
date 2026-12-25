@@ -343,6 +343,7 @@ mod tests {
     use super::*;
     use crate::{
         engine::{
+            changed::Changed,
             history::{End, History, Subject, Task},
             recorder::{Ending, Recorder},
         },
@@ -455,8 +456,14 @@ mod tests {
         assert_eq!(github.is_private(&server), Some(true));
 
         live.finish(true);
-        let ending =
-            Ending { end: End::Worked, text: String::new(), is_bad: false, problem: None, is_seen: true };
+        let ending = Ending {
+            end: End::Worked,
+            text: String::new(),
+            is_bad: false,
+            problem: None,
+            changed: Changed::Nothing,
+            is_seen: true,
+        };
         recorder.end(ending).recv_blocking().unwrap();
         for file in fs::read_dir(folder.0.join("history/1")).unwrap() {
             let text = fs::read_to_string(file.unwrap().path()).unwrap();
