@@ -11,7 +11,7 @@ use super::{
     device::{Caption, Captions, Device, Figure},
     picture::Picture,
     record::{Course, Record},
-    words::{degrees, percent, waiting},
+    words::{NONE, degrees, percent, waiting},
 };
 use crate::{
     engine::{
@@ -33,7 +33,7 @@ type Fact = (String, String, bool);
 /// What makes disks and networks different here.
 struct Kind {
     title: &'static str,
-    what: &'static str,
+    more: &'static str,
     ways: [&'static str; 2],
     /// Less than this in a second is only what every computer does all the time.
     idle: f64,
@@ -45,7 +45,7 @@ struct Kind {
 
 const DISKS: Kind = Kind {
     title: "disk",
-    what: "the disks",
+    more: "Show more about the disks (5)",
     ways: ["read", "write"],
     idle: 3e6,
     most: DISK,
@@ -55,7 +55,7 @@ const DISKS: Kind = Kind {
 
 const NETWORK: Kind = Kind {
     title: "net",
-    what: "the network",
+    more: "Show more about the network (6)",
     ways: ["down", "up"],
     idle: 5e5,
     most: 3.1e8,
@@ -65,11 +65,11 @@ const NETWORK: Kind = Kind {
 
 impl Kind {
     /// Both directions together, in the line of the title.
-    fn figure(&self, record: &Record) -> Figure {
+    fn figure(&self, record: &Record, is_large: bool) -> Figure {
         let [one, other] = (self.courses)(record);
         let (now, is_quiet) = match one.now().zip(other.now()) {
             None => ("…".into(), true),
-            Some((one, other)) if one + other < self.idle => ("idle".into(), true),
+            Some((one, other)) if one + other < self.idle && !is_large => ("idle".into(), true),
             Some((one, other)) => (rate(one + other), false),
         };
         Figure { now, is_quiet, ..Figure::default() }
@@ -101,7 +101,7 @@ impl Traffic {
     }
 
     fn new(kind: Kind, turn: impl Fn() + Clone + 'static) -> Self {
-        let device = Device::new(kind.title, kind.what, turn);
+        let device = Device::new(kind.title, kind.more, turn);
         let (rows, courses, more) = (column(0.0), column(8.0), Captions::new());
         rows.set_vexpand(true);
         rows.set_valign(gtk::Align::Center);
@@ -138,7 +138,7 @@ impl Traffic {
 
     pub fn show(&self, record: &Record) {
         let Some(moment) = &record.moment else { return };
-        let figure = self.kind.figure(record);
+        let figure = self.kind.figure(record, self.device.is_large());
         let is_idle = figure.is_quiet;
         self.device.set(figure);
         for ((way, name), course) in self.ways.iter().zip(self.kind.ways).zip((self.kind.courses)(record)) {
@@ -154,7 +154,8 @@ impl Traffic {
             if way.meter.set(part, 0.75) {
                 way.meter.refresh();
             }
-            set_text(&way.number, &if is_idle { String::new() } else { rate(now) });
+            let is_idle = is_idle || now < 1e3;
+            set_text(&way.number, &if is_idle { NONE.into() } else { rate(now) });
             set_class(&way.row, "idle", is_idle);
         }
         if self.device.is_large() {
@@ -172,18 +173,17 @@ pub struct Strip {
 impl Strip {
     pub fn new(turns: [impl Fn() + 'static; 2]) -> Self {
         let widget = line(style::GAP);
-        widget.add_css_class("strip");
+        widget.add_css_class("devices");
         widget.set_homogeneous(true);
         let mut turns = turns.into_iter();
         let cells = [DISKS, NETWORK].map(|kind| {
             let (inside, name, now) =
                 (line(8.0), label(kind.title, &["section"]), label("", &["figure-now"]));
-            name.set_hexpand(true);
             now.set_ellipsize(gtk::pango::EllipsizeMode::None);
             inside.append(&name);
             inside.append(&now);
             let button = gtk::Button::builder().child(&inside).build();
-            describe(&button, &format!("Show more about {}", kind.what));
+            describe(&button, kind.more);
             if let Some(turn) = turns.next() {
                 button.connect_clicked(move |_| turn());
             }
@@ -195,7 +195,7 @@ impl Strip {
 
     pub fn show(&self, record: &Record) {
         for (kind, _, now) in &self.cells {
-            let figure = kind.figure(record);
+            let figure = kind.figure(record, false);
             set_text(now, &figure.now);
             set_class(now, "idle", figure.is_quiet);
         }
@@ -209,36 +209,34 @@ impl Strip {
     }
 }
 
-fn join(words: impl IntoIterator<Item = Option<String>>) -> String {
-    words.into_iter().flatten().filter(|word| !word.is_empty()).collect::<Vec<_>>().join(", ")
+/// What something is and how it does, and below that how much went through it.
+fn both(name: &str, words: impl IntoIterator<Item = Option<String>>, total: String) -> [Fact; 2] {
+    let words = words.into_iter().flatten().filter(|word| !word.is_empty()).collect::<Vec<_>>().join(", ");
+    [(name.into(), words, false), ("since the computer started".into(), total, false)]
 }
 
 fn disks(moment: &Moment) -> Vec<Fact> {
     let all = moment.disks.iter().zip(&moment.about.disks).enumerate();
-    let row = |(at, (disk, about)): (usize, (&Disk, &AboutDisk))| {
+    let rows = |(at, (disk, about)): (usize, (&Disk, &AboutDisk))| {
         let heat = moment.disk_heat.get(at).copied().flatten().map(degrees);
-        let work = Some(format!("busy {}", percent(disk.busy)));
-        let total =
-            Some(format!("{} read, {} written since the start", size(disk.total.0), size(disk.total.1)));
         let name = if about.model.is_empty() { &disk.name } else { &about.model };
-        (name.clone(), join([work, heat, total]), false)
+        let total = format!("{} read, {} written", size(disk.total.0), size(disk.total.1));
+        both(name, [Some(format!("{} busy", percent(disk.busy))), heat], total)
     };
-    all.map(row).chain(waiting(moment.pressure.disks)).collect()
+    all.flat_map(rows).chain(waiting(moment.pressure.disks)).collect()
 }
 
 fn networks(moment: &Moment) -> Vec<Fact> {
-    let row = |(one, about): (&Network, &AboutNetwork)| {
+    let mut all: Vec<(&Network, &AboutNetwork)> =
+        moment.networks.iter().zip(&moment.about.networks).collect();
+    // The one that is in use comes first.
+    all.sort_by_key(|(one, _)| Some(&one.name) != moment.main_network.as_ref());
+    let rows = |(one, about): (&Network, &AboutNetwork)| {
         let speed = about.speed.map(|bits| format!("{} Gb/s", bits / 1e9));
         let kind = if about.is_wireless { Some("wireless".to_string()) } else { speed };
-        let total = Some(format!("{} down, {} up since the start", size(one.total.0), size(one.total.1)));
         let bad = one.lost + one.broken;
         let lost = (bad > 0).then(|| format!("{} lost", count(bad as usize, "packet")));
-        (one.name.clone(), join([kind, total, lost]), false)
+        both(&one.name, [kind, lost], format!("{} down, {} up", size(one.total.0), size(one.total.1)))
     };
-    let mut rows: Vec<Fact> = moment.networks.iter().zip(&moment.about.networks).map(row).collect();
-    // The one that is in use comes first.
-    if let Some(at) = rows.iter().position(|row| Some(&row.0) == moment.main_network.as_ref()) {
-        rows[..=at].rotate_right(1);
-    }
-    rows
+    all.into_iter().flat_map(rows).collect()
 }

@@ -5,7 +5,7 @@ use std::{
     ptr,
 };
 
-use super::gpu::{Details, Fan, Held, Limits, Load};
+use super::gpu::{Details, Fan, Limits, Load};
 
 pub struct Library {
     handle: *mut c_void,
@@ -126,7 +126,9 @@ impl Library {
             power: number(c"nvmlDeviceGetPowerUsage").map(|milli| milli / 1000.0),
             power_limit: number(c"nvmlDeviceGetEnforcedPowerLimit").map(|milli| milli / 1000.0),
             fan: number(c"nvmlDeviceGetFanSpeed").map(|percent| Fan::Part(percent / 100.0)),
-            held: self.ask::<c_ulonglong>(c"nvmlDeviceGetCurrentClocksThrottleReasons").map(held),
+            is_slowed: self
+                .ask::<c_ulonglong>(c"nvmlDeviceGetCurrentClocksThrottleReasons")
+                .is_some_and(is_slowed),
             ..Details::default()
         }
     }
@@ -141,11 +143,9 @@ impl Library {
     }
 }
 
-/// The other reasons are choices, such as a fixed speed, or that there is nothing to do.
-fn held(reasons: u64) -> Held {
-    let is = |bits: u64| reasons & bits != 0;
-    // Slowed down by the hardware can have both reasons. If it was the heat, that has a bit of its own as well.
-    Held { by_power: is(0x04 | 0x80 | 0x200), by_heat: is(0x20 | 0x40), by_current: false }
+/// Two of the reasons to be slow are heat. The others are power, and choices such as a fixed speed.
+fn is_slowed(reasons: u64) -> bool {
+    reasons & (0x20 | 0x40) != 0
 }
 
 impl Drop for Library {
@@ -165,9 +165,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reasons_to_be_slow() {
-        assert_eq!(held(0x01), Held::default());
-        assert_eq!(held(0x04), Held { by_power: true, ..Held::default() });
-        assert_eq!(held(0x08 | 0x40), Held { by_heat: true, ..Held::default() });
+    fn only_heat_is_a_bad_reason_to_be_slow() {
+        assert_eq!([0x01, 0x04, 0x08 | 0x40].map(is_slowed), [false, false, true]);
     }
 }

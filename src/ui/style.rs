@@ -329,7 +329,11 @@ pane.console canvas, pane.console .number, pane.console .figure-now, pane.consol
 .captioned.low {{ min-height: {low_row}; }}
 button.small.icon {{ min-width: {row}; padding: 0; }}
 button.grow, .heads button {{ background: transparent; border-color: transparent; color: {variant}; }}
-button.grow {{ opacity: 0.6; }}
+button.grow {{ opacity: 0.6; margin: 0 -{space_s} 0 -{space_xs}; }}
+.devices button {{ background: transparent; border-color: transparent; padding: 0 {space_s}; min-height: {row}; }}
+.devices button:hover {{ background: {hover}; color: {on_hover}; }}
+.devices button:hover label {{ color: inherit; }}
+pane.large > .card {{ border-color: {variant}; }}
 button.grow:hover, .heads button:hover {{ background: {hover}; color: {on_hover}; opacity: 1; }}
 button.grow:focus-visible {{ opacity: 1; }}
 .heads {{ padding: 0 {space_s} {space_xs}; }}

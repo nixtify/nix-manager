@@ -24,7 +24,7 @@ use std::{
     rc::{Rc, Weak},
 };
 
-use gtk::{gdk, glib, prelude::*};
+use gtk::{gdk, prelude::*};
 
 use super::{
     App,
@@ -144,22 +144,11 @@ impl Performance {
     fn build(&self) {
         self.panes.set_head(&self.head.widget);
         for (letter, device) in self.devices() {
-            self.panes.put(letter, "", &device.pane);
+            self.panes.put_only(letter, &device.pane);
         }
-        self.panes.put_row(plans::STRIP, &self.strip.widget);
+        self.panes.put_only(plans::STRIP, &self.strip.widget);
         self.panes.put(plans::PROCESSES, "Processes", &self.processes.pane);
         self.panes.put(plans::PROGRAM, "Program", &self.program.pane);
-        let keys = gtk::EventControllerKey::new();
-        let me = self.me.clone();
-        keys.connect_key_pressed(move |_, key, _, modifiers| {
-            let is_plain =
-                !modifiers.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK);
-            match me.upgrade().filter(|_| is_plain) {
-                Some(page) if page.press(key) => glib::Propagation::Stop,
-                _ => glib::Propagation::Proceed,
-            }
-        });
-        self.panes.widget().add_controller(keys);
         let me = self.me.clone();
         self.processes.when_changed(move || {
             if let Some(page) = me.upgrade() {
@@ -232,30 +221,6 @@ impl Performance {
             }
             Act::Grow => self.grow(plans::PROCESSES),
         }
-    }
-
-    /// The keys of the page, while nothing on it wants letters for itself.
-    fn press(&self, key: gdk::Key) -> bool {
-        let choice = self.choice();
-        if let Some(is_open) = turns(key).filter(|_| self.processes.has_keyboard()) {
-            let Some(key) = choice.chosen else { return false };
-            if choice.wish.open.contains(&key) != is_open {
-                self.act(Act::Turn(key));
-            }
-            return true;
-        }
-        let number = key.to_unicode().and_then(|key| key.to_digit(10)).map(|number| number as usize);
-        match key {
-            gdk::Key::t | gdk::Key::Delete => self.ask_to_end(),
-            gdk::Key::k => self.endings().force(),
-            _ => {
-                let Some(letter) = number.and_then(|number| plans::LARGE.get(number.checked_sub(1)?)) else {
-                    return false;
-                };
-                self.grow(*letter);
-            }
-        }
-        true
     }
 
     fn ask_to_end(&self) {
@@ -386,20 +351,21 @@ impl Living for Performance {
         let detail = format!("{}. Open them again to get the new one.", old.join(", "));
         let bar = match old.len() {
             0 => Bar::new("Every program is current", "All of them run the version that the system has"),
-            1 => Bar::new("1 program runs an old version", detail),
-            all => Bar::new(format!("{} run an old version", count(all, "program")), detail),
+            1 => Bar::new("1 program is outdated", detail),
+            all => Bar::new(format!("{} are outdated", count(all, "program")), detail),
         };
         if old.is_empty() && !is_only_old {
             return bar.action(hold);
         }
         let me = self.me.clone();
-        let show = Action::new("", if is_only_old { "Show all" } else { "Show old ones" }, move || {
+        let words = if is_only_old { ["Show all"; 2] } else { ["Show old ones", "Show old"] };
+        let show = Action::new("", words[0], move || {
             if let Some(page) = me.upgrade() {
                 page.choose(|choice| choice.wish.is_only_old = !is_only_old);
                 page.processes.start();
             }
         });
-        bar.action(hold).action(show)
+        bar.action(hold).action(show.short(words[1]))
     }
 
     fn shown(&self, is_shown: bool) {
@@ -423,6 +389,29 @@ impl Living for Performance {
             }
             app.changed_on(&[Page::Performance], What::CHOICE);
         });
+    }
+
+    fn press(&self, key: gdk::Key) -> bool {
+        let choice = self.choice();
+        if let Some(is_open) = turns(key).filter(|_| self.processes.has_keyboard()) {
+            let Some(key) = choice.chosen else { return false };
+            if choice.wish.open.contains(&key) != is_open {
+                self.act(Act::Turn(key));
+            }
+            return true;
+        }
+        let number = key.to_unicode().and_then(|key| key.to_digit(10)).map(|number| number as usize);
+        match key {
+            gdk::Key::t | gdk::Key::Delete => self.ask_to_end(),
+            gdk::Key::k => self.endings().force(),
+            _ => {
+                let Some(letter) = number.and_then(|number| plans::LARGE.get(number.checked_sub(1)?)) else {
+                    return false;
+                };
+                self.grow(*letter);
+            }
+        }
+        true
     }
 
     fn back(&self) -> bool {
@@ -468,7 +457,7 @@ impl Performance {
             Action::new("play", "Go on", turn).hint("Show what happens right now")
         } else {
             let hint = "The numbers on this page stand still. Your programs go on";
-            Action::new("pause", "Pause view", turn).hint(hint).quiet()
+            Action::new("pause", "Pause view", turn).short("Pause").hint(hint).quiet()
         }
     }
 

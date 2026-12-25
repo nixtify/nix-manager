@@ -6,7 +6,7 @@ use std::rc::Rc;
 use gtk::prelude::*;
 
 use super::{
-    blocks::{Cells, Full},
+    blocks::{Cells, FULL, Full},
     columns::{Columns, Scale},
     device::{Caption, Captions, Device, Figure},
     picture::Picture,
@@ -20,7 +20,7 @@ use crate::{
         performance::Graphics,
     },
     ui::{
-        widgets::{column, line, paragraph, set_text},
+        widgets::{column, line, paragraph, px, set_text},
         words::{memory, memory_of, thousands},
     },
 };
@@ -39,7 +39,7 @@ pub struct Card {
 
 impl Card {
     pub fn new(turn: impl Fn() + Clone + 'static) -> Self {
-        let device = Device::new("gpu", "the graphics card", turn);
+        let device = Device::new("gpu", "Show more about the graphics card (2)", turn);
         let course = device.picture(Columns::new(|palette| palette.primary, true), 40.0);
         course.area.set_vexpand(true);
         let whole = column(8.0);
@@ -135,13 +135,15 @@ fn facts(now: &Graphics) -> Vec<(String, String, bool)> {
     let details = &now.details;
     let video =
         details.video.filter(|video| *video > 0.005).map(|video| ("video".into(), percent(video), false));
-    let is_slowed = details.held.is_some_and(|held| held.by_heat);
-    video.into_iter().chain(is_slowed.then(|| ("slowed down by".into(), "heat".into(), true))).collect()
+    video
+        .into_iter()
+        .chain(details.is_slowed.then(|| ("slowed down by".into(), "heat".into(), true)))
+        .collect()
 }
 
-/// "2,386 MHz, fan at 1,406 rpm, up to 263 W, PCIe 4 with 16 lanes"
+/// "2,386 of 2,565 MHz, fan at 1,406 rpm, PCIe 4 with 16 lanes"
 fn sentence(now: &Graphics, about: &About) -> String {
-    let Details { clock, fan, power_limit, link, slept, worked, .. } = &now.details;
+    let Details { clock, fan, link, slept, worked, .. } = &now.details;
     if now.load.is_some_and(|load| load.sleeps) {
         let share = slept.zip(*worked).map(|(slept, worked)| {
             let part = slept.as_secs_f64() / (slept + worked).as_secs_f64().max(1.0);
@@ -161,7 +163,6 @@ fn sentence(now: &Graphics, about: &About) -> String {
     let facts = [
         clock,
         fan,
-        power_limit.map(|limit| format!("up to {}", watts(limit))),
         link.map(|link| format!("PCIe {} with {} lanes", link.generation, link.lanes)),
         now.load.is_none().then(|| "only your own programs can be measured".into()),
     ];
@@ -178,7 +179,7 @@ pub struct Video {
 
 impl Video {
     pub fn new(turn: impl Fn() + Clone + 'static) -> Self {
-        let device = Device::new("vram", "the memory of the graphics card", turn);
+        let device = Device::new("vram", "Show more about the memory of the graphics card (3)", turn);
         let cells = device.picture(Cells::default(), 12.0);
         let course = device.picture(Columns::new(|palette| palette.primary, true), 60.0);
         let about = paragraph("", &["quiet"]);
@@ -251,6 +252,14 @@ pub fn memory_box(
     cells.area.set_vexpand(true);
     whole.append(&course.area);
     whole.append(&cells.area);
+    // Its blocks need no more room than for all their rows, and the course takes the rest.
+    let area = cells.area.downgrade();
+    course.area.connect_visible_notify(move |course| {
+        if let Some(area) = area.upgrade() {
+            area.set_vexpand(!course.get_visible());
+            area.set_height_request(if course.get_visible() { px(FULL) } else { -1 });
+        }
+    });
     device.add(&course.area, true);
     for part in more.iter().copied().chain([about.upcast_ref()]) {
         whole.append(part);
@@ -264,7 +273,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::engine::gpu::{Held, Limits, Link, Load, Vendor};
+    use crate::engine::gpu::{Limits, Link, Load, Vendor};
 
     fn card(sleeps: bool) -> Graphics {
         let load = Load { busy: 0.93, memory: (8 << 30, 16 << 30), temperature: Some(61.0), sleeps };
@@ -281,12 +290,8 @@ mod tests {
         let mut now = card(false);
         now.details.clock = Some(2.386e9);
         now.details.fan = Some(Fan::Turns(1406.0));
-        now.details.power_limit = Some(263.0);
         now.details.link = Some(Link { generation: 4, lanes: 16 });
-        assert_eq!(
-            sentence(&now, &about()),
-            "2,386 MHz, fan at 1,406 rpm, up to 263 W, PCIe 4 with 16 lanes"
-        );
+        assert_eq!(sentence(&now, &about()), "2,386 MHz, fan at 1,406 rpm, PCIe 4 with 16 lanes");
         let known = About { limits: Limits { clock: Some(2.565e9), ..Limits::default() }, ..about() };
         assert!(sentence(&now, &known).starts_with("2,386 of 2,565 MHz, "));
         assert_eq!(sentence(&card(false), &about()), "");
@@ -306,9 +311,8 @@ mod tests {
     #[test]
     fn only_heat_is_worth_a_warning() {
         let mut now = card(false);
-        now.details.held = Some(Held { by_power: true, by_current: false, by_heat: false });
         assert_eq!(facts(&now), []);
-        now.details.held = Some(Held { by_power: true, by_current: false, by_heat: true });
+        now.details.is_slowed = true;
         assert_eq!(facts(&now), [("slowed down by".to_string(), "heat".to_string(), true)]);
         // Being busy is what it is there for.
         assert!(!figure(&now, &about(), Some(1.0)).heat.unwrap().1);

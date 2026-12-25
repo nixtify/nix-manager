@@ -15,7 +15,7 @@ use crate::ui::{
 };
 
 /// Below this width, only the shortest words fit beside the title.
-const TIGHT: f32 = 230.0;
+const TIGHT: f32 = 220.0;
 
 /// What stands in the line of the title.
 #[derive(Clone, Default, PartialEq)]
@@ -66,8 +66,8 @@ pub struct Device {
 }
 
 impl Device {
-    /// `name` is the title, and `what` the device in a sentence. `turn` runs when somebody wants it larger, or small again.
-    pub fn new(name: &str, what: &str, turn: impl Fn() + Clone + 'static) -> Rc<Self> {
+    /// `name` is the title, and `more` says what a click shows. `turn` runs when somebody wants it larger, or small again.
+    pub fn new(name: &str, more: &str, turn: impl Fn() + Clone + 'static) -> Rc<Self> {
         let pane = Pane::new(name);
         pane.add_css_class("device");
         pane.set_cursor_from_name(Some("pointer"));
@@ -76,7 +76,7 @@ impl Device {
             text.set_ellipsize(gtk::pango::EllipsizeMode::None);
             aside.append(text);
         }
-        let grow = Grow::new(format!("Show more about {what}"), turn.clone());
+        let grow = Grow::new(more.into(), turn.clone());
         aside.append(&grow.button);
         pane.set_aside(&aside);
         let click = gtk::GestureClick::new();

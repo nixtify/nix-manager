@@ -40,6 +40,7 @@ impl App {
                         None => return glib::Propagation::Proceed,
                     }
                 }
+                _ if !modifiers.contains(gdk::ModifierType::ALT_MASK) && app.press(key) => {}
                 _ => return glib::Propagation::Proceed,
             }
             glib::Propagation::Stop

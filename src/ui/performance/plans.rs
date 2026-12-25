@@ -123,7 +123,7 @@ const GAP: f64 = style::GAP as f64;
 /// Everything below each other, where there is no room for two columns. What a program is doing is a tab beside the list.
 fn below(large: Option<char>, has_graphics: bool) -> Stack {
     /// How tall a small device is.
-    const ROW: f64 = 95.0;
+    const ROW: f64 = 110.0;
     let line = |letters: &[char], tall: f64| -> (String, f64) {
         (letters.iter().flat_map(|letter| std::iter::repeat_n(*letter, 6 / letters.len())).collect(), tall)
     };

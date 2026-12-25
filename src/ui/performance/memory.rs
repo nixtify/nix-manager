@@ -32,7 +32,7 @@ pub struct Memory {
 
 impl Memory {
     pub fn new(turn: impl Fn() + Clone + 'static) -> Self {
-        let device = Device::new("ram", "the memory", turn);
+        let device = Device::new("ram", "Show more about the memory (4)", turn);
         let cells = device.picture(Cells::default(), 12.0);
         let course = device.picture(Columns::new(|palette| palette.primary, true), 60.0);
         let (more, about) = (Captions::new(), paragraph("", &["quiet"]));

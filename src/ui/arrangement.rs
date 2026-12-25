@@ -85,9 +85,9 @@ impl Arrangement {
         self.tabs.add(letter, name, pane);
     }
 
-    /// Something flat without a frame, which is never a tab.
-    pub fn put_row(&self, letter: char, row: &impl IsA<gtk::Widget>) {
-        self.mosaic.put(letter, row);
+    /// The same for something that is never a tab. Where a map has no place for it, it is not there.
+    pub fn put_only(&self, letter: char, part: &impl IsA<gtk::Widget>) {
+        self.mosaic.put(letter, part);
     }
 }
 

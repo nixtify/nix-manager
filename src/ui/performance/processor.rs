@@ -68,7 +68,7 @@ impl Halves {
 
 impl Processor {
     pub fn new(turn: impl Fn() + Clone + 'static) -> Self {
-        let device = Device::new("cpu", "the processor", turn);
+        let device = Device::new("cpu", "Show more about the processor (1)", turn);
         let course = device.picture(Columns::new(|palette| palette.primary, true), 60.0);
         let threads = device.picture(Threads::default(), 60.0);
         let roll = device.picture(Roll::default(), 60.0);
@@ -139,7 +139,7 @@ impl Processor {
             self.warmth.refresh();
         }
         let load = moment.load.map(|[one, five, fifteen]| {
-            ("load in 1, 5 and 15 min".to_string(), format!("{one:.2}  {five:.2}  {fifteen:.2}"), false)
+            ("load".to_string(), format!("{one:.2}  {five:.2}  {fifteen:.2}"), false)
         });
         self.more.set(&load.into_iter().chain(words::waiting(moment.pressure.processor)).collect::<Vec<_>>());
         crate::ui::widgets::set_text(&self.about, &sentence(about));
@@ -175,7 +175,7 @@ fn sets(moment: &Moment, record: &Record, hot: f64) -> Vec<Set> {
     sets
 }
 
-/// "12 cores, 24 threads, 4.7 to 5.6 GHz, 64 MB cache, amd-pstate-epp"
+/// "12 cores, 24 threads, 4.7 to 5.6 GHz, 64 MB cache"
 fn sentence(about: &About) -> String {
     let count = crate::ui::words::count;
     let (cores, threads) = (about.layout.cores().count(), about.layout.threads());
@@ -189,7 +189,6 @@ fn sentence(about: &About) -> String {
         (threads > cores).then(|| count(threads, "thread")),
         speed,
         (cache > 0).then(|| format!("{} MB cache", cache >> 20)),
-        about.driver.clone(),
     ];
     facts.into_iter().flatten().collect::<Vec<_>>().join(", ")
 }
@@ -207,10 +206,9 @@ mod tests {
             layout: Layout { parts: vec![part.clone(), part] },
             base: Some(4.7e9),
             highest: Some(5.6e9),
-            driver: Some("amd-pstate-epp".into()),
             ..About::default()
         };
-        assert_eq!(sentence(&about), "12 cores, 4.7 to 5.6 GHz, 64 MB cache, amd-pstate-epp");
+        assert_eq!(sentence(&about), "12 cores, 4.7 to 5.6 GHz, 64 MB cache");
     }
 
     #[test]

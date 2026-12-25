@@ -8,6 +8,10 @@ use crate::ui::words;
 /// How wide and tall a block is with its gap, and the gaps.
 const BLOCK: ((f32, f32), (f32, f32)) = ((11.0, 16.0), (3.0, 4.0));
 const ROWS: usize = 6;
+/// How tall all of its rows are.
+pub const FULL: f32 = ROWS as f32 * BLOCK.0.1;
+/// Fewer blocks than this say nothing.
+const FEW: usize = 3;
 
 /// How full a memory is.
 #[derive(Clone, Default, PartialEq)]
@@ -176,6 +180,9 @@ impl Drawing for Meter {
             Some(count) => Steps::shared((0.0, brush.width), count),
             None => Steps::fitting((0.0, brush.width), whole(wide), whole(gap)),
         };
+        if steps.count < FEW {
+            return;
+        }
         for at in 0..steps.count {
             let (x, wide) = steps.part(at);
             let filled = (part * steps.count as f64 - at as f64).clamp(0.0, 1.0);

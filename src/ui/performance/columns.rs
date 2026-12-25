@@ -10,9 +10,16 @@ use super::{
 use crate::ui::words;
 
 /// With less room than this, numbers beside the lines would take it all. Then there are only the lines.
-const LABELED: (f32, f32) = (200.0, 56.0);
+const LABELED: f32 = 200.0;
+/// How wide a letter of a number is, and how many of them all numbers have room for, so that graphs below each other
+/// begin at the same place.
+const LETTERS: (f32, usize) = (8.5, 6);
+/// Where the lines are, in parts of the height.
+const MARKS: [f64; 2] = [1.0, 0.5];
 /// In less height than this, there is only the upper line.
 const HALVED: f32 = 90.0;
+/// In less height than this, there are no words below.
+const FOOT: f32 = 70.0;
 
 /// How the columns are to be read.
 #[derive(Clone)]
@@ -39,7 +46,7 @@ struct Shown {
 pub struct Columns {
     shown: RefCell<Shown>,
     color: Paint,
-    /// Whether there is a line of words below, about how far back it goes.
+    /// Whether it says how far back it goes, in a line of words below. Without much height, there is none.
     has_foot: bool,
 }
 
@@ -55,8 +62,12 @@ impl Columns {
 }
 
 /// Where the columns begin, right of the numbers.
-fn left(width: f64) -> f64 {
-    if width < whole(LABELED.0) { 0.0 } else { whole(LABELED.1) }
+fn left(width: f64, scale: &Scale) -> f64 {
+    if width < whole(LABELED) {
+        return 0.0;
+    }
+    let longest = MARKS.map(|mark| (scale.words)(mark * scale.top).chars().count());
+    whole(longest.into_iter().fold(LETTERS.1, usize::max) as f32 * LETTERS.0 + 8.0)
 }
 
 /// Where the ground is, if there is a line of words below it.
@@ -69,14 +80,14 @@ impl Drawing for Columns {
         let shown = self.shown.borrow();
         let Shown { course, scale } = &*shown;
         let palette = &brush.palette;
-        let left = left(brush.width);
+        let left = left(brush.width, scale);
         let letter = whole(TEXT);
         // Half of the upper number is above its line.
-        let (top, ground) =
-            ((letter / 2.0).round(), if self.has_foot { ground(brush) } else { brush.height });
+        let has_foot = self.has_foot && brush.height >= whole(FOOT);
+        let (top, ground) = ((letter / 2.0).round(), if has_foot { ground(brush) } else { brush.height });
         let tall = ground - top;
         let quiet = palette.outline.mix(palette.on_surface_variant, 0.5);
-        let marks: &[f64] = if tall < whole(HALVED) { &[1.0] } else { &[0.5, 1.0] };
+        let marks = if tall < whole(HALVED) { &MARKS[..1] } else { &MARKS };
         for mark in marks {
             let y = ground - mark * tall;
             brush.line((left, brush.width), y, palette.surface_highest);
@@ -109,7 +120,7 @@ impl Drawing for Columns {
             };
             brush.block(place, brush.tone(color, light));
         }
-        if self.has_foot {
+        if has_foot {
             let y = brush.height - letter / 2.0;
             brush.text(&span(), Side::After, (left, y), quiet);
         }
@@ -117,7 +128,7 @@ impl Drawing for Columns {
 
     fn say(&self, (width, _): (f64, f64), (x, _): (f64, f64)) -> Option<String> {
         let shown = self.shown.borrow();
-        let steps = Steps::shared((left(width), width), LOOKS);
+        let steps = Steps::shared((left(width, &shown.scale), width), LOOKS);
         let back = steps.count - 1 - steps.at(x)?;
         let value = shown.course.back(back)?;
         Some(format!("{}, {}", (shown.scale.words)(value), when(back)))

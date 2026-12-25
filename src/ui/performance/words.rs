@@ -2,6 +2,9 @@
 
 use crate::ui::words::{memory, thousands};
 
+/// Where nothing happens, so that the eye finds what does something.
+pub const NONE: &str = "–";
+
 /// "2.9 %", or "35 %". Small ones have a decimal, because that is where most programs are.
 pub fn percent(part: f64) -> String {
     let percent = part * 100.0;

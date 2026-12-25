@@ -254,6 +254,8 @@ impl Drawing for Roll {
                         let (x, wide) = steps.part(column);
                         let place = (x, y, wide, rows.row - gap);
                         let Some(busy) = course.back(steps.count - 1 - column) else {
+                            // Nobody looked, and that is not the same as nothing to do.
+                            brush.line((x, x + wide), y + (rows.row - gap) / 2.0, brush.empty());
                             continue;
                         };
                         let is_it = pointed.is_some_and(|(at, (one, _))| (at, one) == (column, thread));

@@ -12,12 +12,14 @@ use super::{
     device::Grow,
     order::{Line, Sort, need},
     picture::Picture,
+    words::NONE,
 };
 use crate::ui::{
     list::{List, Row},
     pane::Pane,
     seek::Seek,
     widgets::{badge, describe, icon, label, line, paragraph, px, set_class, set_text},
+    words,
 };
 
 /// Something that somebody does in the list.
@@ -40,7 +42,9 @@ const BLOCKS: usize = 10;
 const BLOCK: (f32, f32) = (4.0, 6.0);
 /// Names are what people look for, so they get so much room before there is any for blocks. Most fit into it, with how
 /// many processes they have.
-const NAME: f32 = 190.0;
+const NAME: f32 = 215.0;
+/// With less than this for a name, it does not say how many processes it has.
+const COUNTED: f32 = 180.0;
 
 /// One number of every program.
 struct Column {
@@ -49,39 +53,28 @@ struct Column {
     /// How much room its longest number takes.
     wide: f32,
     hint: &'static str,
-    /// Only in a list with a lot of room.
-    is_more: bool,
 }
 
 const COLUMNS: [Column; 5] = [
-    Column {
-        sort: Sort::Processor,
-        title: "CPU",
-        wide: 50.0,
-        hint: "Part of the whole processor",
-        is_more: false,
-    },
-    Column { sort: Sort::Memory, title: "Memory", wide: 70.0, hint: "Every block is 1 GiB", is_more: false },
+    Column { sort: Sort::Processor, title: "CPU", wide: 50.0, hint: "Part of the whole processor" },
+    Column { sort: Sort::Memory, title: "Memory", wide: 70.0, hint: "Every block is 1 GiB" },
     Column {
         sort: Sort::Graphics,
         title: "GPU",
         wide: 50.0,
         hint: "Part of the graphics card. Only your own programs tell it",
-        is_more: false,
     },
     Column {
         sort: Sort::Video,
         title: "VRAM",
         wide: 66.0,
         hint: "Memory of the graphics card. Only your own programs tell it",
-        is_more: true,
     },
     Column {
         sort: Sort::Disk,
         title: "Disk",
         wide: 72.0,
         hint: "Read and written in a second. Only your own programs tell it",
-        is_more: true,
     },
 ];
 
@@ -90,30 +83,41 @@ const COLUMNS: [Column; 5] = [
 struct Shape {
     /// How wide a block is with its gap. Nothing if there are no blocks.
     block: i32,
-    has_more: bool,
+    /// Whether all numbers have a place. Otherwise there are only three of them.
+    has_all: bool,
+    /// The third number, if there are only three: the one that somebody sorts by.
+    third: Sort,
     /// Whether a name says how many processes it has.
     has_count: bool,
     has_graphics: bool,
 }
 
 impl Shape {
-    /// Names come first and then the numbers. More numbers are only there if all of them have blocks.
-    fn fitting(width: i32, has_graphics: bool) -> Self {
-        let with = |has_more| {
-            let shape = Self { has_more, has_graphics, ..Self::default() };
+    /// Names come first and then the numbers. More than three are only there if all of them have blocks.
+    fn fitting(width: i32, has_graphics: bool, sort: Sort) -> Self {
+        let third = match sort {
+            Sort::Video | Sort::Disk => sort,
+            _ if has_graphics => Sort::Graphics,
+            _ => Sort::Disk,
+        };
+        let with = |has_all| {
+            let shape = Self { has_all, third, has_graphics, ..Self::default() };
             let columns = COLUMNS.iter().filter(|column| shape.has(column));
             let numbers: i32 = columns.clone().map(|column| px(column.wide) + px(APART.0)).sum();
-            let left = width - numbers - px(NAME);
-            let block = (left / columns.count() as i32 - px(APART.1)) / BLOCKS as i32;
+            let left = (width - numbers - px(NAME)) / columns.count() as i32;
+            let block = (left - px(APART.1)) / BLOCKS as i32;
             let block = if block < px(BLOCK.0) { 0 } else { block.min(px(BLOCK.1)) };
-            Self { block, has_count: left >= 0, ..shape }
+            Self { block, has_count: width - numbers >= px(COUNTED), ..shape }
         };
         Some(with(true)).filter(|shape| shape.block > 0).unwrap_or_else(|| with(false))
     }
 
     fn has(self, column: &Column) -> bool {
-        (self.has_more || !column.is_more)
-            && (self.has_graphics || !matches!(column.sort, Sort::Graphics | Sort::Video))
+        match column.sort {
+            Sort::Graphics | Sort::Video if !self.has_graphics => false,
+            Sort::Graphics | Sort::Video | Sort::Disk => self.has_all || column.sort == self.third,
+            _ => true,
+        }
     }
 
     /// How wide all blocks of a number are.
@@ -126,6 +130,8 @@ impl Shape {
 #[derive(Default)]
 struct Common {
     width: Cell<i32>,
+    has_graphics: Cell<bool>,
+    sort: Cell<Sort>,
     shape: Cell<Shape>,
     /// The program that the page is about.
     main: RefCell<Option<String>>,
@@ -240,7 +246,7 @@ impl Row for Program {
             }
             let need = need(&line.usage, column.sort);
             set_class(&field.text, "none", need.is_none());
-            let (text, part) = need.unwrap_or_else(|| ("–".into(), 0.0));
+            let (text, part) = need.unwrap_or_else(|| (NONE.into(), 0.0));
             set_text(&field.text, &text);
             field.meter.area.set_visible(shape.block > 0);
             field.meter.area.set_width_request(shape.blocks());
@@ -335,7 +341,7 @@ impl Processes {
         let (aside, count) = (line(10.0), label("", &["figure-now", "idle"]));
         aside.append(&count);
         let turned = Rc::clone(&act);
-        let grow = Grow::new("Show more columns".into(), move || turned(Act::Grow));
+        let grow = Grow::new("Show more columns (7)".into(), move || turned(Act::Grow));
         aside.append(&grow.button);
         pane.set_aside(&aside);
         let typed = Rc::clone(&act);
@@ -369,7 +375,7 @@ impl Processes {
         let (common, again) = (Rc::clone(&self.common), Rc::clone(&self.again));
         ruler.when_resized(move |width| {
             common.width.set(width);
-            let shape = Shape::fitting(width, common.shape.get().has_graphics);
+            let shape = Shape::fitting(width, common.has_graphics.get(), common.sort.get());
             if common.shape.replace(shape) != shape
                 && let Some(again) = &*again.borrow()
             {
@@ -406,7 +412,9 @@ impl Processes {
         main: Option<&str>,
         closing: Option<&str>,
     ) {
-        self.common.shape.set(Shape::fitting(self.common.width.get(), has_graphics));
+        self.common.has_graphics.set(has_graphics);
+        self.common.sort.set(sort);
+        self.common.shape.set(Shape::fitting(self.common.width.get(), has_graphics, sort));
         self.common.main.replace(main.map(String::from));
         self.common.closing.replace(closing.map(String::from));
         self.head.show(self.common.shape.get(), sort);
@@ -416,7 +424,10 @@ impl Processes {
     /// Shows these rows. `all` is how many programs there are, and `nothing` why none of them is here.
     pub fn show(&self, lines: Vec<Line>, all: usize, nothing: &str) {
         let shown = lines.iter().filter(|line| line.number.is_none()).count();
-        set_text(&self.count, &if shown < all { format!("{shown} of {all}") } else { all.to_string() });
+        set_text(
+            &self.count,
+            &if shown < all { format!("{shown} of {all}") } else { words::count(all, "program") },
+        );
         set_text(&self.nothing, nothing);
         self.pane.say(lines.is_empty().then_some(self.nothing.upcast_ref()));
         self.list.set(lines);

@@ -12,7 +12,7 @@ use super::{
     order::{Sort, need},
     picture::Picture,
     record::{Record, key},
-    words::percent,
+    words::{NONE, percent},
 };
 use crate::{
     engine::{
@@ -183,7 +183,7 @@ impl Program {
         for (row, (_, of)) in self.needs.iter().zip(&ROWS) {
             let value = need(usage, *of);
             set_class(&row.row, "idle", value.is_none());
-            let (text, part) = value.unwrap_or_else(|| ("–".into(), 0.0));
+            let (text, part) = value.unwrap_or_else(|| (NONE.into(), 0.0));
             if row.meter.set(part, if is_chosen { 1.0 } else { 0.7 }) {
                 row.meter.refresh();
             }

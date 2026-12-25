@@ -43,8 +43,6 @@ pub fn is_packed(tree: &Tree) -> bool {
 /// One piece that can be taken out of the mainboard, or would be if it was not soldered.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Module {
-    /// What stands next to it on the mainboard, such as "DIMM_A2".
-    pub place: String,
     pub size: u64,
     /// "DDR5"
     pub kind: String,
@@ -83,7 +81,6 @@ impl Modules {
             Some(Module {
                 // An empty place has no size.
                 size: own("SIZE")?.parse().ok()?,
-                place: own("LOCATOR").unwrap_or_default().into(),
                 kind: own("TYPE").unwrap_or_default().into(),
                 speed: speed("CONFIGURED_SPEED_MTS").or_else(|| speed("SPEED_MTS")),
                 maker: maker(own("MANUFACTURER").unwrap_or_default()),
@@ -138,17 +135,17 @@ pub mod tests {
 
     /// Two of four places are in use, and both modules have a sensor.
     pub fn two_modules(computer: &Computer) {
-        let own = |number: usize, place: &str| {
+        let own = |number: usize| {
             format!(
-                "E:MEMORY_DEVICE_{number}_SIZE=17179869184\nE:MEMORY_DEVICE_{number}_LOCATOR={place}\n\
+                "E:MEMORY_DEVICE_{number}_SIZE=17179869184\n\
                  E:MEMORY_DEVICE_{number}_TYPE=DDR5\nE:MEMORY_DEVICE_{number}_MANUFACTURER=G Skill Intl\n\
                  E:MEMORY_DEVICE_{number}_SPEED_MTS=4800\nE:MEMORY_DEVICE_{number}_CONFIGURED_SPEED_MTS=6000\n"
             )
         };
         let facts = format!(
             "I:1234\nE:MEMORY_ARRAY_NUM_DEVICES=4\nE:MEMORY_DEVICE_0_PRESENT=0\n{}{}",
-            own(1, "DIMM_A2"),
-            own(3, "DIMM_B2")
+            own(1),
+            own(3)
         );
         computer.write("run/udev/data/+dmi:id", facts);
         // The numbers of the sensors are the wrong way round.
@@ -178,7 +175,7 @@ pub mod tests {
         let modules = Modules::read(&computer.0);
         assert_eq!((modules.places, modules.list.len()), (4, 2));
         let first = &modules.list[0];
-        assert_eq!((&*first.place, first.size, &*first.kind), ("DIMM_A2", 16 << 30, "DDR5"));
+        assert_eq!((first.size, &*first.kind), (16 << 30, "DDR5"));
         assert_eq!((first.speed, &*first.maker), (Some(6000), "G.Skill"));
         let heat: Vec<_> = modules.list.iter().map(Module::heat).collect();
         assert_eq!(heat, [Some(45.0), Some(46.5)]);
