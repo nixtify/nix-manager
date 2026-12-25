@@ -64,11 +64,16 @@ impl Updates {
             0 if is_checking => "Updates".into(),
             _ => data.about_sources(),
         };
-        let checked = match data.check.time {
+        let note = match data.check.time {
             0 => String::new(),
-            time => format!("Checked {}", words::ago(time)),
+            time => {
+                let silent = data.watched().filter(|input| data.check.is_silent(&input.origin)).count();
+                // Without any news, the title says that.
+                let silent = if data.news().is_empty() { 0 } else { silent };
+                format!("Checked {}{}", words::ago(time), without_answer(silent, data.check.has_answers()))
+            }
         };
-        self.head.show(&title, &checked);
+        self.head.show(&title, &note);
         self.head.set_busy(is_checking);
     }
 }
@@ -132,11 +137,20 @@ impl Living for Updates {
     }
 }
 
+/// What is known about these sources can be older than the last check.
+fn without_answer(silent: usize, has_answers: bool) -> String {
+    match silent {
+        0 => String::new(),
+        _ if !has_answers => ", nobody has answered since".into(),
+        count => format!(", {} did not answer", words::count(count, "source")),
+    }
+}
+
 /// "about 124 packages, 512 MB"
 fn in_short(outlook: &Outlook, preview: Option<&Preview>) -> String {
     let count = |preview: &Preview| words::count(preview.changes.list.len(), "package");
     match (outlook, preview) {
-        (Outlook::Failed(problem), _) => format!("Would not work: {}", problem.title),
+        (Outlook::Failed(_), _) => "This would not work".into(),
         (_, Some(preview @ Preview { exact: Some(exact), .. })) if exact.download > 0 => {
             format!("{}, {}", count(preview), words::size(exact.download))
         }
@@ -218,6 +232,13 @@ mod tests {
     };
 
     #[test]
+    fn no_answer_is_said() {
+        assert_eq!(without_answer(0, true), "");
+        assert_eq!(without_answer(1, true), ", 1 source did not answer");
+        assert_eq!(without_answer(9, false), ", nobody has answered since");
+    }
+
+    #[test]
     fn the_bar_says_what_is_known() {
         let change = Change {
             name: "mpv".into(),
@@ -240,7 +261,7 @@ mod tests {
         assert_eq!(say(Outlook::Open, &guess), "about 1 package");
         assert_eq!(say(Outlook::Working, &guess), "about 1 package");
         let broken = Problem { title: "No network".into(), ..Problem::default() };
-        assert_eq!(say(Outlook::Failed(broken), &guess), "Would not work: No network");
+        assert_eq!(say(Outlook::Failed(broken), &guess), "This would not work");
         let exact = Exact { download: 5_000_000, ..Exact::default() };
         assert_eq!(say(Outlook::Exact, &known(&[change], Some(exact))), "1 package, 5.0 MB");
     }

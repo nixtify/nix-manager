@@ -541,7 +541,7 @@ fn story(shown: &Details) -> String {
 }
 
 fn said(problem: &Problem) -> String {
-    format!("{}. {}", problem.title, problem.text())
+    format!("{}. {}", problem.title, problem.text()).trim_end().into()
 }
 
 /// From now on, or not any more. Only this program knows about it, the configuration stays as it is.
