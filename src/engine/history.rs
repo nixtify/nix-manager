@@ -457,7 +457,8 @@ mod tests {
         assert_eq!(history.read(1).unwrap().end, End::Running);
         assert!(history.missed().is_empty());
 
-        drop(lock);
+        // Closing it is not enough: a program that another test starts in this moment has it open as well.
+        lock.unlock().unwrap();
         let record = history.read(1).unwrap();
         assert_eq!(record.end, End::CutOff);
         assert!(record.ended > 0 && record.problem.unwrap().advice.contains("Generations"));
