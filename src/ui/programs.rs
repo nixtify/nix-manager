@@ -299,7 +299,7 @@ impl Living for Programs {
         let going = Rc::clone(app);
         let undo = Action::new("restore", "Undo", move || {
             let (app, before) = (Rc::clone(&going), last.before);
-            let text = format!("Your own programs are as they were before: {what}.");
+            let text = format!("{what}. Your own programs are then as they were before that.");
             sheets::ask(&going, "Take the last change back?", &text, "Undo", move || {
                 app.restore_programs(before);
             });

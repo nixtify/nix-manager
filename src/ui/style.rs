@@ -57,7 +57,8 @@ window.tool.plain {{ background: {surface}; }}
 .sidebar {{ background: {low}; border-right: 1px solid {outline}; padding: {space_m}; }}
 .overlay .sidebar {{ border-radius: {r_panel_inner} 0 0 {r_panel_inner}; }}
 .page {{ padding: {space_l}; }}
-.dock {{ background: {low}; border-top: 1px solid {outline}; padding: {space_m} {space_l}; min-height: {control_l}; }}
+/* As high as with a button, which has its frame around that. */
+.dock {{ background: {low}; border-top: 1px solid {outline}; padding: {space_m} {space_l}; min-height: calc({control_l} + 2px); }}
 .dock button {{ min-height: {control_l}; padding: 0 {space_l}; }}
 .dock button.primary {{ min-width: {best}; }}
 .dock button.tight {{ padding: 0 {space_m}; }}
