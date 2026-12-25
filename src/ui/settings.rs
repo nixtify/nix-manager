@@ -72,6 +72,7 @@ impl SettingsPage {
         widget.add_css_class("page");
         let trouble = paragraph("", &[]);
         trouble.set_visible(false);
+        trouble.set_yalign(0.0);
         widget.append(&head.widget);
         widget.append(&trouble);
         widget.append(&Soft::around(&panes));
@@ -136,7 +137,8 @@ impl SettingsPage {
             set_class(&self.trouble, "bad", true);
             self.trouble.set_visible(true);
         } else if self.trouble.has_css_class("bad") {
-            // The words keep their place, so that nothing moves under the hand of somebody who has just changed something.
+            // The words keep their room, so that nothing moves under the hand of somebody who has just changed something.
+            self.trouble.set_height_request(self.trouble.height());
             set_text(&self.trouble, "Saved. Next to the file is a copy of how it was before");
             set_class(&self.trouble, "bad", false);
             set_class(&self.trouble, "dim", true);
