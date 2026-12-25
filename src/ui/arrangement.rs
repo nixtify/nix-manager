@@ -3,7 +3,7 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use gtk::prelude::*;
+use gtk::{glib, prelude::*};
 
 use super::{
     App,
@@ -30,11 +30,16 @@ pub struct Arrangement {
     scroller: gtk::ScrolledWindow,
     whole: gtk::Box,
     mosaic: Mosaic,
-    app: Rc<App>,
-    page: Page,
     /// The first map with tabs.
     folded: Option<&'static Plan>,
-    tabs: gtk::Box,
+    tabs: Rc<Tabs>,
+}
+
+struct Tabs {
+    app: Rc<App>,
+    page: Page,
+    widget: gtk::Box,
+    mosaic: glib::WeakRef<Mosaic>,
     buttons: RefCell<Vec<Tab>>,
 }
 
@@ -46,26 +51,20 @@ struct Tab {
 
 impl Arrangement {
     pub fn new(app: &Rc<App>, page: Page, plans: &'static [Plan]) -> Self {
-        let (whole, mosaic, tabs) = (column(style::GAP), Mosaic::new(plans, style::GAP), line(4.0));
+        let (whole, mosaic) = (column(style::GAP), Mosaic::new(plans, style::GAP));
         whole.add_css_class("page");
-        tabs.add_css_class("tabs");
-        tabs.set_homogeneous(true);
+        let widget = line(4.0);
+        widget.add_css_class("tabs");
+        widget.set_homogeneous(true);
         mosaic.set_vexpand(true);
         whole.append(&mosaic);
         let folded = plans.iter().find(|plan| place(plan.map, '*').is_some());
         if folded.is_some() {
-            mosaic.put(TABS, &tabs);
+            mosaic.put(TABS, &widget);
         }
-        Self {
-            scroller: scrolled(&whole),
-            whole,
-            mosaic,
-            app: Rc::clone(app),
-            page,
-            folded,
-            tabs,
-            buttons: RefCell::default(),
-        }
+        let (app, buttons) = (Rc::clone(app), RefCell::default());
+        let tabs = Rc::new(Tabs { app, page, widget, mosaic: mosaic.downgrade(), buttons });
+        Self { scroller: scrolled(&whole), whole, mosaic, folded, tabs }
     }
 
     pub fn widget(&self) -> gtk::Widget {
@@ -89,44 +88,56 @@ impl Arrangement {
         if self.folded.is_none_or(|plan| place(plan.map, letter).is_some()) {
             return;
         }
-        let words = label(name, &[]);
-        words.set_xalign(0.5);
-        let button = gtk::ToggleButton::builder().child(&words).build();
-        pane.bind_property("visible", &button, "visible").sync_create().build();
-        let mut buttons = self.buttons.borrow_mut();
-        button.set_group(buttons.first().map(|first| &first.button));
-        let last = self.app.choices.borrow().tabs.get(&self.page).copied();
-        if buttons.is_empty() || last == Some(letter) {
-            button.set_active(true);
-            self.mosaic.choose(letter);
-        }
-        let (app, page, mosaic) = (Rc::clone(&self.app), self.page, self.mosaic.downgrade());
-        button.connect_toggled(move |button| {
-            if button.is_active()
-                && let Some(mosaic) = mosaic.upgrade()
-            {
-                app.choices.borrow_mut().tabs.insert(page, letter);
-                mosaic.choose(letter);
-            }
-        });
-        self.tabs.append(&button);
-        buttons.push(Tab { letter, button, name: words });
+        self.tabs.add(letter, name, pane);
     }
 
     /// Gives a tab another name, for a pane that is not always about the same thing.
     pub fn rename(&self, letter: char, name: &str) {
-        if let Some(tab) = self.buttons.borrow().iter().find(|tab| tab.letter == letter) {
+        if let Some(tab) = self.tabs.buttons.borrow().iter().find(|tab| tab.letter == letter) {
             set_text(&tab.name, name);
         }
     }
 
     /// Brings a pane into view that can be behind a tab.
     pub fn open(&self, letter: char) {
+        self.tabs.choose(letter);
+    }
+}
+
+impl Tabs {
+    fn add(self: &Rc<Self>, letter: char, name: &str, pane: &Pane) {
+        let words = label(name, &[]);
+        words.set_xalign(0.5);
+        let button = gtk::ToggleButton::builder().child(&words).build();
+        button.set_group(self.buttons.borrow().first().map(|first| &first.button));
+        let chosen = Rc::downgrade(self);
+        button.connect_clicked(move |_| {
+            if let Some(tabs) = chosen.upgrade() {
+                tabs.choose(letter);
+            }
+        });
+        pane.bind_property("visible", &button, "visible").sync_create().build();
+        let seen = Rc::downgrade(self);
+        pane.connect_visible_notify(move |_| seen.upgrade().into_iter().for_each(|tabs| tabs.settle()));
+        self.widget.append(&button);
+        self.buttons.borrow_mut().push(Tab { letter, button, name: words });
+        self.settle();
+    }
+
+    fn choose(&self, letter: char) {
+        self.app.choices.borrow_mut().tabs.insert(self.page, letter);
+        self.settle();
+    }
+
+    /// Shows the pane that somebody has chosen, or the first one for as long as that is not there.
+    fn settle(&self) {
+        let last = self.app.choices.borrow().tabs.get(&self.page).copied();
         let buttons = self.buttons.borrow();
-        let button = buttons.iter().find(|tab| tab.letter == letter).map(|tab| tab.button.clone());
-        drop(buttons);
-        if let Some(button) = button {
-            button.set_active(true);
+        let there = || buttons.iter().filter(|tab| tab.button.get_visible());
+        let Some(tab) = there().find(|tab| Some(tab.letter) == last).or(there().next()) else { return };
+        tab.button.set_active(true);
+        if let Some(mosaic) = self.mosaic.upgrade() {
+            mosaic.choose(tab.letter);
         }
     }
 }

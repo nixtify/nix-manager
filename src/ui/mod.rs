@@ -1,6 +1,7 @@
 //! The interface: one process that keeps working while its window is closed.
 
 mod activity;
+mod ahead;
 mod arrangement;
 mod bar;
 mod data;
@@ -60,10 +61,10 @@ use signal_hook::{
 use crate::{
     ID, NAME,
     config::{Emblem, Settings, Style, Ui, WindowMode},
-    engine::{explain::Problem, preview::Preview, status, status::Status, store::Kind, switches::Values},
+    engine::{preview::Preview, status, status::Status, switches::Values},
     theme::{self, Palette, Theme},
-    util::Cancel,
 };
+use ahead::Ahead;
 use bar::Bar;
 use data::{Data, Slow};
 use messages::Notice;
@@ -122,11 +123,8 @@ struct Choices {
     draft: Values,
     /// What is typed into the search for programs.
     query: String,
-    shows_all: bool,
-    /// The only kind of change that is shown.
-    filter: Option<Kind>,
-    /// What is typed to find a package among the changes, and the title of the list that this is for.
-    sought: (String, String),
+    /// What somebody looks for in the lists of changes, by the title of the list.
+    changes: BTreeMap<String, diff::Choice>,
     /// The source whose news are shown.
     source: Option<String>,
     /// What somebody looks for among the packages of the update.
@@ -145,10 +143,8 @@ struct Busy {
     /// Something has changed since the reading began.
     load_again: Cell<bool>,
     comparing: Cell<bool>,
-    /// The search for the exact list of packages.
-    ahead: RefCell<Option<Cancel>>,
-    /// Why it found nothing.
-    problem: RefCell<Option<Problem>>,
+    /// The question to Nix what an update would bring.
+    ahead: RefCell<Ahead>,
 }
 
 pub struct App {
@@ -184,7 +180,7 @@ pub struct App {
     /// The new system that has already come in on its page.
     presented: Cell<i64>,
     search: OnceCell<programs::Search>,
-    overview: RefCell<Option<Rc<overview::Scene>>>,
+    overview: overview::Known,
     page: Cell<Page>,
     monitors: RefCell<Vec<gio::FileMonitor>>,
     reload_pending: Cell<bool>,
@@ -357,7 +353,7 @@ impl App {
             activity: RefCell::default(),
             presented: Cell::default(),
             search: OnceCell::new(),
-            overview: RefCell::default(),
+            overview: overview::Known::default(),
             page: Cell::new(Page::ALL[0]),
             monitors: RefCell::default(),
             reload_pending: Cell::new(false),

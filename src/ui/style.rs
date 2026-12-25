@@ -45,6 +45,8 @@ pub fn sheet(theme: &Theme, scale: f32) -> String {
     let card_border = if theme.borders { p.outline.to_string() } else { "transparent".into() };
     let speed = if theme.animations { "120ms ease-out" } else { "0ms" };
     let turn = if theme.animations { "900ms" } else { "0ms" };
+    // A row that can hold a button of the height of a row, with its border.
+    let held = format!("{}px", (ROW * scale).round() + 2.0);
     let font =
         theme.font.as_ref().map(|name| format!("font-family: \"{name}\", sans-serif;")).unwrap_or_default();
 
@@ -134,7 +136,7 @@ shelf.choosing > .chosen {{ background: {container}; box-shadow: inset {edge} 0 
 .source {{ border-bottom: 1px solid {outline}; padding: {space_xs} 0; }}
 .source.still {{ color: {variant}; }}
 .group {{ padding: {space_l} 0 {space_s} 0; }}
-.takes {{ min-height: {row}; margin-top: {space_m}; border-top: 1px solid {outline}; padding: {space_s} 0; }}
+.takes {{ min-height: {held}; margin-top: {space_m}; border-top: 1px solid {outline}; padding: {space_s} 0; }}
 .chevron {{ transition: transform {speed}; }}
 .chevron.down {{ transform: rotate(90deg); }}
 @keyframes turn {{ to {{ transform: rotate(1turn); }} }}
@@ -300,16 +302,18 @@ button.way:hover {{ background: transparent; color: {on_surface}; }}
 button.way:hover .fill {{ background: linear-gradient(to bottom, {surface}, {container} {fade}); }}
 button.way:hover .framed {{ border-color: {hover}; }}
 button.way:hover .head > .section {{ color: {hover}; }}
-button.way.primary {{ background: transparent; color: {on_surface}; font-weight: 400; }}
-.way.primary .framed {{ border-color: {primary}; }}
-.way.primary .head > .section {{ color: {primary}; }}
+/* A block like those of the bars says that this is what waits for somebody. */
+.way.marked .head > .section, .way.marked .key {{
+  color: {primary}; padding-right: calc(2 * {space_s} + {mark});
+  background: linear-gradient({primary}, {primary}) no-repeat calc(100% - {space_s}) 50% / {mark} {mark};
+}}
+.way.marked .key {{ padding-right: calc({space_s} + {mark}); background-position: 100% 50%; }}
 button.way.filled {{
   background: {container}; border: 1px solid {card_border}; border-radius: {r_xl}; padding: {card};
 }}
-button.way.filled.primary {{ background: {primary}; color: {on_primary}; border-color: transparent; }}
 button.way.filled:hover {{ background: {hover}; color: {on_hover}; border-color: transparent; }}
-.way.filled.primary .dim, .way.filled.primary .data, .way.filled:hover .dim, .way.filled:hover .data {{ color: inherit; opacity: 0.75; }}
-.way.filled.primary .mono, .way.filled.primary .lamps, .way.filled:hover .mono, .way.filled:hover .lamps, .way.filled.primary .fact, .way.filled:hover .fact {{ color: inherit; }}
+.way.filled:hover .dim, .way.filled:hover .data {{ color: inherit; opacity: 0.75; }}
+.way.filled:hover .mono, .way.filled:hover .lamps, .way.filled:hover .fact, .way.filled:hover .key {{ color: inherit; }}
 .block {{ background: {highest}; color: {on_surface}; border-radius: {r_md}; min-height: {control}; font-size: {caption}; font-weight: 600; font-variant-numeric: tabular-nums; }}
 .framed .block {{ font-family: monospace; }}
 .block.running {{ background: {secondary}; color: {surface}; }}
@@ -385,6 +389,7 @@ scrolledwindow undershoot, scrolledwindow overshoot {{ background: none; }}
         thin = px(3.0),
         tab = px(3.0),
         edge = px(2.0),
+        mark = px(7.0),
         space_xs = px(4.0),
         space_s = px(8.0),
         space_m = px(12.0),
@@ -394,7 +399,7 @@ scrolledwindow undershoot, scrolledwindow overshoot {{ background: none; }}
         fade = px(56.0),
         control = px(34.0),
         control_l = px(42.0),
-        row = px(26.0),
+        row = px(ROW),
         r_sm = radius(3.0),
         r_md = radius(6.0),
         r_lg = radius(9.0),

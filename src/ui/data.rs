@@ -13,6 +13,7 @@ use crate::{
         lock::{self, Input},
         place::{self, Place},
         prepare::Prepared,
+        preview,
         profiles::{self, Entry, Version},
         pull::Remote,
         storage::{self, Disk, Usage},
@@ -27,6 +28,8 @@ pub struct Data {
     pub place: Option<Place>,
     pub generations: Vec<Generation>,
     pub inputs: Vec<Input>,
+    /// How many seconds Nix needed the last time to work out what an update brings.
+    pub exact_took: Option<u64>,
     /// Why nobody knows which sources there are.
     pub lock_problem: Option<Problem>,
     pub check: Check,
@@ -64,6 +67,7 @@ impl Data {
         let of_git = place.as_ref().filter(|place| place.is_git());
         Self {
             is_loaded: true,
+            exact_took: preview::exact_took(),
             ignored: settings.updates.ignored.clone(),
             health: Health::read(),
             generations: generations::system(),

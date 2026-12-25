@@ -20,9 +20,11 @@ pub struct Vitals {
     /// Bytes per second.
     pub read: f64,
     pub written: f64,
-    /// Degrees of the processor.
+    /// Degrees of the processor, and where it slows itself down.
     pub temperature: Option<f64>,
+    pub limit: Option<f64>,
     pub graphics: Option<Load>,
+    pub graphics_limit: Option<f64>,
 }
 
 /// Compares every look with the one before.
@@ -62,14 +64,18 @@ impl Watch {
         let (processor, _) = self.processor.look(&self.tree.text("proc/stat"));
         let disks = self.disks.look(seconds);
         before?;
+        let sensors = self.sensors.get_or_insert_with(|| Sensors::find(&self.tree));
+        let card = self.cards.as_mut().and_then(|cards| cards.first_mut());
         let memory = Memory::of(&self.tree.text("proc/meminfo")).unwrap_or_default();
         Some(Vitals {
             processor,
             memory: (memory.used, memory.all),
             read: disks.iter().map(|disk| disk.read).sum(),
             written: disks.iter().map(|disk| disk.written).sum(),
-            temperature: self.sensors.get_or_insert_with(|| Sensors::find(&self.tree)).warmth(),
+            temperature: sensors.warmth(),
+            limit: sensors.limit(),
             graphics,
+            graphics_limit: card.and_then(|card| card.limits().edge),
         })
     }
 }
@@ -108,6 +114,8 @@ mod tests {
         let vitals = watch.look(Duration::from_millis(1)).unwrap();
         assert_eq!((vitals.processor, vitals.memory), (0.3, (1500 << 10, 2000 << 10)));
         assert_eq!((vitals.temperature, vitals.graphics.unwrap().busy), (Some(72.5), 0.98));
+        // AMD tells nobody about the limit of its processors.
+        assert_eq!((vitals.limit, vitals.graphics_limit), (None, Some(100.0)));
         assert!(vitals.read > 0.0 && (vitals.written - 2.0 * vitals.read).abs() < 1.0);
     }
 }
