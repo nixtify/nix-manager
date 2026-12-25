@@ -248,6 +248,25 @@ flowbox, flowboxchild {{ padding: 0; margin: 0; background: transparent; }}
 .filters button:hover {{ background: {hover}; color: {on_hover}; }}
 .filters button:checked {{ background: {container}; border-color: {outline}; }}
 .filters button.all:checked {{ color: {on_surface}; }}
+/* Programs. */
+.program {{ padding: 0 {space_s}; min-height: {row}; border-top: 1px solid transparent; }}
+.program.first {{ border-top-color: {container}; }}
+.program .gone {{ color: {variant}; text-decoration: line-through; }}
+.program button.cell {{ background: transparent; border: 1px solid {outline}; border-radius: {r_sm}; min-width: {cell}; min-height: {cell}; padding: 0; }}
+.program button.cell.on {{ background: {variant}; border-color: {variant}; opacity: 0.6; }}
+.program button.cell.new {{ border-color: {primary}; opacity: 1; }}
+.program button.cell.new.on {{ background: {primary}; }}
+.program button.cell.none {{ border-color: transparent; }}
+.program button.cell:hover {{ border-color: {hover}; }}
+.selected {{ padding: {space_s} 0; }}
+.selected > .heading {{ margin-bottom: {space_xs}; }}
+.links {{ padding: {space_s} 0; }}
+.fact-line {{ min-height: {row}; }}
+.warning {{ border-left: {edge} solid {on_surface}; padding: 0 0 0 {space_m}; margin: {space_m} 0 0 0; }}
+.warning.wrong {{ border-color: {error}; color: {error}; }}
+.prose {{ margin-top: {space_m}; }}
+.foot {{ border-top: 1px solid {outline}; padding: {space_m} 0; }}
+.step {{ margin-top: {space_l}; }}
 /* Lists of changes, sources and generations. */
 .diff label {{ min-height: 0; }}
 .diff .new {{ color: {tertiary}; }}
@@ -361,6 +380,7 @@ scrolledwindow undershoot, scrolledwindow overshoot {{ background: none; }}
         thin = px(3.0),
         tab = px(3.0),
         edge = px(2.0),
+        cell = px(9.0),
         space_xs = px(4.0),
         space_s = px(8.0),
         space_m = px(12.0),

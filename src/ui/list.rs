@@ -72,9 +72,20 @@ impl<R: Row> List<R> {
         self.widget.renew(anchor);
     }
 
-    /// Goes back to the first row, because this is another list now.
+    /// Goes back to the first row, because this is another list now. Nobody has pointed at anything in it.
     pub fn start(&self) {
+        if self.store.sort() {
+            self.widget.renew(None);
+        }
         self.widget.scroll_to(0.0);
+    }
+
+    /// Takes the keyboard, and chooses the first row if none of them is chosen.
+    pub fn enter(&self) {
+        self.widget.grab_focus();
+        if self.widget.at().is_none() {
+            self.widget.move_to(0);
+        }
     }
 
     /// Runs when somebody presses Enter on a row or clicks it twice, or once if rows cannot be chosen.

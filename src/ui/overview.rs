@@ -19,7 +19,10 @@ use super::{
     page::Page,
     pulse::Live,
     sheets,
-    widgets::{background, card, clear, column, describe, icon, label, line, px, pxf, separator, titled},
+    widgets::{
+        background, card, clear, column, describe, icon, label, line, px, pxf, separator, titled,
+        whole_on_hover,
+    },
     words,
 };
 use crate::{
@@ -607,15 +610,6 @@ fn swatches() -> gtk::DrawingArea {
         }
     });
     area
-}
-
-/// Shows the whole text to a pointer where there was no room for it.
-fn whole_on_hover(label: &gtk::Label) {
-    label.set_has_tooltip(true);
-    label.connect_query_tooltip(|label, _, _, _, tooltip| {
-        tooltip.set_text(Some(&label.text()));
-        label.layout().is_ellipsized()
-    });
 }
 
 /// Does something again and again for as long as the widget exists, and only while somebody can see it.

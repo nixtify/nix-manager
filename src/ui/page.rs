@@ -9,8 +9,8 @@ use std::{
 use gtk::prelude::*;
 
 use super::{
-    App, activity, bar::Bar, filled::Filled, generations, overview, programs, settings, spot, storage,
-    system, updates::Updates,
+    App, activity, bar::Bar, filled::Filled, generations, overview, programs::Programs, settings, spot,
+    storage, system, updates::Updates,
 };
 use crate::config::WindowMode;
 
@@ -86,10 +86,10 @@ impl Page {
     fn build(self, app: &Rc<App>) -> Rc<dyn Living> {
         let fill = match self {
             Self::Updates => return Rc::new(Updates::new(app)),
+            Self::Programs => return Programs::new(app),
             Self::Overview => overview::fill,
             Self::Generations => generations::fill,
             Self::Storage => storage::fill,
-            Self::Programs => programs::fill,
             Self::System => system::fill,
             Self::Settings => settings::fill,
             Self::Activity => activity::fill,
@@ -118,7 +118,6 @@ impl What {
     pub const ALL: Self = Self(u8::MAX);
 
     /// Whether at least one of these is among them.
-    #[allow(dead_code, reason = "for pages with parts that are slow to bring in line")]
     pub fn has(self, any: Self) -> bool {
         self.0 & any.0 != 0
     }
@@ -145,6 +144,11 @@ pub trait Living {
 
     /// What stands in the bar, asked after every update. Without anything to do right now, the bar is there and empty.
     fn bar(&self) -> Bar;
+
+    /// Goes one step back on the page, as Esc does, and says whether there was one.
+    fn back(&self) -> bool {
+        false
+    }
 
     /// Somebody looks at the page now, or not any more. For what moves or measures on its own.
     fn shown(&self, _is_shown: bool) {}
@@ -271,6 +275,10 @@ impl App {
             pages.miss(on, what);
             self.catch_up();
         }
+    }
+
+    pub(super) fn go_back(&self) -> bool {
+        self.pages().and_then(|pages| pages.find(self.page.get())).is_some_and(|living| living.back())
     }
 
     /// Brings the page that somebody sees in line, and everything around it.

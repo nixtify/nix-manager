@@ -99,4 +99,16 @@ impl Arrangement {
         self.tabs.append(&button);
         buttons.push((letter, button));
     }
+
+    /// Whether there is only room for one pane at a time.
+    pub fn is_folded(&self) -> bool {
+        self.tabs.is_mapped()
+    }
+
+    /// Shows this pane where there is only room for one, and says whether it was another one before.
+    pub fn choose(&self, letter: char) -> bool {
+        let button = self.buttons.borrow().iter().find(|(own, _)| *own == letter).map(|(_, one)| one.clone());
+        let hidden = button.filter(|button| !button.is_active());
+        hidden.inspect(|button| button.set_active(true)).is_some()
+    }
 }

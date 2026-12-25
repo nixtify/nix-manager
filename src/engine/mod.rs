@@ -25,6 +25,7 @@ pub mod history;
 pub mod index;
 pub mod kernel;
 pub mod known;
+pub mod linediff;
 pub mod listfile;
 pub mod lists;
 pub mod live;

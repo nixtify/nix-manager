@@ -707,6 +707,15 @@ pub fn columns(parts: Vec<(usize, gtk::Widget)>) -> gtk::Box {
     whole
 }
 
+/// Shows the whole text to a pointer where there was no room for it.
+pub fn whole_on_hover(label: &gtk::Label) {
+    label.set_has_tooltip(true);
+    label.connect_query_tooltip(|label, _, _, _, tooltip| {
+        tooltip.set_text(Some(&label.text()));
+        label.layout().is_ellipsized()
+    });
+}
+
 /// Text that a screen reader says and a pointer shows, for something that has no words of its own.
 pub fn describe(widget: &impl IsA<gtk::Widget>, text: &str) {
     widget.set_tooltip_text(Some(text));

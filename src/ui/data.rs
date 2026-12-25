@@ -9,7 +9,7 @@ use crate::{
         explain::Problem,
         facts::Health,
         generations::{self, Generation},
-        index::{self, Index},
+        index,
         lists::Home,
         lock::{self, Input},
         place::{self, Place},
@@ -132,6 +132,16 @@ impl Data {
         channels
     }
 
+    /// The list of packages for the system. Without one, that of new programs.
+    pub fn channel(&self, source: &str) -> String {
+        let programs = lock::Origin::from_url(source);
+        // There can be several releases of Nixpkgs, and nearly everybody calls the main one that.
+        let main = self.inputs.iter().filter(|input| input.name == "nixpkgs");
+        let origins = main.chain(&self.inputs).map(|input| &input.origin).chain([&programs]);
+        let mut channels = origins.filter(|origin| origin.is_nixpkgs()).filter_map(|origin| origin.branch());
+        channels.find(|branch| index::is_channel(branch)).unwrap_or("nixos-unstable").to_string()
+    }
+
     /// Switches in the file that the running system does not have yet.
     pub fn pending(&self) -> usize {
         let Some(catalog) = &self.catalog else { return 0 };
@@ -147,6 +157,4 @@ impl Data {
 pub struct Slow {
     pub installed: Option<Arc<Packages>>,
     pub store: Option<Arc<storage::Store>>,
-    /// The list of packages that was searched last, and its channel.
-    pub index: Option<(String, Arc<Index>)>,
 }

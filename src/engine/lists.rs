@@ -303,6 +303,16 @@ pub fn plan(place: &Place, changes: &[Change]) -> Result<Vec<Rewrite>> {
     Ok(rewrite(place, &known.lists, changes)?)
 }
 
+/// The text of one list, as it is and as it would be with these changes.
+pub fn text(place: &Place, name: &str, changes: &[Change]) -> Result<Rewrite> {
+    let path = locate(place, name)?;
+    if let Some(file) = plan(place, changes)?.into_iter().find(|file| file.path == path) {
+        return Ok(file);
+    }
+    let text = read(name, &path)?;
+    Ok(Rewrite { path, before: text.clone(), after: text })
+}
+
 fn rewrite(place: &Place, lists: &[String], changes: &[Change]) -> Result<Vec<Rewrite>, Problem> {
     let mut files: BTreeMap<PathBuf, Rewrite> = BTreeMap::new();
     for change in changes {

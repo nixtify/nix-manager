@@ -3,6 +3,7 @@
 mod activity;
 mod arrangement;
 mod bar;
+mod columns;
 mod data;
 mod diff;
 mod draft;
@@ -14,7 +15,6 @@ mod generations;
 mod head;
 mod jobs;
 mod keys;
-#[allow(dead_code, reason = "the pages that need a chosen row are built right now")]
 mod list;
 mod logo;
 mod messages;
@@ -45,7 +45,7 @@ mod window;
 mod words;
 
 use std::{
-    cell::{Cell, OnceCell, RefCell},
+    cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
     process::ExitCode,
     rc::Rc,
@@ -121,8 +121,8 @@ struct Choices {
     opened: Option<u32>,
     /// Switches and programs that are not in the configuration yet.
     draft: Draft,
-    /// What is typed into the search for programs.
-    query: String,
+    /// What somebody looks at and looks for on the page Programs.
+    programs: programs::Choice,
     shows_all: bool,
     /// The only kind of change that is shown.
     filter: Option<Kind>,
@@ -182,7 +182,6 @@ pub struct App {
     activity: RefCell<Option<activity::Parts>>,
     /// The new system that has already come in on its page.
     presented: Cell<i64>,
-    search: OnceCell<programs::Search>,
     overview: RefCell<Option<Rc<overview::Scene>>>,
     page: Cell<Page>,
     monitors: RefCell<Vec<gio::FileMonitor>>,
@@ -354,7 +353,6 @@ impl App {
             wanted: Cell::new(None),
             activity: RefCell::default(),
             presented: Cell::default(),
-            search: OnceCell::new(),
             overview: RefCell::default(),
             page: Cell::new(Page::ALL[0]),
             monitors: RefCell::default(),

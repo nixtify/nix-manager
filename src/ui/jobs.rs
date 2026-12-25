@@ -648,7 +648,6 @@ impl App {
             },
             // What is new for the programs depends on these lists, and so does the guess.
             move |result| {
-                app.slow.borrow_mut().index = None;
                 app.forget_guess();
                 if let Err(error) = result {
                     let title = Problem::of(&error).title;

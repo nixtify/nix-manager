@@ -1,347 +1,323 @@
-//! Programs that somebody installed without the configuration, and the search for new ones.
+//! The programs that somebody has chosen, and every other one that there is. What is changed here goes into the lists of
+//! the configuration, and is built once for all of it.
 
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-    sync::Arc,
-    time::Duration,
-};
+mod facts;
+mod file;
+mod foot;
+mod item;
+mod known;
+mod listing;
+mod rows;
+mod selected;
+mod start;
+mod subject;
 
-use gtk::{Align, glib, prelude::*};
+use std::{collections::HashSet, rc::Rc};
+
+use gtk::prelude::*;
 
 use super::{
     App,
+    arrangement::Arrangement,
     bar::{Action, Bar},
-    page::Page,
-    sheets,
-    widgets::{
-        Section, background, badge, button, clear, column, empty, icon_button, label, leave, line, paragraph,
-        spinner, text_button,
-    },
+    head::Head,
+    mosaic::Plan,
+    page::{Living, Page, What},
+    pane::Pane,
+    widgets::{Slot, column, label, line},
     words,
 };
-use crate::engine::{index::Index, lock::Origin};
+use crate::engine::{
+    index::Found,
+    listfile::plain_name,
+    lists::{Home, State},
+};
+use facts::{Asking, Facts};
+use file::File;
+use foot::Foot;
+use item::{Filter, Key};
+use known::Knowledge;
+use listing::Listing;
+use selected::Selected;
+use start::Start;
+use subject::{Standing, Subject};
 
-/// How many results are worth looking at. A better word helps more than a longer list.
-const RESULTS: usize = 40;
+/// The programs, and the one that is chosen.
+const PLANS: [Plan; 2] = [Plan { from: 760.0, map: &["PPPPDDD"] }, Plan { from: 0.0, map: &["=", "*"] }];
+const LIST: char = 'p';
+const DETAILS: char = 'd';
 
-/// The field and what it found. It stays the same widget, so that nothing disturbs somebody who types.
-pub struct Search {
-    entry: gtk::SearchEntry,
-    results: gtk::Box,
-    /// Grows with every letter, so that a slow answer never replaces a newer one.
-    turn: Cell<u32>,
-    found: RefCell<Vec<Found>>,
-    waiting: Cell<bool>,
+/// What somebody has chosen on this page. It stays while the window is closed.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Choice {
+    chosen: Option<Key>,
+    sought: String,
+    filter: Filter,
+    shows_file: bool,
+    /// How to get lists, in place of the chosen program.
+    shows_start: bool,
+    /// Where the next program goes.
+    category: Option<String>,
+    list: Option<String>,
 }
 
-#[derive(Clone)]
-struct Found {
-    attribute: String,
-    version: String,
-    description: String,
-    page: String,
-    is_free: bool,
-    is_blocked: bool,
+pub struct Programs {
+    app: Rc<App>,
+    panes: Arrangement,
+    head: Head,
+    listing: Listing,
+    side: Pane,
+    file_button: gtk::ToggleButton,
+    selected: Selected,
+    file: Rc<File>,
+    start: Start,
+    foot: Rc<Foot>,
+    /// What stands in the middle of the details while there is nothing else.
+    hint: Slot<&'static str>,
+    known: Rc<Knowledge>,
+    asking: Rc<Asking>,
+}
+
+impl Programs {
+    pub fn new(app: &Rc<App>) -> Rc<Self> {
+        let (known, asking) = (Knowledge::new(app), Asking::new(app));
+        let checking = Rc::clone(app);
+        let hint = "Look for updates (Ctrl+R)";
+        let head = Head::new().action("refresh", "Check", hint, move || checking.check());
+        let foot = Foot::new(app, &known);
+        let listing = Listing::new(app, &known, &foot);
+
+        let side = Pane::new("Details");
+        let file_button = gtk::ToggleButton::builder()
+            .label("File")
+            .tooltip_text("Shows what is written into your configuration")
+            .css_classes(["all"])
+            .build();
+        let showing = Rc::clone(app);
+        file_button.connect_clicked(move |button| {
+            let shows_file = button.is_active();
+            choose(&showing, |choice| choice.shows_file = shows_file);
+        });
+        let aside = line(0.0);
+        aside.add_css_class("filters");
+        aside.append(&file_button);
+        side.set_aside(&aside);
+        let again = Rc::clone(&asking);
+        let selected = Selected::new(app, move || again.retry());
+        let (file, start, hint) = (File::new(app), Start::new(app), Slot::new());
+        let content = column(0.0);
+        for part in [&selected.widget, &start.widget, &hint.place] {
+            content.append(part);
+        }
+        content.append(&file.widget);
+        side.set_content(&content);
+        side.add_row(&foot.widget);
+
+        let panes = Arrangement::new(app, Page::Programs, &PLANS);
+        panes.set_head(&head.widget);
+        panes.put(LIST, "Programs", &listing.pane);
+        panes.put(DETAILS, "Details", &side);
+        let page = Rc::new(Self {
+            app: Rc::clone(app),
+            panes,
+            head,
+            listing,
+            side,
+            file_button,
+            selected,
+            file,
+            start,
+            foot,
+            hint,
+            known,
+            asking,
+        });
+        page.listen();
+        page
+    }
+
+    /// Lets the list lead to the details.
+    fn listen(self: &Rc<Self>) {
+        let own = Rc::downgrade(self);
+        self.listing.list.when_opened(move |_| {
+            if let Some(own) = own.upgrade() {
+                own.panes.choose(DETAILS);
+                own.foot.focus();
+            }
+        });
+        // Without room for both, a click leads there as well. The keyboard only does that with Enter.
+        let click = gtk::GestureClick::new();
+        let own = Rc::downgrade(self);
+        click.connect_released(move |_, _, _, _| {
+            if let Some(own) = own.upgrade().filter(|own| own.panes.is_folded()) {
+                own.panes.choose(DETAILS);
+            }
+        });
+        self.listing.list.widget.add_controller(click);
+    }
+
+    /// Everything that somebody has, wants or looks at, by its name in a list.
+    fn names(&self) -> HashSet<String> {
+        let (data, choices) = (self.app.data.borrow(), self.app.choices.borrow());
+        let listed = data.home.lists().into_iter().flat_map(|lists| {
+            lists.programs.iter().map(|program| &program.name).chain(&lists.leaving).cloned()
+        });
+        let mine = data.programs.iter().filter_map(|entry| plain_name(entry.short()));
+        let chosen = match &choices.programs.chosen {
+            Some(Key::Package(name)) => Some(name.clone()),
+            _ => None,
+        };
+        let wanted = choices.draft.now().programs.keys().cloned();
+        listed.chain(mine).chain(wanted).chain(chosen).collect()
+    }
+
+    fn show_head(&self) {
+        let data = self.app.data.borrow();
+        let checked = match data.check.time {
+            0 => "not checked yet".to_string(),
+            time => format!("checked {}", words::ago(time)),
+        };
+        self.head.show("Programs", &format!("{}, {checked}", self.app.channel()));
+        self.head.set_busy(self.app.busy.checking.get());
+    }
+
+    /// What the index says about the program that is chosen.
+    fn found(&self, key: &Key) -> Option<Found> {
+        let name = match key {
+            Key::Package(name) => name.clone(),
+            Key::Mine(name) => {
+                let data = self.app.data.borrow();
+                let entry = data.programs.iter().find(|entry| entry.name == *name)?;
+                item::is_nixpkgs(entry).then(|| plain_name(entry.short())).flatten()?
+            }
+        };
+        self.known.about(&name)
+    }
+
+    fn show_side(&self, is_new: bool) {
+        let choice = self.app.choices.borrow().programs.clone();
+        let (home, is_loaded) = {
+            let data = self.app.data.borrow();
+            (data.home.clone(), data.is_loaded)
+        };
+        let subject = choice.chosen.as_ref().map(|key| Subject::new(&self.app, key, self.found(key)));
+        let has_lists = home.lists().is_some();
+        // Without a list, how to get one is what matters until somebody looks at a program.
+        let shows_start = is_loaded && !has_lists && (choice.shows_start || subject.is_none());
+        let subject = subject.filter(|_| !shows_start);
+        let shows_file = choice.shows_file && has_lists && subject.is_some();
+        self.file_button.set_visible(has_lists);
+        self.file_button.set_sensitive(subject.is_some());
+        self.file_button.set_active(shows_file);
+        self.start.widget.set_visible(shows_start);
+        self.file.widget.set_visible(shows_file);
+        self.selected.widget.set_visible(subject.is_some() && !shows_file);
+        self.foot.widget.set_visible(subject.is_some());
+        if shows_start {
+            self.start.show(&home);
+        }
+        self.hint.place.set_visible(subject.is_none() && !shows_start);
+        self.hint.show("Choose a program to see more about it", |place, text| {
+            place.append(&label(text, &["dim"]));
+        });
+        let facts = self.asking.about(subject.as_ref().and_then(|subject| subject.question.clone()));
+        match subject {
+            Some(subject) => self.show_subject(&subject, &facts, shows_file, is_new),
+            None => self.side.set_title("Details"),
+        }
+    }
+
+    fn show_subject(&self, subject: &Subject, facts: &Facts, shows_file: bool, is_new: bool) {
+        self.foot.show(subject, facts);
+        if !shows_file {
+            self.side.set_title("Details");
+            self.selected.show(subject, facts);
+            return;
+        }
+        let (data, choices) = (self.app.data.borrow(), self.app.choices.borrow());
+        let Some(lists) = data.home.lists() else { return };
+        let list = match &subject.standing {
+            Standing::Listed { line, .. } | Standing::Leaving(line) => line.list.clone(),
+            _ => lists.files.last().map(|list| list.name.clone()).unwrap_or_default(),
+        };
+        self.side.set_title(&list);
+        self.file.show(&list, choices.draft.now().changes(lists), &subject.name, is_new);
+    }
+}
+
+fn choose(app: &Rc<App>, change: impl FnOnce(&mut Choice)) {
+    change(&mut app.choices.borrow_mut().programs);
+    app.changed_on(&[Page::Programs], What::CHOICE);
+}
+
+impl Living for Programs {
+    fn widget(&self) -> gtk::Widget {
+        self.panes.widget()
+    }
+
+    fn update(&self, what: What) {
+        if what == What::LOOK {
+            return;
+        }
+        if what.has(What::DATA) {
+            self.asking.look_again();
+        }
+        if what.has(What::DATA | What::CHOICE) {
+            self.known.refresh(self.names());
+        }
+        self.show_head();
+        self.listing.update();
+        self.show_side(what.has(What::DATA));
+    }
+
+    fn bar(&self) -> Bar {
+        let app = &self.app;
+        if let Some(bar) = app.draft_bar(Page::Programs) {
+            return bar;
+        }
+        let data = app.data.borrow();
+        let names: Vec<String> = data.program_news.keys().cloned().collect();
+        if !names.is_empty() {
+            let title = format!("{} can be updated", words::count(names.len(), "program"));
+            let (updating, detail) = (Rc::clone(app), names.join(", "));
+            let update =
+                Action::new("download", "Update all", move || updating.update_programs(names.clone()));
+            return Bar::new(title, detail).action(update.best().ready(!app.is_working()));
+        }
+        let Home::Lists(lists) = &data.home else { return Bar::default() };
+        let is_here = |state: &State| *state == State::Built;
+        let built = lists.programs.iter().filter(|one| one.line.is_on && is_here(&one.state)).count();
+        let files: Vec<&str> = lists.files.iter().map(|list| list.name.as_str()).collect();
+        Bar::new(format!("{} in your system", words::count(built, "program")), files.join(", "))
+    }
+
+    fn shown(&self, is_shown: bool) {
+        if !is_shown {
+            self.asking.stop();
+        } else if self.app.data.borrow().is_loaded {
+            // Somebody may have changed a list in the meantime.
+            self.app.load(false);
+        }
+    }
+
+    fn back(&self) -> bool {
+        let shows_file = self.app.choices.borrow().programs.shows_file;
+        if shows_file {
+            choose(&self.app, |choice| choice.shows_file = false);
+        }
+        shows_file || self.panes.is_folded() && self.panes.choose(LIST)
+    }
 }
 
 impl App {
-    /// The list of packages that new programs come from.
+    /// The list of packages that the system comes from.
     fn channel(&self) -> String {
-        let origin = Origin::from_url(&self.settings.borrow().programs.address());
-        origin.branch().unwrap_or("nixos-unstable").to_string()
+        self.data.borrow().channel(&self.settings.borrow().programs.address())
     }
 
     /// Goes to the page and puts the cursor into the search.
     pub(super) fn search_programs(self: &Rc<Self>) {
         self.go(Page::Programs);
-        self.search_field().entry.grab_focus();
-    }
-
-    fn search_field(self: &Rc<Self>) -> &Search {
-        self.search.get_or_init(|| {
-            let entry = gtk::SearchEntry::builder()
-                .placeholder_text("Search in all packages of Nixpkgs")
-                .hexpand(true)
-                .build();
-            let results = column(16.0);
-            let app = Rc::downgrade(self);
-            entry.connect_changed(move |entry| {
-                let Some(app) = app.upgrade() else { return };
-                app.choices.borrow_mut().query = entry.text().trim().to_string();
-                let turn = app.search_field().turn.get() + 1;
-                app.search_field().turn.set(turn);
-                // A short pause, so that not every letter is a search of its own.
-                glib::timeout_add_local_once(Duration::from_millis(90), move || {
-                    if app.search_field().turn.get() == turn {
-                        app.search_now();
-                    }
-                });
-            });
-            Search {
-                entry,
-                results,
-                turn: Cell::new(0),
-                found: RefCell::default(),
-                waiting: Cell::new(false),
-            }
-        })
-    }
-
-    fn search_now(self: &Rc<Self>) {
-        let query = self.choices.borrow().query.clone();
-        let search = self.search_field();
-        if query.is_empty() {
-            search.found.borrow_mut().clear();
-            show_results(self);
-            return;
-        }
-        let turn = search.turn.get();
-        let channel = self.channel();
-        let known = self.slow.borrow().index.clone().filter(|(name, _)| *name == channel);
-        let known = known.map(|(_, index)| index);
-        if known.is_none() {
-            search.waiting.set(true);
-            show_results(self);
-        }
-        let app = Rc::clone(self);
-        background(
-            move || {
-                let index = match known.or_else(|| Index::recall(&channel)) {
-                    Some(index) => index,
-                    None => Index::update(&channel)?,
-                };
-                let found: Vec<Found> = index
-                    .find(&query)
-                    .iter()
-                    .take(RESULTS)
-                    .map(|one| one.entry())
-                    .map(|one| Found {
-                        attribute: one.attribute.into(),
-                        version: one.version.into(),
-                        description: one.description.into(),
-                        page: one.page.into(),
-                        is_free: one.is_free,
-                        is_blocked: one.is_blocked,
-                    })
-                    .collect();
-                Ok((channel, index, found))
-            },
-            move |result: anyhow::Result<(String, Arc<Index>, Vec<Found>)>| {
-                let search = app.search_field();
-                search.waiting.set(false);
-                match result {
-                    Ok((channel, index, found)) => {
-                        app.slow.borrow_mut().index = Some((channel, index));
-                        if search.turn.get() == turn {
-                            search.found.replace(found);
-                        }
-                    }
-                    Err(error) => app.tell(format!("Cannot search: {error}"), true),
-                }
-                show_results(&app);
-            },
-        );
-    }
-
-    pub(super) fn open_page(self: &Rc<Self>, address: &str) {
-        // Descriptions come from the internet, so only ordinary web pages are opened.
-        if !address.starts_with("https://") && !address.starts_with("http://") {
-            return;
-        }
-        let come_back = self.step_aside();
-        let app = Rc::clone(self);
-        gtk::UriLauncher::new(address).launch(
-            gtk::Window::NONE,
-            gtk::gio::Cancellable::NONE,
-            move |result| {
-                if let Err(error) = result {
-                    come_back();
-                    app.tell(format!("Cannot open the page: {error}"), true);
-                }
-                // The browser is what somebody wants to see now, so the panel stays away.
-            },
-        );
-    }
-}
-
-pub fn fill(app: &Rc<App>, content: &gtk::Box) {
-    let search = app.search_field();
-    // The field stays where it is, and only what is below it is written anew.
-    if search.entry.parent().is_none_or(|parent| parent != *content) {
-        clear(content);
-        leave(&search.entry);
-        leave(&search.results);
-        let words = column(4.0);
-        words.append(&paragraph("Programs", &["title"]));
-        let text = "Installed for your user only. The configuration of the system stays as it is.";
-        words.append(&paragraph(text, &["dim"]));
-        content.append(&words);
-        content.append(&search.entry);
-        content.append(&search.results);
-    }
-    news(app);
-    show_results(app);
-}
-
-/// Offers to update everything that has something new.
-fn news(app: &Rc<App>) {
-    let names: Vec<String> = app.data.borrow().program_news.keys().cloned().collect();
-    if names.is_empty() {
-        return;
-    }
-    let title = format!("{} can be updated", words::count(names.len(), "program"));
-    let updating = Rc::clone(app);
-    let detail = names.join(", ");
-    let update = Action::new("download", "Update all", move || updating.update_programs(names.clone()));
-    app.dock(Bar::new(title, detail).action(update.best().ready(!app.is_working())));
-}
-
-fn show_results(app: &Rc<App>) {
-    let search = app.search_field();
-    clear(&search.results);
-    if app.choices.borrow().query.is_empty() {
-        installed(app, &search.results);
-        history(app, &search.results);
-        return;
-    }
-    if search.waiting.get() {
-        let row = line(10.0);
-        row.append(&spinner());
-        row.append(&label("Getting the list of packages", &["dim"]));
-        search.results.append(&row);
-        return;
-    }
-    let found = search.found.borrow();
-    if found.is_empty() {
-        let text = "Try another word, or the name of the command.";
-        search.results.append(&empty("search", "Nothing with this name", text));
-        return;
-    }
-    let section = Section::new(&search.results, "Packages");
-    for one in found.iter() {
-        section.add(&result(app, one));
-    }
-}
-
-fn result(app: &Rc<App>, one: &Found) -> gtk::Box {
-    let data = app.data.borrow();
-    let is_mine = data.programs.iter().any(|program| program.short() == one.attribute);
-    let is_in_system =
-        app.slow.borrow().installed.as_ref().is_some_and(|packages| packages.1.contains(&one.attribute));
-    let row = line(12.0);
-    row.add_css_class("line");
-    let words = column(2.0);
-    words.set_hexpand(true);
-    let head = line(8.0);
-    head.append(&label(&one.attribute, &[]));
-    head.append(&label(&one.version, &["caption", "version"]));
-    if !one.is_free {
-        head.append(&badge("Not free software", ""));
-    }
-    if is_in_system && !is_mine {
-        head.append(&badge("In your system", "mild"));
-    }
-    words.append(&head);
-    if !one.description.is_empty() {
-        words.append(&label(&one.description, &["caption"]));
-    }
-    row.append(&words);
-    if !one.page.is_empty() {
-        let (opening, page) = (Rc::clone(app), one.page.clone());
-        row.append(&icon_button("link", "Open its web page", move || opening.open_page(&page)));
-    }
-
-    let busy =
-        app.job.borrow().as_ref().is_some_and(|job| job.title == format!("Installing {}", one.attribute));
-    if busy {
-        row.append(&spinner());
-    } else if is_mine {
-        row.append(&badge("Installed", "good"));
-    } else if one.is_blocked {
-        row.append(&badge("Broken or unsafe", "stale"));
-    } else {
-        let (adding, wanted) = (Rc::clone(app), one.clone());
-        let add = button("plus", "Install", &[], move || install(&adding, &wanted));
-        add.set_sensitive(!app.is_working());
-        row.append(&add);
-    }
-    row
-}
-
-fn install(app: &Rc<App>, one: &Found) {
-    if one.is_free {
-        app.add_program(&one.attribute, false);
-        return;
-    }
-    let (adding, name) = (Rc::clone(app), one.attribute.clone());
-    let text = "It is not free software. Nix only installs it if you agree to that.";
-    let title = format!("Install {name}?");
-    sheets::ask(app, &title, text, "Install", move || adding.add_program(&name, true));
-}
-
-fn installed(app: &Rc<App>, content: &gtk::Box) {
-    let data = app.data.borrow();
-    if data.programs.is_empty() {
-        let text = "What you install here is listed on this page.";
-        content.append(&empty("box", "No programs installed yet", text));
-        return;
-    }
-    let news = &data.program_news;
-    let section = Section::new(content, "Installed");
-    for one in &data.programs {
-        let detail = match news.get(&one.name) {
-            Some(Some(version)) => format!("{} → {version}", one.version),
-            Some(None) => format!("{}, a newer one may exist", one.version),
-            None => one.version.clone(),
-        };
-        let row = super::widgets::row("box", &one.name, &detail);
-        if news.contains_key(&one.name) {
-            row.append(&badge("Update", "new"));
-            let (updating, name) = (Rc::clone(app), one.name.clone());
-            let update = icon_button("download", "Update this program", move || {
-                updating.update_programs(vec![name.clone()]);
-            });
-            update.set_sensitive(!app.is_working());
-            row.append(&update);
-        }
-        let (asking, name) = (Rc::clone(app), one.name.clone());
-        let remove = icon_button("delete", "Remove", move || {
-            let (removing, gone) = (Rc::clone(&asking), name.clone());
-            let title = format!("Remove {name}?");
-            let text = "Its settings and your files stay. The history on this page can bring it back.";
-            sheets::confirm(&asking, &title, text, "Remove", move || removing.remove_program(&gone));
-        });
-        remove.set_sensitive(!app.is_working());
-        row.append(&remove);
-        section.add(&row);
-    }
-}
-
-fn history(app: &Rc<App>, content: &gtk::Box) {
-    let data = app.data.borrow();
-    if data.history.len() < 2 {
-        return;
-    }
-    let section = Section::new(content, "History");
-    for one in data.history.iter().take(6) {
-        let changes = match one.changes.as_slice() {
-            [] => "Nothing changed".into(),
-            [first, second, third, rest @ ..] if !rest.is_empty() => {
-                format!("{first}, {second}, {third} and {} more", rest.len())
-            }
-            some => some.join(", "),
-        };
-        let row = super::widgets::row("clock", &changes, &words::date(one.created));
-        if one.is_current {
-            row.append(&badge("Now", "mild"));
-        } else {
-            let (going, number) = (Rc::clone(app), one.number);
-            let back = text_button("Go back", &[], move || going.restore_programs(number));
-            back.set_valign(Align::Center);
-            back.set_sensitive(!app.is_working());
-            row.append(&back);
-        }
-        section.add(&row);
+        self.seek();
     }
 }
