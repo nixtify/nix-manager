@@ -7,7 +7,7 @@ use std::{
     time::Instant,
 };
 
-use gtk::{Orientation, glib, graphene, gsk, prelude::*, subclass::prelude::*};
+use gtk::{Orientation, gdk, glib, graphene, gsk, prelude::*, subclass::prelude::*};
 
 use super::{
     logo::decoded,
@@ -243,6 +243,46 @@ impl Lanes {
         motion.connect_motion(move |_, x, y| moves(Some((x, y))));
         motion.connect_leave(move |_| leaves(None));
         self.add_controller(motion);
+        self.follow_keys();
+    }
+
+    /// Tab goes to the rows as a whole, and the arrows from one to the next.
+    fn follow_keys(&self) {
+        self.set_focusable(true);
+        let (focus, keys) = (gtk::EventControllerFocus::new(), gtk::EventControllerKey::new());
+        let to = |choose: fn(Option<usize>, usize) -> Option<usize>| {
+            let lanes = self.downgrade();
+            move || {
+                let Some(lanes) = lanes.upgrade() else { return false };
+                let (now, count) = (lanes.imp().pointed.get(), lanes.imp().seats.borrow().taken());
+                let next = choose(now, count);
+                lanes.point_at(next);
+                lanes.mark(next);
+                next != now
+            }
+        };
+        let (enter, leave) = (to(|now, count| now.or((count > 0).then_some(0))), to(|_, _| None));
+        let up = to(|now, _| now.map(|at| at.saturating_sub(1)));
+        let down = to(|now, count| (count > 0).then(|| now.map_or(0, |at| (at + 1).min(count - 1))));
+        focus.connect_enter(move |_| _ = enter());
+        focus.connect_leave(move |_| _ = leave());
+        keys.connect_key_pressed(move |_, key, _, _| {
+            let has_moved = match key {
+                gdk::Key::Up => up(),
+                gdk::Key::Down => down(),
+                _ => false,
+            };
+            if has_moved { glib::Propagation::Stop } else { glib::Propagation::Proceed }
+        });
+        self.add_controller(focus);
+        self.add_controller(keys);
+    }
+
+    /// Shows which row the keyboard is at.
+    fn mark(&self, row: Option<usize>) {
+        for (at, lane) in self.imp().lanes.borrow().iter().enumerate() {
+            if row == Some(at) { lane.add_css_class("chosen") } else { lane.remove_css_class("chosen") }
+        }
     }
 
     fn lane_at(&self, x: f64, y: f64) -> Option<usize> {
@@ -402,7 +442,7 @@ impl Lane {
         let palette = &look.palette;
         let (light, filled) = if words.is_over && !words.has_failed { PAST } else { (1.0, 1.0) };
         let pen = own.pen.get_or_init(|| Pen::new(self));
-        let write = |size: Size, text: &str, place: (f32, f32), room: f32, color: gtk::gdk::RGBA| {
+        let write = |size: Size, text: &str, place: (f32, f32), room: f32, color: gdk::RGBA| {
             pen.write(snapshot, size, text, place, room, color)
         };
         let apart = pxf(APART).round();
@@ -440,7 +480,7 @@ impl Lane {
             let bar = pxf(BAR).round();
             let top = top + (pen.base(Size::Name) - bar).round();
             let radius = bar / 2.0 * look.corners.min(1.0);
-            let fill = |wide: f32, color: gtk::gdk::RGBA| {
+            let fill = |wide: f32, color: gdk::RGBA| {
                 let area = graphene::Rect::new(0.0, top, wide, bar);
                 snapshot.push_rounded_clip(&gsk::RoundedRect::from_rect(area, radius));
                 snapshot.append_color(&color, &area);

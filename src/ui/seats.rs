@@ -32,6 +32,11 @@ impl Seats {
         self.seats.resize(count, None);
     }
 
+    /// How many rows somebody has. They are taken from the top.
+    pub fn taken(&self) -> usize {
+        self.seats.iter().flatten().count()
+    }
+
     pub fn get(&self, row: usize) -> Option<Seat> {
         self.seats.get(row).copied().flatten()
     }

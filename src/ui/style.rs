@@ -154,6 +154,7 @@ button {{
 button:hover {{ background: {hover}; color: {on_hover}; border-color: transparent; }}
 button:active, button:checked {{ background: {primary}; color: {on_primary}; border-color: {primary}; }}
 button:focus-visible {{ outline: 2px solid {secondary}; outline-offset: 1px; }}
+lane.chosen {{ outline: 2px solid {secondary}; outline-offset: 4px; border-radius: {r_md}; }}
 button:disabled {{ opacity: 0.5; }}
 .card button {{ background: {surface}; }}
 .card button:hover {{ background: {hover}; color: {on_hover}; }}

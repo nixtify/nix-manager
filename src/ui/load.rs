@@ -22,12 +22,17 @@ use crate::{
     },
 };
 
+const WAITING: &str = "waiting";
+const PACKAGES: &str = "packages";
+
 pub struct Load {
     head: Head,
     blocks: Blocks,
     figures: Figures,
     pane: Pane,
     lanes: Lanes,
+    /// Has the packages, and words in their place until the first one begins.
+    either: gtk::Stack,
     busy: gtk::Label,
     countdown: RefCell<Countdown>,
 }
@@ -40,7 +45,12 @@ impl Load {
         let pane = Pane::new("In progress");
         let busy = label("", &["mono", "quiet"]);
         pane.set_aside(&busy);
-        pane.add_row(&lanes);
+        let either = gtk::Stack::new();
+        let waiting = label("Nothing has begun yet", &["dim"]);
+        waiting.set_halign(gtk::Align::Center);
+        either.add_named(&waiting, Some(WAITING));
+        either.add_named(&lanes, Some(PACKAGES));
+        pane.add_row(&either);
         let front = gtk::Box::new(gtk::Orientation::Vertical, whole.spacing());
         for part in [head.row.upcast_ref::<gtk::Widget>(), blocks.area.upcast_ref(), figures.row.upcast_ref()]
         {
@@ -48,7 +58,7 @@ impl Load {
         }
         whole.append(&front);
         whole.append(&pane);
-        Self { head, blocks, figures, pane, lanes, busy, countdown: RefCell::default() }
+        Self { head, blocks, figures, pane, lanes, either, busy, countdown: RefCell::default() }
     }
 
     /// `most` is how many packages in progress somebody wants to see at once.
@@ -93,7 +103,10 @@ impl Load {
         }
         let busy = state.items.iter().filter(|item| item.state == ItemState::Active).count();
         self.lanes.expect(busy);
-        set_text(&self.busy, &if busy > 0 { format!("{busy} at once") } else { String::new() });
+        let has_begun = busy + fetched + built > 0;
+        self.either.set_visible_child_name(if has_begun { PACKAGES } else { WAITING });
+        set_text(&self.busy, &format!("{busy} at once"));
+        self.busy.set_visible(busy > 0);
     }
 
     /// How long it will still take, as far as anybody can know. Something that was never built here can take a second or
