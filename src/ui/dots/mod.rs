@@ -99,10 +99,14 @@ impl Living for DotsPage {
             let choice = &self.app.choices.borrow().dots;
             (choice.folder.clone(), choice.version.clone())
         };
-        if version.is_some() {
-            self.app.choose_dots(folder, None);
+        // Below the folder is what the page says about signing in.
+        let is_covering = folder.is_some() && self.app.dots.borrow().needs_login();
+        match version {
+            Some(_) => self.app.choose_dots(folder, None),
+            None if is_covering => self.app.choose_dots(None, None),
+            None => return false,
         }
-        version.is_some()
+        true
     }
 }
 
@@ -164,7 +168,7 @@ impl Automatic {
         if let Some(state) = state.filter(|_| !app.is_working()) {
             self.switch.set_active(state.is_automatic);
         }
-        let note = gave_up.map(|time| format!("It stopped at a conflict, {}", words::moment(time)));
+        let note = gave_up.map(|time| format!("It stopped at a conflict {}", words::ago(time)));
         set_text(&self.note, &note.unwrap_or_default());
         self.note.set_visible(gave_up.is_some());
     }

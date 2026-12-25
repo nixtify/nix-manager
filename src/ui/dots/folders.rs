@@ -1,10 +1,6 @@
 //! All folders of `~/.config`, in groups that say where they are.
 
-use std::{
-    cell::{Cell, RefCell},
-    ffi::OsString,
-    rc::Rc,
-};
+use std::{cell::RefCell, ffi::OsString, rc::Rc};
 
 use gtk::{Align, pango::EllipsizeMode, prelude::*};
 
@@ -20,7 +16,10 @@ use super::{
     },
     footer::source,
 };
-use crate::engine::dots::{Caution, Folder, Standing, State};
+use crate::engine::{
+    dots::{Caution, Folder, Standing, State},
+    explain::Problem,
+};
 
 /// Folders that stand together, in this order. What is only here comes last, because it is the longest part.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,7 +90,7 @@ impl Item {
         Self {
             name: folder.name.clone(),
             shown: folder.name.to_string_lossy().into(),
-            fact: if is_urgent { "changed twice".into() } else { fact(folder, state) },
+            fact: if is_urgent { "on both sides".into() } else { fact(folder, state) },
             is_urgent: is_urgent || folder.standing == Standing::Gone,
             is_shared: Group::of(folder) == Group::Shared,
         }
@@ -189,9 +188,10 @@ impl Row for FolderRow {
 }
 
 /// Why there is no list.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 enum Reason {
     Reading,
+    Trouble(Problem),
     NoFolders,
     NotFound,
 }
@@ -201,7 +201,7 @@ pub struct Folders {
     seek: Seek,
     list: List<FolderRow>,
     shows: RefCell<Vec<Entry>>,
-    reason: Cell<Option<Reason>>,
+    reason: RefCell<Option<Reason>>,
 }
 
 impl Folders {
@@ -225,7 +225,7 @@ impl Folders {
         list.open_at_once();
         pane.add_row(&seek.widget);
         pane.set_content(&list.widget);
-        Self { pane, seek, list, shows: RefCell::default(), reason: Cell::default() }
+        Self { pane, seek, list, shows: RefCell::default(), reason: RefCell::default() }
     }
 
     pub fn update(&self, app: &App) {
@@ -239,7 +239,9 @@ impl Folders {
         let reason = match &known.state {
             _ if !entries.is_empty() => None,
             None => Some(Reason::Reading),
-            Some(state) if state.folders.is_empty() => Some(Reason::NoFolders),
+            Some(state) if state.folders.is_empty() => {
+                Some(state.problem.clone().map_or(Reason::NoFolders, Reason::Trouble))
+            }
             Some(_) => Some(Reason::NotFound),
         };
         if *self.shows.borrow() != entries {
@@ -247,15 +249,17 @@ impl Folders {
             self.list.set(entries);
         }
         self.list.choose(folder.as_ref().map(|name| name.to_string_lossy()).as_deref());
-        if self.reason.replace(reason) != reason {
-            self.pane.say(reason.map(words_of).as_ref());
+        if *self.reason.borrow() != reason {
+            self.pane.say(reason.as_ref().map(words_of).as_ref());
+            self.reason.replace(reason);
         }
     }
 }
 
-fn words_of(reason: Reason) -> gtk::Widget {
+fn words_of(reason: &Reason) -> gtk::Widget {
     match reason {
         Reason::Reading => super::waiting("Looking at your folders"),
+        Reason::Trouble(problem) => empty("alert", &problem.title, &problem.text()).upcast(),
         Reason::NoFolders => empty("folder", "Nothing yet", "There is no folder in ~/.config.").upcast(),
         Reason::NotFound => empty("folder", "Nothing found", "No folder has a name like this.").upcast(),
     }

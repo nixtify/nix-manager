@@ -98,7 +98,7 @@ impl App {
         }
         match copies {
             Some(copies) if is_sync => {
-                self.tell(format!("Both versions of what was changed twice are in {copies}"), false);
+                self.tell(format!("Both versions of what was changed on both sides are in {copies}"), false);
             }
             Some(copies) => text += &format!(". What was there before is in {copies}"),
             None => {}

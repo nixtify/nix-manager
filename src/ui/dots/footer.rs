@@ -101,10 +101,8 @@ fn words_for(known: &Known, state: &State, choice: &Choice) -> (String, String) 
     let title = match (open, traffic.conflicts.len()) {
         (0, 0) => both(&traffic.unsent, &traffic.waiting),
         (0, _) => return ("Every file has an answer".into(), "Sync now goes on with them".into()),
-        (1, _) => return ("One file needs you".into(), "It was changed on both computers".into()),
-        (count, _) => {
-            return (format!("{count} files need you"), "They were changed on both computers".into());
-        }
+        (1, _) => return ("One file needs you".into(), "Changed on both sides".into()),
+        (count, _) => return (format!("{count} files need you"), "Changed on both sides".into()),
     };
     (title, answered(known, state))
 }
@@ -114,14 +112,13 @@ fn waiting(count: usize) -> String {
     if count == 1 { "1 change waits".into() } else { format!("{count} changes wait") }
 }
 
-/// "3 changes here, 1 from laptop"
+/// "3 changes here", "1 change from laptop", or for both directions as short as their buttons.
 fn both(unsent: &[Change], waiting: &[Change]) -> String {
-    let here = || words::count(unsent.len(), "change");
     match (unsent.len(), waiting.len()) {
         (0, 0) => "Everything is the same".into(),
-        (_, 0) => format!("{} here", here()),
-        (0, count) => format!("{} {}", words::count(count, "change"), source(waiting)),
-        (_, count) => format!("{} here, {count} {}", here(), source(waiting)),
+        (here, 0) => format!("{} here", words::count(here, "change")),
+        (0, there) => format!("{} {}", words::count(there, "change"), source(waiting)),
+        (here, there) => format!("{here} to send, {there} to get"),
     }
 }
 

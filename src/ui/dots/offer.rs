@@ -84,7 +84,7 @@ pub fn offer(look: &Look, own: &str, copies: &Path, is_working: bool) -> Offer {
     let mut offer = match &look.version {
         Some(version) => way_back(look, version, own),
         None if look.sheets.iter().any(|sheet| sheet.is_torn) => Offer {
-            title: "Changed on both computers".into(),
+            title: "Changed on both sides".into(),
             text: format!("Choose what stays. Both versions are kept in {}", display(copies)),
             ..Offer::default()
         },
@@ -177,9 +177,11 @@ fn standing(look: &Look) -> Offer {
         }
     };
     let warnings = cautions.iter().take(REASONS).map(|caution| (caution.text(), caution.is_secret()));
+    let cut = (!look.files.is_all && look.sheets.is_empty())
+        .then(|| format!("The first {} are shown", look.files.list.len()));
     Offer {
         title: title.into(),
-        text: [size(folder), Some(text)].into_iter().flatten().collect::<Vec<_>>().join(". "),
+        text: [size(folder), cut, Some(text)].into_iter().flatten().collect::<Vec<_>>().join(". "),
         warnings: warnings.collect(),
         deeds,
         ..Offer::default()

@@ -31,6 +31,8 @@ pub const SIGN: f32 = 16.0;
 pub const AIR: (f32, f32) = (3.0, 16.0);
 /// How far the text of a row is inside of it.
 pub const INSET: f32 = 8.0;
+/// Height of questions about many files at most. Half a row says that there are more.
+pub const QUESTIONS: f32 = 176.0;
 /// Where more is hidden, this much fades out.
 pub const SOFT: f32 = 22.0;
 
@@ -328,7 +330,11 @@ button.shortcut {{ background: {container}; border-color: transparent; }}
 .folder {{ padding: 0 {space_s}; min-height: {control}; }}
 .folder.faint {{ color: {variant}; }}
 .offer {{ padding: 0 {space_s} {space_m}; margin-bottom: {space_s}; border-bottom: 1px solid {outline}; }}
-.questions {{ padding: 0 {space_s} {space_m}; margin-bottom: {space_s}; border-bottom: 1px solid {outline}; }}
+.questions {{ padding: 0 0 {space_m}; margin-bottom: {space_s}; border-bottom: 1px solid {outline}; }}
+.questions > viewport > box {{ padding: 0 {space_s}; }}
+.questions button:not(:checked):not(:hover) {{ background: transparent; color: {variant}; }}
+/* Only the bar has a bright button. */
+.questions button:checked {{ background: {highest}; border-color: {outline}; color: {on_surface}; }}
 .paper, .paper text {{ background: transparent; }}
 verses {{ color: {on_surface}; }}
 

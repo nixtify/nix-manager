@@ -8,7 +8,8 @@ use super::{
     super::{
         App,
         page::What,
-        widgets::{clear, column, label, line},
+        style,
+        widgets::{clear, column, label, line, px, scrolled},
     },
     known::Choice,
     look::Look,
@@ -16,8 +17,10 @@ use super::{
 use crate::engine::dots::{Traffic, Winner};
 
 pub struct Questions {
-    pub place: gtk::Box,
+    /// It scrolls if there are many files, so that what has changed in them stays in sight.
+    pub place: gtk::ScrolledWindow,
     app: Rc<App>,
+    rows: gtk::Box,
     shows: RefCell<Vec<Question>>,
 }
 
@@ -31,10 +34,14 @@ struct Question {
 
 impl Questions {
     pub fn new(app: &Rc<App>) -> Self {
-        let place = column(4.0);
+        let rows = column(4.0);
+        let place = scrolled(&rows);
         place.add_css_class("questions");
+        place.set_propagate_natural_height(true);
+        place.set_max_content_height(px(style::QUESTIONS));
+        place.set_vexpand(false);
         place.set_visible(false);
-        Self { place, app: Rc::clone(app), shows: RefCell::default() }
+        Self { place, app: Rc::clone(app), rows, shows: RefCell::default() }
     }
 
     pub fn show(&self, look: Option<&Look>, traffic: Option<&Traffic>, choice: &Choice, is_working: bool) {
@@ -53,7 +60,7 @@ impl Questions {
             shows.iter().map(|question| question.file.as_ref()).eq(asked.iter().copied())
         };
         if !is_same {
-            clear(&self.place);
+            clear(&self.rows);
             let questions = asked.into_iter().map(|file| self.ask(file.cloned(), all.len()));
             self.shows.replace(questions.collect());
         }
@@ -88,7 +95,7 @@ impl Questions {
             row.append(&button);
             (winner, button)
         });
-        self.place.append(&row);
+        self.rows.append(&row);
         Question { file, answers }
     }
 }

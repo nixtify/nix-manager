@@ -109,13 +109,8 @@ impl Dots {
         }
         live.has_changed(Changed::Dots);
         self.lead_to_repository(name, &copies, live)?;
-        let rest = if self.apps.iter().any(|app| name == app.as_str()) {
-            ""
-        } else {
-            ". Add it to the list of dots in your configuration, so that the others use it as well"
-        };
         Ok(Done {
-            text: format!("{shown} is in the repository now{rest}"),
+            text: format!("{shown} is in the repository now"),
             copies: copies.folder(),
             is_bad: false,
         })
