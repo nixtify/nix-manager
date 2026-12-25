@@ -563,6 +563,8 @@ fn desktop_is_light() -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::{fs, path::Path};
+
     use super::*;
 
     #[test]
@@ -580,5 +582,27 @@ mod tests {
         for wrong in ["panel status", "updates storage", "elsewhere", "panel panel"] {
             assert!(parse(wrong).is_err(), "{wrong}");
         }
+    }
+
+    /// GTK ends the program as soon as somebody opens the second of two widgets with the same name.
+    #[test]
+    fn every_widget_has_a_name_of_its_own() {
+        fn collect(folder: &Path, names: &mut Vec<String>) {
+            for entry in fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    collect(&path, names);
+                } else {
+                    let text = fs::read_to_string(&path).unwrap();
+                    let lines = text.lines().filter(|line| line.contains("const NAME: &'static str"));
+                    names.extend(lines.map(str::to_string));
+                }
+            }
+        }
+        let mut names = Vec::new();
+        collect(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui"), &mut names);
+        names.sort();
+        let twice: Vec<_> = names.windows(2).filter(|pair| pair[0] == pair[1]).collect();
+        assert!(names.len() > 10 && twice.is_empty(), "{twice:?}");
     }
 }
