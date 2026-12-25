@@ -25,7 +25,8 @@ pub fn growth(bytes: i64) -> String {
 pub fn count(number: usize, one: &str) -> String {
     // "entry" becomes "entries", but "day" becomes "days".
     let is_short = |start: &&str| !start.ends_with(['a', 'e', 'o', 'u']);
-    let (start, end) = one.strip_suffix('y').filter(is_short).map_or((one, "s"), |start| (start, "ies"));
+    let end = if one.ends_with('s') { "es" } else { "s" };
+    let (start, end) = one.strip_suffix('y').filter(is_short).map_or((one, end), |start| (start, "ies"));
     match number {
         1 => format!("1 {one}"),
         _ => format!("{number} {start}{end}"),
