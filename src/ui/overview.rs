@@ -16,13 +16,13 @@ use std::{
     time::Duration,
 };
 
-use gtk::{glib, prelude::*};
+use gtk::prelude::*;
 
 use super::{
     App,
     bar::Bar,
     mosaic::{Mosaic, Plan},
-    narrow,
+    motion, narrow,
     page::{Living, Page, What},
     pulse::Live,
     widgets::{background, column, scrolled},
@@ -188,7 +188,7 @@ impl Overview {
         }
         overview.page.put('k', &overview.shortcuts.widget);
         let ticking = Rc::downgrade(app);
-        repeat(&overview.page, CLOCK, move || {
+        motion::repeat(&overview.page, CLOCK, move |_| {
             if let Some(app) = ticking.upgrade() {
                 app.changed_on(&[Page::Overview], What::DATA);
             }
@@ -292,23 +292,5 @@ fn whole_on_hover(label: &gtk::Label) {
     label.connect_query_tooltip(|label, _, _, _, tooltip| {
         tooltip.set_text(Some(&label.text()));
         label.layout().is_ellipsized()
-    });
-}
-
-/// Does something again and again, but only while somebody can see the widget.
-fn repeat(widget: &impl IsA<gtk::Widget>, every: Duration, step: impl Fn() + 'static) {
-    let (step, running) = (Rc::new(step), Rc::new(Cell::new(None::<glib::SourceId>)));
-    let begins = Rc::clone(&running);
-    widget.connect_map(move |_| {
-        let step = Rc::clone(&step);
-        begins.set(Some(glib::timeout_add_local(every, move || {
-            step();
-            glib::ControlFlow::Continue
-        })));
-    });
-    widget.connect_unmap(move |_| {
-        if let Some(source) = running.take() {
-            source.remove();
-        }
     });
 }

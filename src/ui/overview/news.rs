@@ -10,6 +10,7 @@ use super::{
         App, activity,
         drawings::Lamps,
         jobs::Job,
+        motion,
         page::Page,
         sheets, spot,
         updates::brings,
@@ -18,7 +19,6 @@ use super::{
     },
     Need,
     module::{Headline, Module, at_bottom, data},
-    repeat,
 };
 use crate::{
     config::WindowMode,
@@ -80,7 +80,7 @@ impl News {
         module.add(&states);
         let news = Rc::new(Self { module, headline, states, detail, foot, job, lamps, action });
         let (app, own) = (Rc::downgrade(app), Rc::downgrade(&news));
-        repeat(&news.module.widget, EVERY, move || {
+        motion::repeat(&news.module.widget, EVERY, move |_| {
             if let (Some(app), Some(own)) = (app.upgrade(), own.upgrade())
                 && let Some(job) = &*app.job.borrow()
             {

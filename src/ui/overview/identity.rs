@@ -83,6 +83,7 @@ impl Identity {
         let logo = Logo::new();
         logo.set_vexpand(true);
         logo.set_has_tooltip(false);
+        logo.stay_awake();
         logo.update_property(&[accessible::Property::Label("NixOS")]);
         let list = column(0.0);
         list.set_valign(Align::Center);
