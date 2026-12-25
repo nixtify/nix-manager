@@ -4,8 +4,8 @@ pub mod battery;
 pub mod check;
 pub mod clients;
 pub mod commits;
-#[allow(dead_code, reason = "The page for it comes next")]
 pub mod details;
+pub mod draft;
 pub mod edit;
 #[allow(dead_code, reason = "The page for it comes next")]
 pub mod ending;
@@ -18,7 +18,6 @@ pub mod history;
 pub mod index;
 pub mod kernel;
 pub mod listfile;
-#[allow(dead_code, unused_imports, reason = "The page for it comes next")]
 pub mod lists;
 pub mod live;
 pub mod lock;
@@ -49,7 +48,6 @@ pub mod store;
 pub mod switches;
 pub mod traffic;
 pub mod vitals;
-#[allow(dead_code, reason = "The page for it comes next")]
 pub mod weight;
 
 /// Runs against a real Nix. Set `NIX_MANAGER_DEMO` to the folder of a configuration whose host is `demo`, and run

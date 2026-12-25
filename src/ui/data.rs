@@ -9,6 +9,7 @@ use crate::{
         facts::Health,
         generations::{self, Generation},
         index::{self, Index},
+        lists::Home,
         lock::{self, Input},
         place::{self, Place},
         prepare::Prepared,
@@ -32,6 +33,8 @@ pub struct Data {
     pub catalog: Option<Catalog>,
     /// What the file with the switches says.
     pub switches: Values,
+    /// The lists of programs in the configuration.
+    pub home: Home,
     pub remote: Option<Remote>,
     pub disk: Option<Disk>,
     pub usage: Usage,
@@ -62,6 +65,7 @@ impl Data {
             generations: generations::system(),
             catalog: Catalog::read(),
             switches: place.as_ref().and_then(|place| switches::read(place).ok()).unwrap_or_default(),
+            home: place.as_ref().map(Home::find).unwrap_or_default(),
             remote: of_git.and_then(Remote::read),
             unknown_files: of_git.map(Place::unknown_files).unwrap_or_default(),
             disk: storage::disk(),

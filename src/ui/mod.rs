@@ -7,6 +7,7 @@ mod arrangement;
 mod bar;
 mod data;
 mod diff;
+mod draft;
 mod drawings;
 mod filled;
 #[cfg(debug_assertions)]
@@ -61,7 +62,7 @@ use signal_hook::{
 use crate::{
     ID, NAME,
     config::{Emblem, Settings, Style, Ui, WindowMode},
-    engine::{explain::Problem, preview::Preview, status, status::Status, store::Kind, switches::Values},
+    engine::{draft::Draft, explain::Problem, preview::Preview, status, status::Status, store::Kind},
     theme::{self, Palette, Theme},
     util::Cancel,
 };
@@ -119,8 +120,8 @@ struct Choices {
     marked: BTreeSet<u32>,
     /// The generation whose changes are shown, with these changes once they are known.
     opened: Option<u32>,
-    /// Switches that are not in the file yet.
-    draft: Values,
+    /// Switches and programs that are not in the configuration yet.
+    draft: Draft,
     /// What is typed into the search for programs.
     query: String,
     shows_all: bool,

@@ -495,7 +495,6 @@ pub struct Reason {
 
 /// Finds out why a package is in a system, and what removing it brings. It is meant by the name of its entry in the
 /// index and not by its attribute, because the store knows nothing else. `None` if it is not there.
-#[allow(dead_code, reason = "The page for it comes next")]
 pub fn reason(system: &str, package: &str) -> Result<Option<Reason>> {
     Ok(Graph::of(&[system])?.reason(system, package))
 }

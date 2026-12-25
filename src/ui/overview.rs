@@ -28,7 +28,6 @@ use crate::{
         facts::{self, Facts},
         pull::Commit,
         store::Kind,
-        switches::Values,
     },
     paths,
     theme::{Color, Palette},
@@ -184,11 +183,6 @@ impl App {
             scene.identity.fill(&app);
         });
         scene
-    }
-
-    /// Builds what the configuration says, without updates.
-    pub(super) fn build_again(self: &Rc<Self>) {
-        self.prepare(Default::default(), Values::new(), Vec::new());
     }
 
     /// Shows the configuration in the file manager of the desktop.

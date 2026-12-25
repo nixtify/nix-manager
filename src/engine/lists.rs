@@ -10,7 +10,7 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 pub use super::listfile::{Action, Change};
 use super::{
@@ -37,13 +37,14 @@ const NO_SWITCH: &str = "is neither true nor false";
 const NEWS: usize = 3;
 
 /// Where programs can be written down on this computer.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub enum Home {
     /// The running system has lists.
     Lists(Lists),
     /// The module for NixOS is there, but it has no list yet.
     NoList(Proposal),
     /// Without the module, the only help is a line to copy: `line_to_copy`.
+    #[default]
     NoModule,
 }
 
@@ -82,7 +83,7 @@ pub struct Program {
 }
 
 /// Where a program stands, and what the line says.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Line {
     pub list: String,
     /// Empty for a line above all categories.
@@ -140,6 +141,13 @@ impl Home {
         Self::from(place, Known::of(generations::RUNNING))
     }
 
+    pub fn lists(&self) -> Option<&Lists> {
+        match self {
+            Self::Lists(lists) => Some(lists),
+            _ => None,
+        }
+    }
+
     fn from(place: &Place, known: Option<Known>) -> Self {
         match known {
             None => Self::NoModule,
@@ -190,7 +198,11 @@ impl Lists {
     /// Whether NixOS would install the package, as far as its licence goes. `Action::Allow` with the name of the entry
     /// allows it.
     pub fn allows(&self, entry: &index::Entry) -> bool {
-        entry.is_free || self.allows_unfree || self.allowed.get(entry.name) == Some(&true)
+        entry.is_free || self.allows_name(entry.name)
+    }
+
+    pub(super) fn allows_name(&self, name: &str) -> bool {
+        self.allows_unfree || self.allowed.get(name) == Some(&true)
     }
 }
 
