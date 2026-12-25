@@ -82,6 +82,11 @@ impl Arrangement {
         self.mosaic.rearrange(plans);
     }
 
+    /// Shows the tab that `Choices::tabs` names, for pages that open one themselves.
+    pub fn follow(&self) {
+        self.tabs.settle();
+    }
+
     /// Puts a pane where the maps have this small letter. The keyboard goes through the panes in the order in which
     /// they came, and so do the tabs.
     pub fn put(&self, letter: char, name: &str, pane: &Pane) {
