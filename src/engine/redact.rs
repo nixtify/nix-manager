@@ -390,6 +390,13 @@ mod tests {
     }
 
     #[test]
+    fn names_can_stay_but_no_token() {
+        let text = "/home/demo has ghp_abcDEF0123456789";
+        assert_eq!(for_others(text, None), "/home/demo has [removed]");
+        assert_eq!(for_others(text, Some(&person())), "~ has [removed]");
+    }
+
+    #[test]
     fn tokens_go() {
         let lines = [
             ("got ghp_abcDEF0123456789 from it", "got [removed] from it"),
