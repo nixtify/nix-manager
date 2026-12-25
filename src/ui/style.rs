@@ -143,6 +143,10 @@ pane:not(.console) shelf.choosing > .chosen {{ background: {surface}; }}
 .tabs button:checked {{ background: {container}; border-color: {outline}; color: {on_surface}; }}
 .source {{ border-bottom: 1px solid {outline}; padding: {space_xs} 0; }}
 .source.still {{ color: {variant}; }}
+.choice {{ padding: {space_s} 0; }}
+.choice .choice {{ padding: {space_xs} 0; }}
+.choice .details {{ padding-bottom: 0; }}
+.switches > .group:first-child {{ padding-top: {space_s}; }}
 .group {{ padding: {space_l} 0 {space_s} 0; }}
 .takes {{ min-height: {held}; margin-top: {space_m}; border-top: 1px solid {outline}; padding: {space_s} 0; }}
 .takes.blank {{ border-color: transparent; }}

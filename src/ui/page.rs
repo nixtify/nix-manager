@@ -10,8 +10,8 @@ use gtk::{StackTransitionType, gdk, prelude::*};
 
 use super::{
     App, activity, bar::Bar, dots::DotsPage, filled::Filled, generations::Generations, overview::Overview,
-    performance::Performance, programs::Programs, settings::SettingsPage, spot, storage::Storage, system,
-    updates::Updates,
+    performance::Performance, programs::Programs, settings::SettingsPage, spot, storage::Storage,
+    system::System, updates::Updates,
 };
 use crate::config::WindowMode;
 
@@ -117,7 +117,7 @@ impl Page {
             Self::Performance => return Performance::new(app),
             Self::Generations => return Rc::new(Generations::new(app)),
             Self::Storage => return Rc::new(Storage::new(app)),
-            Self::System => system::fill,
+            Self::System => return Rc::new(System::new(app)),
             Self::Settings => return Rc::new(SettingsPage::new(app)),
             Self::Activity => return Rc::new(activity::Activity::new(app)),
         };

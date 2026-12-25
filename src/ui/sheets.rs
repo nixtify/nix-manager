@@ -6,7 +6,7 @@ use gtk::{gdk, glib, prelude::*};
 
 use super::{
     App,
-    widgets::{background, button, clear, column, label, line, paragraph, px, spinner, text_button},
+    widgets::{background, clear, column, line, paragraph, px, text_button, waiting},
 };
 use crate::engine::splash;
 
@@ -137,21 +137,13 @@ pub fn answers(
 }
 
 /// Shows a picture of a boot splash, and can use it from the next start on.
-pub fn splash_button(app: &Rc<App>, theme: &str) -> gtk::Button {
-    let (asking, theme) = (Rc::clone(app), theme.to_string());
-    button("monitor", "Preview", &[], move || splash(&asking, &theme))
-}
-
-fn splash(app: &Rc<App>, theme: &str) {
+pub fn splash(app: &Rc<App>, theme: &str) {
     let sheet = sheet(&format!("Boot splash “{theme}”"));
     let room = column(8.0);
     room.set_size_request(-1, px(270.0));
     room.set_valign(gtk::Align::Fill);
-    let waiting = line(10.0);
-    waiting.set_halign(gtk::Align::Center);
+    let waiting = waiting("Drawing the picture");
     waiting.set_vexpand(true);
-    waiting.append(&spinner());
-    waiting.append(&label("Drawing the picture", &["dim"]));
     room.append(&waiting);
     sheet.append(&room);
     let row = line(8.0);

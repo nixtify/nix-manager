@@ -17,7 +17,7 @@ use crate::engine::{
     draft::Wanted,
     explain::Problem,
     lists::{self, Lists},
-    switches::{Catalog, Effect},
+    switches::Catalog,
 };
 
 impl App {
@@ -141,20 +141,14 @@ fn in_words(wanted: &Wanted, page: Page, catalog: Option<&Catalog>) -> String {
     }
     match wanted.switches.len() {
         0 => {}
-        count if !is_system => parts.push(format!("{} on System", words::count(count, "switch"))),
+        count if !is_system => parts.push(format!("{} on System", words::count(count, "change"))),
         _ => {
-            let switches = wanted.switches.iter();
-            let words = switches.map(|(key, value)| format!("{}: {}", system::title(key), value.text()));
-            parts.splice(0..0, words);
+            parts.splice(0..0, wanted.switches.iter().map(|(key, value)| system::says(key, value)));
         }
     }
     let effect = catalog.and_then(|catalog| wanted.switches.keys().map(|key| catalog.effect(key)).max());
-    let when = match effect.unwrap_or_default() {
-        Effect::Now => "",
-        Effect::Relogin => ". Needs a new login",
-        Effect::Reboot => ". Needs a restart",
-    };
-    parts.join(", ") + when
+    // The names can be too long for the bar, and this must not be lost.
+    system::sentences(&[system::needs(effect.unwrap_or_default()), &parts.join(", ")])
 }
 
 #[cfg(test)]
@@ -171,7 +165,7 @@ mod tests {
         assert_eq!(in_words(&wanted, Page::Programs, None), "mpv, vlc");
         assert_eq!(in_words(&wanted, Page::System, None), "2 programs on Programs");
         wanted.switches.insert("apps.office".into(), Value::Switch(true));
-        assert_eq!(in_words(&wanted, Page::Programs, None), "mpv, vlc, 1 switch on System");
-        assert_eq!(in_words(&wanted, Page::System, None), "Apps: office: On, 2 programs on Programs");
+        assert_eq!(in_words(&wanted, Page::Programs, None), "mpv, vlc, 1 change on System");
+        assert_eq!(in_words(&wanted, Page::System, None), "Apps: office on, 2 programs on Programs");
     }
 }
