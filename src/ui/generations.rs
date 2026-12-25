@@ -220,7 +220,7 @@ impl Living for Generations {
 
     fn update(&self, _: What) {
         let app = &self.app;
-        app.weigh_if_unknown();
+        app.weigh();
         compare(app);
         let (data, differences) = (app.data.borrow(), app.differences.borrow());
         let list = &data.generations;

@@ -10,7 +10,8 @@ use gtk::{gdk, prelude::*};
 
 use super::{
     App, activity, bar::Bar, dots::DotsPage, filled::Filled, generations::Generations, overview::Overview,
-    performance::Performance, programs, settings, spot, storage::Storage, system, updates::Updates,
+    performance::Performance, programs, settings::SettingsPage, spot, storage::Storage, system,
+    updates::Updates,
 };
 use crate::config::WindowMode;
 
@@ -52,6 +53,17 @@ impl Page {
         matches!(self, Self::Activity | Self::Settings)
     }
 
+    /// What it is for, if the program is whole without it. Then the settings can leave it out of the navigation.
+    pub fn optional(self) -> Option<&'static str> {
+        match self {
+            Self::Programs => Some("Search, install and remove programs"),
+            Self::Dots => Some("Folders of ~/.config that dots keeps"),
+            Self::Performance => Some("What keeps the computer busy"),
+            Self::System => Some("Switches, desktop and start"),
+            _ => None,
+        }
+    }
+
     pub fn named(word: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|page| page.name().eq_ignore_ascii_case(word))
     }
@@ -87,11 +99,11 @@ impl Page {
     }
 
     /// The Overview and the settings never have anything to do, and use the room. In the side panel the bar is also the
-    /// place for the job, but the Overview has a module for that.
-    fn has_bar(self, is_panel: bool) -> bool {
+    /// place for a job, but the Overview has a module for that.
+    fn has_bar(self, has_job: bool) -> bool {
         match self {
             Self::Overview => false,
-            Self::Settings => is_panel,
+            Self::Settings => has_job,
             _ => true,
         }
     }
@@ -106,7 +118,7 @@ impl Page {
             Self::Storage => return Rc::new(Storage::new(app)),
             Self::Programs => programs::fill,
             Self::System => system::fill,
-            Self::Settings => settings::fill,
+            Self::Settings => return Rc::new(SettingsPage::new(app)),
             Self::Activity => activity::fill,
         };
         Rc::new(Filled::new(app, self, fill))
@@ -264,24 +276,32 @@ impl App {
         self.view.borrow().as_ref().map(|view| Rc::clone(&view.pages))
     }
 
-    /// The pages that make sense on this computer.
-    pub(super) fn pages_here(&self) -> impl Iterator<Item = Page> {
-        let has_dots = self.dots.borrow().place.is_some();
-        Page::ALL.into_iter().filter(move |page| has_dots || *page != Page::Dots)
+    /// Whether the page makes sense on this computer. A window finds that out when it opens.
+    pub(super) fn has_page(&self, page: Page) -> bool {
+        page != Page::Dots || self.dots.borrow().place.is_some()
+    }
+
+    /// The pages of the navigation in their order, without the two at its end. One that is left out in the settings is
+    /// among them for as long as somebody looks at it.
+    pub(super) fn pages_here(&self) -> Vec<Page> {
+        let ui = &self.settings.borrow().ui;
+        let is_hidden =
+            |page: Page| page.optional().is_some() && ui.hides(page.name()) && page != self.page.get();
+        let is_here = |page: &Page| !page.is_last() && self.has_page(*page) && !is_hidden(*page);
+        Page::ALL.into_iter().filter(is_here).collect()
     }
 
     /// The keys that lead to a page.
     pub(super) fn keys_to(&self, page: Page) -> Option<String> {
-        match page {
-            Page::Activity => None,
-            Page::Settings => Some("Ctrl+,".into()),
-            page => self.pages_here().position(|other| other == page).map(|at| format!("Ctrl+{}", at + 1)),
+        if page == Page::Settings {
+            return Some("Ctrl+,".into());
         }
+        self.pages_here().iter().position(|other| *other == page).map(|at| format!("Ctrl+{}", at + 1))
     }
 
     /// Shows a page.
     pub(super) fn go(self: &Rc<Self>, page: Page) {
-        let page = self.pages_here().find(|one| *one == page).unwrap_or(Page::Overview);
+        let page = if self.has_page(page) { page } else { Page::Overview };
         self.page.set(page);
         let Some(pages) = self.pages() else { return };
         let living = pages.get(self, page);
@@ -295,7 +315,7 @@ impl App {
             self.show_bar();
         }
         if let Some(view) = &*self.view.borrow() {
-            view.sidebar.choose(page);
+            view.sidebar.choose(self, page);
         }
         pages.stack.set_visible_child_name(page.name());
     }
@@ -348,7 +368,7 @@ impl App {
             _ => living.bar(),
         };
         if let Some(view) = &*self.view.borrow() {
-            view.dock.widget.set_visible(self.page.get().has_bar(is_panel));
+            view.dock.widget.set_visible(self.page.get().has_bar(is_panel && self.is_working()));
             view.dock.show(bar);
         }
     }
@@ -363,6 +383,16 @@ fn scrollers(widget: &gtk::Widget) -> Vec<gtk::ScrolledWindow> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_that_goes_moves_no_number_of_those_that_stay() {
+        let is_optional: Vec<bool> = Page::ALL
+            .into_iter()
+            .filter(|page| !page.is_last())
+            .map(|page| page.optional().is_some())
+            .collect();
+        assert!(is_optional.is_sorted());
+    }
 
     #[test]
     fn what_is_missed_adds_up() {

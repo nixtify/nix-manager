@@ -7,7 +7,7 @@ mod parts;
 use std::{cell::RefCell, rc::Rc};
 
 use anyhow::Result;
-use gtk::{Align, glib, prelude::*};
+use gtk::{Align, prelude::*};
 
 use super::{
     App,
@@ -75,14 +75,15 @@ impl Living for Storage {
 
     fn update(&self, _: What) {
         let app = &self.app;
+        app.weigh();
         let (data, is_busy) = (app.data.borrow(), app.busy.weighing.get());
-        self.head.show(&title(&data.usage), &note(&data.usage, data.disk, is_busy));
+        let trouble = app.busy.unreadable.borrow().as_ref().map(|problem| problem.title.clone());
+        self.head.show(&title(&data.usage), &note(&data.usage, data.disk, is_busy, trouble));
         self.head.set_busy(is_busy);
         self.panes.follow();
         self.parts.update(app);
         self.content.update(app);
         self.gains.update(app);
-        app.weigh_if_unknown();
     }
 
     fn bar(&self) -> Bar {
@@ -112,8 +113,7 @@ impl Living for Storage {
     fn shown(&self, is_shown: bool) {
         let is_old = now() - self.app.data.borrow().usage.time > OLD;
         if is_shown && is_old && self.app.slow.borrow().store.is_some() {
-            let app = Rc::clone(&self.app);
-            glib::idle_add_local_once(move || app.weigh_again());
+            self.app.weigh_again();
         }
     }
 }
@@ -126,7 +126,7 @@ fn title(usage: &Usage) -> String {
 }
 
 /// The most important first, because a small window cuts off the end.
-fn note(usage: &Usage, disk: Option<Disk>, is_busy: bool) -> String {
+fn note(usage: &Usage, disk: Option<Disk>, is_busy: bool, trouble: Option<String>) -> String {
     let before =
         usage.before.map(|before| format!("It was {} before the clean up", words::size(before.total)));
     let measured = match usage.time {
@@ -134,8 +134,10 @@ fn note(usage: &Usage, disk: Option<Disk>, is_busy: bool) -> String {
         0 => None,
         time => Some(format!("Measured {}", words::ago(time))),
     };
+    // Without any numbers, the panes say it.
+    let trouble = trouble.filter(|_| usage.total > 0);
     let disk = disk.map(|disk| format!("{} free on the disk", words::size(disk.left)));
-    [before, measured, disk].into_iter().flatten().collect::<Vec<_>>().join(". ")
+    [trouble, before, measured, disk].into_iter().flatten().collect::<Vec<_>>().join(". ")
 }
 
 /// A link as people know it: "~/tool/result", or "~/tool" for the shell of a project.
@@ -183,7 +185,8 @@ impl Silence {
             Self::Nothing(title, reason) => empty("box", title, reason).upcast(),
             Self::Broken(problem) => {
                 let whole = column(0.0);
-                whole.append(&empty("alert", &problem.title, &problem.text()));
+                // Its advice is about the report of a job, and this is none.
+                whole.append(&empty("alert", &problem.title, &problem.reason));
                 let trying = Rc::clone(app);
                 let again = button("refresh", "Try again", &[], move || trying.weigh_again());
                 again.set_halign(Align::Center);
@@ -271,12 +274,14 @@ mod tests {
         let disk = Some(Disk { size: 770_000_000_000, left: 385_000_000_000 });
         let mut usage = Usage { total: 71_200_000_000, time: now() - 300, ..Usage::default() };
         assert_eq!(title(&usage), "Nix uses 71.2 GB");
-        assert_eq!(note(&usage, disk, false), "Measured 5 minutes ago. 385.0 GB free on the disk");
-        assert_eq!(note(&usage, disk, true), "Measuring. 385.0 GB free on the disk");
+        assert_eq!(note(&usage, disk, false, None), "Measured 5 minutes ago. 385.0 GB free on the disk");
+        assert_eq!(note(&usage, disk, true, None), "Measuring. 385.0 GB free on the disk");
+        let trouble = Some("Nix says nothing".into());
+        assert_eq!(note(&usage, None, false, trouble), "Nix says nothing. Measured 5 minutes ago");
         usage.before = Some(Before { time: now(), total: 90_000_000_000 });
-        assert_eq!(note(&usage, None, true), "It was 90.0 GB before the clean up. Measuring");
+        assert_eq!(note(&usage, None, true, None), "It was 90.0 GB before the clean up. Measuring");
         assert_eq!(
-            (title(&Usage::default()), note(&Usage::default(), None, false)),
+            (title(&Usage::default()), note(&Usage::default(), None, false, Some("No".into()))),
             ("Storage".into(), "".into())
         );
     }

@@ -158,8 +158,8 @@ pub struct Recorder {
 }
 
 impl Recorder {
-    /// Begins to write down a job that tells `live` what it does.
-    pub fn start(history: History, subject: Subject, live: &Live) -> Self {
+    /// Begins to write down a job that tells `live` what it does. Those that are older than `keep` days go.
+    pub fn start(history: History, keep: u32, subject: Subject, live: &Live) -> Self {
         let (ticket, before, reach) = (Ticket::default(), Snapshot::now(), subject.task.reach());
         if let Some(inbox) = live.log.0.clone() {
             let record = Record {
@@ -171,6 +171,7 @@ impl Recorder {
             };
             let writer = Writer {
                 history,
+                keep,
                 record,
                 live: live.clone(),
                 start: Instant::now(),
@@ -207,6 +208,7 @@ impl Recorder {
 /// The thread that writes.
 struct Writer {
     history: History,
+    keep: u32,
     record: Record,
     live: Live,
     start: Instant,
@@ -225,7 +227,7 @@ struct Writer {
 impl Writer {
     fn run(mut self, inbox: &Inbox) {
         self.save();
-        self.history.tidy();
+        self.history.tidy(self.keep);
         self.record.versions = Versions::read();
         self.is_saved = false;
         loop {
@@ -450,7 +452,7 @@ mod tests {
 
     fn start(history: &History) -> (Recorder, Live) {
         let live = Live::new(&[("Look up", ""), ("Build", "")]);
-        (Recorder::start(history.clone(), Subject::new("Building", Task::CleanUp), &live), live)
+        (Recorder::start(history.clone(), 30, Subject::new("Building", Task::CleanUp), &live), live)
     }
 
     fn failure(excerpt: &str) -> Ending {

@@ -42,6 +42,7 @@ impl Content {
         pane.set_aside(&count);
         let (keepers, rows) = (column(0.0), std::array::from_fn(|_| Entry::new()));
         keepers.add_css_class("keepers");
+        keepers.set_visible(false);
         for row in &rows {
             keepers.append(&row.widget);
         }

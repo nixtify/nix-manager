@@ -32,9 +32,7 @@ pub(super) const STATE: &str = "state.json";
 pub(super) const RUNNING: &str = "running";
 const SEEN: &str = "seen";
 
-/// How many jobs are remembered, and for how long.
-const KEPT: usize = 50;
-const AGE: i64 = 90 * 24 * 60 * 60;
+const DAY: i64 = 24 * 60 * 60;
 /// These stay however old they are, because a clock can be wrong.
 const NEWEST: usize = 10;
 
@@ -365,17 +363,19 @@ impl History {
         records
     }
 
-    /// Forgets old jobs, but never the last failure.
-    pub(super) fn tidy(&self) {
+    /// Forgets jobs that are older than this many days, but never the last failure. With 0 it never forgets any.
+    pub(super) fn tidy(&self, days: u32) {
+        if days == 0 {
+            return;
+        }
         let records = self.list();
         let last_failure = records.iter().find(|record| record.is_failure()).map(|record| record.number);
         let now = check::now();
-        for (at, number) in self.numbers().into_iter().enumerate() {
-            let is_old = || {
-                let record = records.iter().find(|record| record.number == number);
-                at >= NEWEST && record.is_some_and(|record| now - record.started > AGE)
-            };
-            if (at >= KEPT || is_old()) && Some(number) != last_failure && !is_running(&self.folder(number)) {
+        for number in self.numbers().into_iter().skip(NEWEST) {
+            let record = records.iter().find(|record| record.number == number);
+            let started = record.map_or_else(|| last_change(&self.folder(number)), |record| record.started);
+            let is_old = now - started > i64::from(days) * DAY;
+            if is_old && Some(number) != last_failure && !is_running(&self.folder(number)) {
                 let _ = fs::remove_dir_all(self.folder(number));
             }
         }
@@ -529,20 +529,25 @@ mod tests {
             write(&history, number, RECORD, &format!(r#"{{"end":"{end}","started":{started}}}"#));
         };
         let now = check::now();
-        add(1, "Failed", now);
-        add(2, "Failed", now);
-        (3..=60).for_each(|number| add(number, "Worked", now));
-        history.tidy();
-        assert_eq!(history.numbers().len(), KEPT + 1);
-        assert_eq!(history.numbers().last(), Some(&2));
+        let all = |numbers: std::ops::RangeInclusive<u32>| numbers.rev().collect::<Vec<_>>();
+        add(1, "Failed", now - 8 * DAY);
+        add(2, "Failed", now - 8 * DAY);
+        (3..=20).for_each(|number| add(number, "Worked", now - 8 * DAY));
+        (21..=80).for_each(|number| add(number, "Worked", now));
+        for keep in [0, 30] {
+            history.tidy(keep);
+            assert_eq!(history.numbers(), all(1..=80));
+        }
+        history.tidy(7);
+        assert_eq!(history.numbers(), [all(21..=80), vec![2]].concat());
 
         // A clock that was wrong for a while makes records too old or too new, and the newest ones stay anyway.
-        (51..=60).for_each(|number| add(number, "Worked", 0));
-        (41..=50).for_each(|number| add(number, "Worked", now + 10 * AGE));
-        (31..=40).for_each(|number| add(number, "Worked", now - AGE - 1));
-        history.tidy();
-        let expected: Vec<u32> = (41..=60).rev().chain((11..=30).rev()).chain([2]).collect();
-        assert_eq!(history.numbers(), expected);
+        (71..=80).for_each(|number| add(number, "Worked", 0));
+        (61..=70).for_each(|number| add(number, "Worked", now + 100 * DAY));
+        // Nobody knows when this one was, but its file is new.
+        write(&history, 60, RECORD, "?");
+        history.tidy(7);
+        assert_eq!(history.numbers(), [all(21..=80), vec![2]].concat());
     }
 
     #[test]
@@ -554,7 +559,7 @@ mod tests {
         let lock = File::open(history.folder(1).join(RUNNING)).unwrap();
         lock.lock().unwrap();
         (2..=60).for_each(|number| write(&history, number, RECORD, r#"{"end":"Worked"}"#));
-        history.tidy();
-        assert_eq!(history.numbers().last(), Some(&1));
+        history.tidy(7);
+        assert_eq!(history.numbers(), (51..=60).rev().chain([1]).collect::<Vec<_>>());
     }
 }

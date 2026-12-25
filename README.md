@@ -131,6 +131,11 @@ They are kept in `~/.config/nix-manager/config.toml` and apply at once.
 - **Logo**: made of letters, pixels or triangles, or plain.
 - **Window**: floating above the others, an ordinary window, or a panel at the left or right side of the screen.
 - **Colors, corners and size**: those of the desktop, or your own.
+- **Pages**: Programs, Dots, Performance and System can be left out of the navigation.
+- **Jobs**: how long their history stays, whether a notification says how they ended, and whether names are taken out of
+  reports.
+
+A value that means nothing is said at its setting, and all others still count.
 
 By default, Nix Manager looks for updates when you open it and the last check is more than an hour old.
 
@@ -208,7 +213,7 @@ systems from the Nix store.
   stays for up to an hour, because most desktops only pass on a click on its notification while it runs.
 - Every job leaves a record below `~/.local/state/nix-manager/history`, with all that Nix said and without passwords. A
   failure is shown until you close it, also after a restart. "Copy" makes a report of it that leaves out your name, your
-  computer and private addresses.
+  computer and private addresses, unless you want them in it.
 
 ## Build from source
 

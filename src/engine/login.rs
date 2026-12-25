@@ -472,7 +472,7 @@ mod tests {
         assert_eq!(github.account(), None);
         let live = Live::new(&STEPS);
         let history = History::at(folder.0.join("history"));
-        let recorder = Recorder::start(history.clone(), Subject::new("Signing in", Task::SignIn), &live);
+        let recorder = Recorder::start(history.clone(), 30, Subject::new("Signing in", Task::SignIn), &live);
         let mut shown = None;
         let account = github
             .sign_in(&live, &Cancel::default(), |invitation| {

@@ -134,7 +134,8 @@ impl App {
             Page::Activity => before.unwrap_or(Page::Overview),
             page => page,
         };
-        let recorder = Recorder::start(History::open(), subject.clone(), &live);
+        let recorder =
+            Recorder::start(History::open(), self.settings.borrow().jobs.keep, subject.clone(), &live);
         self.job.replace(Some(Job {
             title: subject.title,
             cancel: cancel.clone(),
@@ -249,7 +250,8 @@ impl App {
         let waits = has_worked && has_step(prepare::COMPARE) && self.data.borrow().prepared.is_some();
         let to = if has_worked && has_step(prepare::SWITCH) { Page::Overview } else { job.from };
         let notice = Notice { text: ending.text, bad: ending.is_bad };
-        let message = (!self.is_focused() && !notice.text.is_empty()).then(|| message(&notice, &job.title));
+        let tells = self.settings.borrow().jobs.notify && !self.is_focused();
+        let message = (tells && !notice.text.is_empty()).then(|| message(&notice, &job.title));
         let record = job.recorder.ticket;
         if has_worked && !notice.bad {
             self.show_done(&job.task);
@@ -465,6 +467,15 @@ impl App {
         );
     }
 
+    /// What a report has in it, and what not.
+    pub(super) fn about_report(&self) -> &'static str {
+        if self.settings.borrow().jobs.nameless {
+            "Everything about this job. Names, addresses and passwords are left out"
+        } else {
+            "Everything about this job, with names and addresses. Only passwords are left out"
+        }
+    }
+
     /// Copies everything about the job that did not work, for somebody who helps.
     pub(super) fn copy_report(self: &Rc<Self>) {
         let Some((record, short)) = self.finished.borrow().as_ref().map(|finished| {
@@ -477,12 +488,13 @@ impl App {
             return;
         };
         let app = Rc::clone(self);
+        let is_nameless = self.settings.borrow().jobs.nameless;
         background(
             move || {
-                let (history, person) = (History::open(), Person::here());
+                let (history, person) = (History::open(), is_nameless.then(Person::here));
                 Ok(match record.number().and_then(|number| history.read(number)) {
-                    Some(record) => report::write(&history, &record, &person),
-                    None => redact::private(&short, &person),
+                    Some(record) => report::write(&history, &record, person.as_ref()),
+                    None => redact::for_others(&short, person.as_ref()),
                 })
             },
             move |text: Result<String>| match text {
@@ -592,6 +604,7 @@ impl App {
         }
         if data.generations != self.data.borrow().generations {
             self.slow.borrow_mut().store = None;
+            self.busy.unreadable.replace(None);
             self.differences.borrow_mut().clear();
             let exists = |number: &u32| data.generations.iter().any(|one| one.number == *number);
             self.choices.borrow_mut().marked.retain(exists);
@@ -677,25 +690,17 @@ impl App {
         );
     }
 
-    /// Reads the whole store, to know what takes how much room.
+    /// Reads the whole store, to know what takes how much room. After a failure it waits until somebody asks again.
     pub(super) fn weigh(self: &Rc<Self>) {
         if !self.data.borrow().is_loaded
             || self.slow.borrow().store.is_some()
+            || self.busy.unreadable.borrow().is_some()
             || self.busy.weighing.replace(true)
         {
             return;
         }
         let list = self.data.borrow().generations.clone();
         self.weigh_with(move || Store::read(&list));
-    }
-
-    /// The same for a page that shows it, unless it is known already or cannot be read.
-    pub(super) fn weigh_if_unknown(self: &Rc<Self>) {
-        if self.slow.borrow().store.is_none() && self.busy.unreadable.borrow().is_none() {
-            // Not right now, because it brings the page in line again.
-            let app = Rc::clone(self);
-            glib::idle_add_local_once(move || app.weigh());
-        }
     }
 
     /// The same for a store of which is known what is different, which only takes a moment.
@@ -708,8 +713,9 @@ impl App {
     }
 
     fn weigh_with(self: &Rc<Self>, find: impl FnOnce() -> Result<Store> + Send + 'static) {
-        self.busy.unreadable.replace(None);
-        self.changed_on(&WEIGHED, What::DATA);
+        let app = Rc::clone(self);
+        // Later, because a page may ask for this while it is brought in line.
+        glib::idle_add_local_once(move || app.changed_on(&WEIGHED, What::DATA));
         let before = self.data.borrow().usage.before;
         let app = Rc::clone(self);
         background(
@@ -740,6 +746,7 @@ impl App {
     /// The store has changed, so what was known about it is old.
     pub(super) fn weigh_again(self: &Rc<Self>) {
         self.slow.borrow_mut().store = None;
+        self.busy.unreadable.replace(None);
         self.busy.is_outdated.set(self.busy.weighing.get());
         self.weigh();
     }

@@ -1,136 +1,216 @@
 //! All settings on one page. Every change applies and is saved at once.
 
-use std::rc::Rc;
+mod columns;
+mod rows;
 
-use gtk::prelude::*;
+use std::{cell::Cell, mem::take, rc::Rc};
+
+use gtk::{pango::EllipsizeMode, prelude::*};
 
 use super::{
-    App, drawings,
+    App,
+    bar::Bar,
+    drawings,
+    head::Head,
     logo::Logo,
-    widgets::{
-        Section, choice, clear, column, columns, describe, label, line, paragraph, px, segments, setting,
-        text_button, toggle,
-    },
+    narrow,
+    page::{Living, Page, What},
+    pane::Soft,
+    style,
+    widgets::{column, label, line, paragraph, px, set_class, set_text, text_button},
+    words::count,
 };
 use crate::{
     NAME, TITLE,
-    config::{Appearance, Corners, Emblem, Programs, Settings, Side, Size, Style, WindowMode},
+    config::{Appearance, Corners, Emblem, Mistakes, Programs, Settings, Side, Size, Style, WindowMode},
     paths,
     theme::{self, Source},
 };
+use columns::Columns;
+use rows::{Field, Group, Rows, Tone, Value, Words, value};
 
-/// Says that somebody is typing here and has not saved it.
-const UNSAVED: &str = "unsaved";
-/// One column gets no wider than this at 100%, so that controls stay close to their words.
-const WIDEST: f32 = 680.0;
+pub struct SettingsPage {
+    app: Rc<App>,
+    widget: gtk::Box,
+    head: Head,
+    /// What is wrong with the file as a whole.
+    trouble: gtk::Label,
+    rows: Rc<Rows>,
+    colors: Rc<Words>,
+    connect: Option<gtk::Button>,
+    folder: Rc<Field>,
+    host: Rc<Field>,
+    samples: Samples,
+}
 
-pub fn fill(app: &Rc<App>, content: &gtk::Box) {
-    // News from elsewhere must not wipe out what somebody types.
-    let focus = content.root().and_then(|root| root.focus()).filter(|focus| focus.is_ancestor(content));
-    if focus.is_some_and(|focus| focus.parent().is_some_and(|entry| entry.has_css_class(UNSAVED))) {
-        return;
+/// The preview pictures. They are smaller where there is less room.
+#[derive(Default)]
+struct Samples {
+    logos: Vec<Logo>,
+    forms: Vec<gtk::DrawingArea>,
+    /// The side of the panel in the pictures of the forms.
+    side: Rc<Cell<Side>>,
+}
+
+impl SettingsPage {
+    pub fn new(app: &Rc<App>) -> Self {
+        let (rows, mut samples) = (Rows::new(app), Samples::default());
+        let (look, colors, connect) = look(app, &rows, &mut samples);
+        let window = window(app, &rows, &mut samples);
+        let (configuration, folder, host) = configuration(&rows);
+        let (updates, jobs) = (updates(&rows, &app.settings.borrow()), jobs(&rows, &app.settings.borrow()));
+
+        let panes = Columns::new();
+        panes.add(columns::Side::Left, &look.pane);
+        panes.add(columns::Side::Left, &pages(app, &rows).pane);
+        panes.add(columns::Side::Right, &window.pane);
+        panes.add(columns::Side::Right, &configuration.pane);
+        panes.add(columns::Side::Right, &updates.pane);
+        panes.add(columns::Side::Right, &jobs.pane);
+
+        let (widget, head) = (column(style::GAP), Head::new());
+        widget.add_css_class("page");
+        let trouble = paragraph("", &[]);
+        trouble.set_visible(false);
+        widget.append(&head.widget);
+        widget.append(&trouble);
+        widget.append(&Soft::around(&panes));
+        widget.append(&foot());
+        let app = Rc::clone(app);
+        Self { app, widget, head, trouble, rows, colors, connect, folder, host, samples }
     }
-    clear(content);
-    let page = column(16.0);
-    page.append(&label("Settings", &["title"]));
-    // The sizes balance both columns: the look on the left, everything else on the right.
-    let parts = [
-        (9, look_section(app)),
-        (4, window_section(app)),
-        (4, configuration_section(app)),
-        (2, updates_section(app)),
-    ];
-    page.append(&columns(parts.map(|(size, part)| (size, part.upcast())).into()));
-    let about = line(16.0);
-    about.append(&label(&format!("{TITLE} {}", env!("CARGO_PKG_VERSION")), &["caption"]));
-    let file = label(&paths::display(&Settings::path()), &["caption", "mono"]);
-    file.set_selectable(true);
-    about.append(&file);
-    page.append(&about);
-    if super::wide() {
-        content.append(&page);
-    } else {
-        content.append(&at_most(&page, WIDEST));
+}
+
+impl Living for SettingsPage {
+    fn widget(&self) -> gtk::Widget {
+        self.widget.clone().upcast()
+    }
+
+    fn update(&self, _: What) {
+        let app = &self.app;
+        let lasts = if Settings::is_managed() {
+            "Changes last until the program ends, because Nix manages the file"
+        } else {
+            "Changes apply at once"
+        };
+        self.head.show("Settings", lasts);
+        self.show_trouble();
+
+        let source = app.theme.borrow().source;
+        let follows_desktop = source == Source::BuiltIn && !theme::has_noctalia();
+        let whom = if follows_desktop { "the desktop" } else { "Noctalia" };
+        self.colors.set(&format!("Automatic follows {whom}"), Tone::Usual);
+        if let Some(connect) = &self.connect {
+            let is_connected = source == Source::Template;
+            connect.set_sensitive(!is_connected);
+            connect.set_label(if is_connected { "Connected" } else { "Connect" });
+        }
+        self.show_place();
+        self.samples.update(app);
+        self.rows.update();
+    }
+
+    fn bar(&self) -> Bar {
+        Bar::default()
+    }
+
+    /// Takes back what is typed and not saved.
+    fn back(&self) -> bool {
+        let is_typing = !take(&mut self.app.choices.borrow_mut().typed).is_empty();
+        self.rows.update();
+        is_typing
+    }
+
+    fn shown(&self, is_shown: bool) {
+        // The page says it better.
+        if is_shown && let Some(warning) = warning(&self.app.mistakes.borrow()) {
+            self.app.forget(|notice| notice.text == warning);
+        }
     }
 }
 
-/// GTK only knows the least size of a widget. This one never scrolls, but it does know the largest.
-fn at_most(child: &gtk::Box, width: f32) -> gtk::ScrolledWindow {
-    gtk::ScrolledWindow::builder()
-        .child(child)
-        .hscrollbar_policy(gtk::PolicyType::Never)
-        .vscrollbar_policy(gtk::PolicyType::Never)
-        .propagate_natural_width(true)
-        .max_content_width(px(width))
-        .halign(gtk::Align::Center)
-        .build()
-}
-
-/// The usual choices, plus whatever the settings file says.
-fn with_current<T: Copy + PartialEq>(usual: &[T], current: T) -> (Vec<T>, usize) {
-    let mut options = usual.to_vec();
-    if !options.contains(&current) {
-        options.push(current);
+impl SettingsPage {
+    fn show_trouble(&self) {
+        if let Some(text) = trouble(&self.app.mistakes.borrow()) {
+            set_text(&self.trouble, &text);
+            set_class(&self.trouble, "bad", true);
+            self.trouble.set_visible(true);
+        } else if self.trouble.has_css_class("bad") {
+            // The words keep their place, so that nothing moves under the hand of somebody who has just changed something.
+            set_text(&self.trouble, "Saved. Next to the file is a copy of how it was before");
+            set_class(&self.trouble, "bad", false);
+            set_class(&self.trouble, "dim", true);
+        }
     }
-    let chosen = options.iter().position(|option| *option == current).unwrap_or(0);
-    (options, chosen)
-}
 
-/// Buttons in a row, each of which changes a setting to its value.
-fn options<T: Copy + PartialEq + 'static>(
-    app: &Rc<App>,
-    list: &'static [(&'static str, T)],
-    current: T,
-    set: fn(&mut Settings, T),
-) -> gtk::Box {
-    let names: Vec<&str> = list.iter().map(|(name, _)| *name).collect();
-    let chosen = list.iter().position(|(_, value)| *value == current).unwrap_or(0);
-    let changing = Rc::clone(app);
-    segments(&names, chosen, move |index| changing.change(|settings| set(settings, list[index].1)))
-}
-
-/// Pictures to choose from, side by side, with their names below.
-fn samples<T: Copy + PartialEq + 'static>(
-    app: &Rc<App>,
-    list: Vec<(&'static str, T, gtk::Widget)>,
-    current: T,
-    set: fn(&mut Settings, T),
-) -> gtk::Box {
-    let row = line(10.0);
-    row.set_homogeneous(true);
-    let mut first: Option<gtk::ToggleButton> = None;
-    for (name, value, picture) in list {
-        let content = column(8.0);
-        picture.set_hexpand(true);
-        content.append(&picture);
-        let words = label(name, &["caption"]);
-        words.set_xalign(0.5);
-        content.append(&words);
-        let button = gtk::ToggleButton::builder()
-            .child(&content)
-            .css_classes(["sample"])
-            .active(value == current)
-            .build();
-        button.set_group(first.as_ref());
-        describe(&button, name);
-        button.set_has_tooltip(false);
-        let changing = Rc::clone(app);
-        button.connect_toggled(move |button| {
-            if button.is_active() {
-                changing.change(|settings| set(settings, value));
-            }
-        });
-        first.get_or_insert_with(|| button.clone());
-        row.append(&button);
+    /// What the program has found with these values.
+    fn show_place(&self) {
+        let (data, settings) = (self.app.data.borrow(), self.app.settings.borrow());
+        let found = data.place.as_ref();
+        let folder = found.map(|place| paths::display(&place.folder)).unwrap_or_default();
+        self.folder.entry.set_placeholder_text(Some(&folder));
+        self.host.entry.set_placeholder_text(found.map(|place| place.host.as_str()));
+        let (text, tone) = if !data.is_loaded || found.is_some() {
+            ("Where flake.nix is", Tone::Usual)
+        } else if settings.configuration.folder.is_empty() {
+            ("There is no flake.nix in the usual places. Write down where yours is", Tone::Wrong)
+        } else {
+            ("There is no flake.nix in this folder", Tone::Wrong)
+        };
+        self.folder.words.set(text, tone);
     }
-    row
 }
 
-fn look_section(app: &Rc<App>) -> gtk::Box {
-    let page = column(0.0);
-    let section = Section::new(&page, "Look");
-    let ui = app.settings.borrow().ui.clone();
+impl Samples {
+    fn update(&self, app: &App) {
+        let (logo, form) = if narrow() { (72.0, 66.0) } else { (104.0, 84.0) };
+        self.logos.iter().for_each(|picture| picture.set_size_request(-1, px(logo)));
+        self.side.set(app.settings.borrow().ui.side);
+        for picture in &self.forms {
+            picture.set_content_height(px(form));
+            picture.queue_draw();
+        }
+    }
+}
 
+/// What somebody has to know who does not look at this page.
+pub fn warning(mistakes: &Mistakes) -> Option<String> {
+    if let Some(reason) = &mistakes.file {
+        return Some(format!("The settings cannot be read: {reason}. Using the defaults for now"));
+    }
+    (!mistakes.is_empty())
+        .then(|| "Something in the file of the settings means nothing. The page Settings says what".into())
+}
+
+/// What is wrong with the file as a whole. A wrong value is said at its setting.
+fn trouble(mistakes: &Mistakes) -> Option<String> {
+    if let Some(reason) = &mistakes.file {
+        return Some(format!(
+            "The file cannot be read: {reason}. These are the defaults. The first change writes a new file and keeps a \
+             copy of this one"
+        ));
+    }
+    let names: Vec<String> = mistakes.unknown.iter().map(|name| format!("“{name}”")).collect();
+    match names.as_slice() {
+        [] => None,
+        [name] => Some(format!("{name} is in the file, but there is no such setting")),
+        [names @ .., last] => {
+            Some(format!("{} and {last} are in the file, but there are no such settings", names.join(", ")))
+        }
+    }
+}
+
+/// The usual values, and the one that the file says.
+fn with_current<T: Copy + PartialEq>(usual: &[T], current: T, name: fn(T) -> String) -> Vec<(String, T)> {
+    let other = Some(current).filter(|current| !usual.contains(current));
+    usual.iter().copied().chain(other).map(|value| (name(value), value)).collect()
+}
+
+fn look(app: &Rc<App>, rows: &Rc<Rows>, samples: &mut Samples) -> (Group, Rc<Words>, Option<gtk::Button>) {
+    let look = Group::new(rows, "Look");
+    let styles = [("Console", Style::Console), ("Open", Style::Open)];
+    let styles = styles.map(|(name, style)| (name, style, drawings::style(style).upcast()));
+    look.pictures("Style", value!(ui.style), styles);
     let emblems = [
         ("Letters", Emblem::Letters),
         ("Pixels", Emblem::Pixels),
@@ -139,66 +219,42 @@ fn look_section(app: &Rc<App>) -> gtk::Box {
     ];
     let logos = emblems.map(|(name, emblem)| {
         let logo = Logo::sample(emblem);
-        logo.set_size_request(-1, px(if super::narrow() { 72.0 } else { 104.0 }));
+        samples.logos.push(logo.clone());
         (name, emblem, logo.upcast())
     });
-    let logos = samples(app, logos.into(), ui.logo, |settings, logo| settings.ui.logo = logo);
-    let styles = [("Console", Style::Console), ("Open", Style::Open)];
-    let styles = styles.map(|(name, style)| (name, style, drawings::style(style).upcast()));
-    let styles = samples(app, styles.into(), ui.style, |settings, style| settings.ui.style = style);
-    for (name, pictures) in [("Style", styles), ("Logo", logos)] {
-        let choice = column(8.0);
-        choice.append(&label(name, &[]));
-        choice.append(&pictures);
-        section.add(&choice);
-    }
-
-    let source = app.theme.borrow().source;
-    let words = match source {
-        Source::BuiltIn if !theme::has_noctalia() => "Automatic follows the desktop",
-        _ => "Automatic follows Noctalia",
-    };
-    let list = &[("Automatic", Appearance::Auto), ("Dark", Appearance::Dark), ("Light", Appearance::Light)];
-    let colors = options(app, list, ui.appearance, |settings, value| settings.ui.appearance = value);
-    section.add(&setting("Colors", words, &colors));
-
-    let list = &[
+    look.pictures("Logo", value!(ui.logo), logos);
+    let list = [("Automatic", Appearance::Auto), ("Dark", Appearance::Dark), ("Light", Appearance::Light)];
+    let colors = look.options("Colors", "", value!(ui.appearance), list);
+    let list = [
         ("Automatic", Corners::Auto),
         ("Square", Corners::Square),
         ("Round", Corners::Rounded),
         ("Extra", Corners::Extra),
     ];
-    let corners = options(app, list, ui.corners, |settings, value| settings.ui.corners = value);
-    section.add(&setting("Corners", "", &corners));
+    look.options("Corners", "", value!(ui.corners), list);
+    let percent = |size: u32| if size == 0 { "Automatic".into() } else { format!("{size}%") };
+    let usual = [0, 80, 90, 100, 110, 125, 150, 175, 200];
+    let list = with_current(&usual, app.settings.borrow().ui.scale, percent);
+    let words = "Automatic follows the height of the monitor";
+    look.list("Size of text and controls", words, value!(ui.scale), list);
 
-    let (sizes, chosen) = with_current(&[0, 80, 90, 100, 110, 125, 150, 175, 200], ui.scale);
-    let names: Vec<String> =
-        sizes.iter().map(|size| if *size == 0 { "Automatic".into() } else { format!("{size}%") }).collect();
-    let sizing = Rc::clone(app);
-    let scale = choice(&names.iter().map(String::as_str).collect::<Vec<_>>(), chosen, move |index| {
-        sizing.change(|settings| settings.ui.scale = sizes[index]);
-    });
-    section.add(&setting("Size of text and controls", "Automatic follows the height of the monitor", &scale));
-
-    if theme::has_noctalia() && source != Source::Template {
+    let can_connect = theme::has_noctalia() && app.theme.borrow().source != Source::Template;
+    let connect = can_connect.then(|| {
         let connecting = Rc::clone(app);
         let connect = text_button("Connect", &[], move || match theme::connect() {
             Ok(()) => connecting.tell("Connected. Noctalia now sends its colors", false),
             Err(error) => connecting.tell(format!("{error:#}"), true),
         });
-        let words = format!(
-            "Puts {NAME}.toml and a template into {}. New colors then arrive at once",
-            paths::display(&theme::noctalia_dir())
-        );
-        section.add(&setting("Colors from Noctalia", &words, &connect));
-    }
-    page
+        let folder = paths::display(&theme::noctalia_dir());
+        let words = format!("New colors arrive at once. Puts two files into {folder}");
+        look.row("Colors from Noctalia", &words, "", &connect);
+        connect
+    });
+    (look, colors, connect)
 }
 
-fn window_section(app: &Rc<App>) -> gtk::Box {
-    let page = column(0.0);
-    let section = Section::new(&page, "Window");
-    let ui = app.settings.borrow().ui.clone();
+fn window(app: &Rc<App>, rows: &Rc<Rows>, samples: &mut Samples) -> Group {
+    let window = Group::new(rows, "Window");
     let floats = gtk4_layer_shell::is_supported();
     if floats {
         let forms = [
@@ -206,124 +262,124 @@ fn window_section(app: &Rc<App>) -> gtk::Box {
             ("Window", WindowMode::Window),
             ("Side panel", WindowMode::Panel),
         ];
-        let forms = forms.map(|(name, form)| (name, form, drawings::form(form, ui.side).upcast()));
-        section.add(&samples(app, forms.into(), ui.window, |settings, form| settings.ui.window = form));
+        let forms = forms.map(|(name, form)| {
+            let picture = drawings::form(form, Rc::clone(&samples.side));
+            samples.forms.push(picture.clone());
+            (name, form, picture.upcast())
+        });
+        window.pictures("", value!(ui.window), forms);
     }
-    if ui.window != WindowMode::Panel || !floats {
-        let list = &[("Small", Size::Small), ("Medium", Size::Medium), ("Large", Size::Large)];
-        let size = options(app, list, ui.size, |settings, size| settings.ui.size = size);
-        section.add(&setting("Size of the window", "", &size));
+    // Another form makes a new window, and this page with it.
+    if app.settings.borrow().ui.window != WindowMode::Panel || !floats {
+        let list = [("Small", Size::Small), ("Medium", Size::Medium), ("Large", Size::Large)];
+        window.options("Size of the window", "", value!(ui.size), list);
     }
     if floats {
-        let list = &[("Left", Side::Left), ("Right", Side::Right)];
-        let side = options(app, list, ui.side, |settings, side| settings.ui.side = side);
-        let words = format!("“{NAME} panel” opens the side panel, whatever is chosen above");
-        section.add(&setting("Side of the panel", &words, &side));
+        let list = [("Left", Side::Left), ("Right", Side::Right)];
+        let words = format!("“{NAME} panel” opens it");
+        window.options("Side of the panel", &words, value!(ui.side), list);
     } else {
         let words =
             "Floating windows and the side panel need a desktop with layer shell, which this one lacks";
-        section.add(&paragraph(words, &["caption", "setting"]));
+        window.add(&paragraph(words, &["caption", "setting"]));
     }
-    page
+    window
 }
 
-/// A field that saves with Enter, and says so as soon as there is something to save.
-fn field(
-    app: &Rc<App>,
-    title: &str,
-    words: &str,
-    (text, found): (&str, &str),
-    set: fn(&mut Settings, String),
-) -> gtk::Box {
-    let entry = gtk::Entry::builder().text(text).placeholder_text(found).width_request(px(230.0)).build();
-    let row = setting(title, words, &entry);
-    let description = row.first_child().and_then(|words| words.last_child()).and_downcast::<gtk::Label>();
-    let (saved, words) = (text.to_string(), words.to_string());
-    entry.connect_changed(move |entry| {
-        let is_saved = entry.text().trim() == saved;
-        let Some(description) = &description else { return };
-        if is_saved {
-            entry.remove_css_class(UNSAVED);
-            description.remove_css_class("accent");
-            description.set_label(&words);
-        } else {
-            entry.add_css_class(UNSAVED);
-            description.add_css_class("accent");
-            description.set_label("Press Enter to save");
-        }
-    });
-    let changing = Rc::clone(app);
-    // Only when somebody is done, because half a path is no path.
-    entry.connect_activate(move |entry| {
-        if !entry.has_css_class(UNSAVED) {
-            return;
-        }
-        entry.remove_css_class(UNSAVED);
-        let text = entry.text().trim().to_string();
-        changing.change(|settings| set(settings, text));
-        changing.preview.replace(None);
-        changing.load(false);
-    });
-    row
-}
-
-fn configuration_section(app: &Rc<App>) -> gtk::Box {
-    let page = column(0.0);
-    let section = Section::new(&page, "Configuration");
-    let settings = app.settings.borrow().clone();
-    let (is_loaded, place) = {
-        let data = app.data.borrow();
-        (data.is_loaded, data.place.clone())
-    };
-    let folder = place.as_ref().map(|place| paths::display(&place.folder)).unwrap_or_default();
-    let host = place.as_ref().map(|place| place.host.clone()).unwrap_or_default();
-    let words = if is_loaded && place.is_none() {
-        "There is no flake.nix here. Write down where yours is"
-    } else {
-        "Where flake.nix is. Empty means the usual places"
-    };
-    let texts = (settings.configuration.folder.as_str(), folder.as_str());
-    section.add(&field(app, "Folder", words, texts, |settings, text| settings.configuration.folder = text));
-    let texts = (settings.configuration.host.as_str(), host.as_str());
+fn configuration(rows: &Rc<Rows>) -> (Group, Rc<Field>, Rc<Field>) {
+    let configuration = Group::new(rows, "Configuration");
+    let folder = configuration.field("Folder", "", value!(configuration.folder));
     let words = "Its name in nixosConfigurations";
-    section.add(&field(app, "Computer", words, texts, |settings, text| settings.configuration.host = text));
-    let standard = Programs::default().source;
-    let texts = (settings.programs.source.as_str(), standard.as_str());
-    let words = "The channel of Nixpkgs behind the page Programs";
-    section.add(&field(app, "Source of new programs", words, texts, |settings, text| {
-        settings.programs.source = if text.is_empty() { Programs::default().source } else { text };
-    }));
-    page
+    let host = configuration.field("Computer", words, value!(configuration.host));
+    let source = Value {
+        set: Rc::new(|settings: &mut Settings, text: String| {
+            settings.programs.source = if text.is_empty() { Programs::default().source } else { text };
+        }),
+        ..value!(programs.source)
+    };
+    configuration.field("New programs from", "The channel behind the page Programs", source);
+    (configuration, folder, host)
 }
 
-fn updates_section(app: &Rc<App>) -> gtk::Box {
-    let page = column(0.0);
-    let section = Section::new(&page, "Updates");
-    let updates = app.settings.borrow().updates.clone();
-    let switch = |name: &str, words: &str, is_on: bool, changed: Box<dyn Fn(bool)>| {
-        let switch = toggle(is_on, changed);
-        switch.update_property(&[gtk::accessible::Property::Label(name)]);
-        section.add(&setting(name, words, &switch));
-    };
-    let changing = Rc::clone(app);
-    switch(
-        "Check for updates",
-        "When the window opens and the last check is more than an hour old",
-        updates.check,
-        Box::new(move |is_on| changing.change(|settings| settings.updates.check = is_on)),
-    );
-    let changing = Rc::clone(app);
-    switch(
-        "Exact list of packages",
-        "Downloads the new sources in the background and evaluates them. Without it the list is an estimate",
-        updates.exact,
-        Box::new(move |is_on| {
-            changing.change(|settings| settings.updates.exact = is_on);
-            if !is_on {
-                changing.stop_looking_ahead();
-            }
-            changing.look_ahead();
-        }),
-    );
-    page
+/// Pages that not everybody needs.
+fn pages(app: &App, rows: &Rc<Rows>) -> Group {
+    let pages = Group::new(rows, "Pages");
+    let here = Page::ALL.into_iter().filter(|page| app.has_page(*page));
+    for (page, words) in here.filter_map(|page| Some((page, page.optional()?))) {
+        let is_shown = Value {
+            key: "ui.hidden",
+            get: Rc::new(move |settings| !settings.ui.hides(page.name())),
+            set: Rc::new(move |settings, is_shown| settings.ui.hide(page.name(), !is_shown)),
+        };
+        pages.switch(page.name(), words, is_shown);
+    }
+    pages
+}
+
+fn updates(rows: &Rc<Rows>, settings: &Settings) -> Group {
+    let updates = Group::new(rows, "Updates");
+    let words = "When the window opens and an hour has passed";
+    updates.switch("Check for updates", words, value!(updates.check));
+    let words = "Works it out in the background, needs more time";
+    updates.switch("Exact list of packages", words, value!(updates.exact));
+    let list = with_current(&[3, 5, 10, 20, 30, 50], settings.generations.keep, |count| count.to_string());
+    let words = "What stays when old ones are deleted";
+    updates.list("Generations to keep", words, value!(generations.keep), list);
+    updates
+}
+
+fn jobs(rows: &Rc<Rows>, settings: &Settings) -> Group {
+    let jobs = Group::new(rows, "Jobs");
+    let days = |days: u32| if days == 0 { "Always".into() } else { count(days as usize, "day") };
+    let list = with_current(&[7, 30, 0], settings.jobs.keep, days);
+    let words = "With the full log. The newest ten always stay";
+    jobs.options("Keep the history", words, value!(jobs.keep), list);
+    jobs.switch("Notify when a job ends", "Also when the window is closed", value!(jobs.notify));
+    let words = "Computer, user and addresses. Passwords and tokens never get in";
+    jobs.switch("Take names out of reports", words, value!(jobs.nameless));
+    jobs
+}
+
+/// The program and its file, at the lower edge of the window.
+fn foot() -> gtk::Box {
+    let foot = line(16.0);
+    let program = label(&format!("{TITLE} {}", env!("CARGO_PKG_VERSION")), &["caption"]);
+    program.set_hexpand(true);
+    let file = label(&paths::display(&Settings::path()), &["caption", "mono"]);
+    file.set_ellipsize(EllipsizeMode::Start);
+    file.set_selectable(true);
+    foot.append(&program);
+    foot.append(&file);
+    foot
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_the_file_says_can_always_be_chosen() {
+        let names = |current| -> Vec<String> {
+            with_current(&[7, 30], current, |days| days.to_string())
+                .into_iter()
+                .map(|(name, _)| name)
+                .collect()
+        };
+        assert_eq!(names(30), ["7", "30"]);
+        assert_eq!(names(90), ["7", "30", "90"]);
+    }
+
+    #[test]
+    fn trouble_is_said_once() {
+        let of = |unknown: &[&str]| {
+            let unknown = unknown.iter().map(|name| name.to_string()).collect();
+            trouble(&Mistakes { unknown, ..Mistakes::default() })
+        };
+        assert_eq!(of(&[]), None);
+        assert_eq!(&*of(&["a"]).unwrap(), "“a” is in the file, but there is no such setting");
+        assert_eq!(
+            &*of(&["a", "b", "c"]).unwrap(),
+            "“a”, “b” and “c” are in the file, but there are no such settings"
+        );
+    }
 }
