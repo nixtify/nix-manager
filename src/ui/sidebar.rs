@@ -117,9 +117,13 @@ impl Sidebar {
         spot.set_small(is_compact);
         set_class(&self.widget, "compact", is_compact);
         self.widget.set_width_request(width(is_compact));
-        for (_, button) in &self.buttons {
+        for (page, button) in &self.buttons {
             if let Some(content) = button.child() {
                 content.set_halign(if is_compact { Align::Center } else { Align::Start });
+            }
+            if let Some(keys) = page.keys() {
+                // The name is not said twice.
+                button.set_tooltip_text(Some(&if is_compact { hint(*page, &keys) } else { keys }));
             }
         }
         hide_words(self.widget.upcast_ref(), is_compact);
@@ -142,7 +146,12 @@ fn hide_words(widget: &gtk::Widget, is_hidden: bool) {
 fn button(app: &Rc<App>, page: Page, content: &gtk::Box) -> gtk::ToggleButton {
     let button = gtk::ToggleButton::builder().child(content).css_classes(["nav"]).build();
     describe(&button, page.name());
+    button.set_tooltip_text(page.keys().map(|keys| hint(page, &keys)).as_deref());
     let app = Rc::clone(app);
     button.connect_clicked(move |_| app.go(page));
     button
+}
+
+fn hint(page: Page, keys: &str) -> String {
+    format!("{} ({keys})", page.name())
 }

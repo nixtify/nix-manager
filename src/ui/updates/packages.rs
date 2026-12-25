@@ -11,10 +11,10 @@ use gtk::{Align, pango::EllipsizeMode, prelude::*};
 use super::{
     super::{
         App,
-        ahead::Outlook,
         diff::{Line, usual},
         generations::{self, Difference},
         list::{List, Row},
+        outlook::Outlook,
         page::{Page, What},
         pane::Pane,
         seek::Seek,
