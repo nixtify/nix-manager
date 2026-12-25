@@ -1,53 +1,17 @@
-//! What takes how much room, and how to get some of it back.
+//! The room on the disk, and the jobs that give some of it back.
 
-use std::{collections::BTreeMap, ffi::CString, path::Path, process::Command, time::Instant};
+use std::{ffi::CString, path::Path, time::Instant};
 
 use anyhow::{Context, Result};
-use serde::{Deserialize, Serialize};
 
 use super::{
     explain::Problem,
-    generations::{self, Generation},
     live::{ItemKind, ItemState, Live},
     nixlog::{self, Reader},
     run,
-    store::{self, Graph, Set},
+    store::{self, Graph},
 };
 use crate::util::Cancel;
-
-/// Everything that is known about the store, in bytes.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Usage {
-    pub time: i64,
-    pub total: u64,
-    /// The running system and what the computer starts with.
-    pub system: u64,
-    /// Only needed by older generations.
-    pub older: u64,
-    pub profiles: u64,
-    /// Kept by something else, such as links of builds in a project.
-    pub other: u64,
-    /// Not needed by anything.
-    pub free: u64,
-    pub paths: usize,
-    /// How many packages the running system has.
-    pub packages: usize,
-    /// For each generation: the size of all it needs, and what would become free without it.
-    pub generations: BTreeMap<u32, (u64, u64)>,
-    /// The biggest packages of the running system.
-    pub biggest: Vec<(String, String, u64)>,
-    /// What keeps things alive besides generations and profiles.
-    pub keepers: Vec<(String, u64)>,
-}
-
-/// The store with everything in it, to find out what a selection of generations would free.
-pub struct Store {
-    graph: Graph,
-    generations: Vec<(u32, Set)>,
-    /// What is needed by anything that is not a generation.
-    rest: Set,
-}
 
 /// The size of a disk and what is left of it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -75,124 +39,11 @@ pub fn room(path: &str) -> Option<Disk> {
     Some(Disk { size: data.f_blocks as u64 * block, left: data.f_bavail as u64 * block })
 }
 
-/// Links that keep things alive: from where, and to what.
-fn roots() -> Vec<(String, String)> {
-    let mut command = Command::new("nix-store");
-    command.args(["--gc", "--print-roots"]);
-    run::clean(&mut command);
-    let text = run::read(command).unwrap_or_default();
-    text.lines()
-        .filter_map(|line| line.split_once(" -> "))
-        .map(|(from, to)| {
-            (from.trim().trim_matches('"').to_string(), to.trim().trim_matches('"').to_string())
-        })
-        .collect()
-}
-
-impl Store {
-    /// Reads everything. With a big store that takes a few seconds.
-    pub fn read(generations: &[Generation]) -> Result<(Self, Usage)> {
-        let graph = Graph::everything()?;
-        let all_roots = roots();
-        let below = |paths: &[&str]| graph.below(paths.iter().copied());
-        let sets: Vec<(u32, Set)> = generations.iter().map(|one| (one.number, below(&[&one.path]))).collect();
-
-        let mut system = graph.nothing();
-        for one in generations.iter().filter(|one| one.is_protected()) {
-            system.join(&below(&[&one.path]));
-        }
-        for path in [generations::RUNNING, generations::BOOTED].iter().filter_map(super::store::target) {
-            system.join(&below(&[&path]));
-        }
-        let mut older = graph.nothing();
-        sets.iter().for_each(|(_, set)| older.join(set));
-
-        let is_system =
-            |link: &str| link.starts_with("/nix/var/nix/profiles/system") || link.starts_with("/run/");
-        let is_profile = |link: &str| link.contains("/profiles/") || link.contains("home-manager");
-        let (mut profiles, mut other, mut rest) = (graph.nothing(), graph.nothing(), graph.nothing());
-        let mut running = graph.nothing();
-        let mut keepers = BTreeMap::new();
-        for (link, path) in all_roots.iter().filter(|(_, path)| graph.has(path)) {
-            let set = below(&[path]);
-            if !link.starts_with("/nix/var/nix/profiles/system-") {
-                rest.join(&set);
-            }
-            if is_profile(link) && !is_system(link) {
-                profiles.join(&set);
-            } else if link.starts_with("/proc/") || link.starts_with('{') {
-                running.join(&set);
-                other.join(&set);
-            } else if !is_system(link) {
-                keepers.insert(link.clone(), graph.size(&set.without(&older)));
-                other.join(&set);
-            } else {
-                system.join(&set.without(&older));
-            }
-        }
-        rest.join(&system);
-        keepers.insert("Programs that are running".to_string(), graph.size(&running.without(&older)));
-
-        // Each byte counts once, for the most important thing that needs it.
-        let mut counted = system.clone();
-        let mut next = |set: &Set| {
-            let size = graph.size(&set.without(&counted));
-            counted.join(set);
-            size
-        };
-        let (older_size, profiles_size, other_size) = (next(&older), next(&profiles), next(&other));
-        let (total, needed) = (graph.total(), graph.size(&counted));
-        let mut keepers: Vec<(String, u64)> = keepers.into_iter().filter(|(_, size)| *size > 0).collect();
-        keepers.sort_by_key(|(_, size)| std::cmp::Reverse(*size));
-        keepers.truncate(20);
-
-        let packages = graph.packages(&system);
-        let mut biggest: Vec<(String, String, u64)> = packages
-            .0
-            .into_iter()
-            .map(|(name, package)| {
-                (name, package.versions.into_iter().collect::<Vec<_>>().join(", "), package.size)
-            })
-            .collect();
-        let package_count = biggest.len();
-        biggest.sort_by_key(|(_, _, size)| std::cmp::Reverse(*size));
-        biggest.truncate(40);
-
-        let store = Self { generations: sets, rest, graph };
-        let sizes = store.generations.iter().map(|(number, set)| {
-            let alone = store.freed(&|other| other == *number);
-            (*number, (store.graph.size(set), alone))
-        });
-        let usage = Usage {
-            time: super::check::now(),
-            total,
-            system: store.graph.size(&system),
-            older: older_size,
-            profiles: profiles_size,
-            other: other_size,
-            free: total.saturating_sub(needed),
-            paths: store.graph.len(),
-            generations: sizes.collect(),
-            packages: package_count,
-            biggest,
-            keepers,
-        };
-        Ok((store, usage))
-    }
-
-    /// How much becomes free without the chosen generations.
-    pub fn freed(&self, is_chosen: &dyn Fn(u32) -> bool) -> u64 {
-        let (mut kept, mut gone) = (self.rest.clone(), self.graph.nothing());
-        for (number, set) in &self.generations {
-            if is_chosen(*number) { gone.join(set) } else { kept.join(set) }
-        }
-        self.graph.size(&gone.without(&kept))
-    }
-}
-
 pub const CLEAN_STEPS: [(&str, &str); 2] = [("Look around", "search"), ("Delete", "delete")];
 pub const REMOVE: &str = "Remove";
 pub const REMOVE_STEPS: [(&str, &str); 2] = [(super::prepare::PASSWORD, "lock"), (REMOVE, "delete")];
+/// NixOS has this if somebody has asked for it with `nix.optimise.automatic`.
+const OPTIMISE_TIMER: &str = "/etc/systemd/system/nix-optimise.timer";
 pub const OPTIMISE_STEPS: [(&str, &str); 1] = [("Link the same files", "link")];
 
 /// Deletes everything that nothing needs. The answer is how many bytes that gave back.
@@ -321,13 +172,10 @@ pub fn delete(numbers: &[u32], live: &Live, cancel: &Cancel, on_ready: impl Fn()
     super::root::run(&arguments, live, cancel, ready, || Ok(())).map(drop)
 }
 
-/// Whether Nix already takes care of files that are there twice.
+/// Whether Nix takes care on its own of files that are there twice, with every build or once in a while.
 pub fn optimises_itself() -> bool {
-    let read = |path: &str| std::fs::read_to_string(Path::new(path)).unwrap_or_default();
-    read("/etc/nix/nix.conf").lines().any(|line| {
-        line.split_once('=')
-            .is_some_and(|(key, value)| key.trim() == "auto-optimise-store" && value.trim() == "true")
-    })
+    let answer = run::read(run::nix(&["config", "show", "auto-optimise-store"]));
+    answer.is_ok_and(|answer| answer.trim() == "true") || Path::new(OPTIMISE_TIMER).exists()
 }
 
 #[cfg(test)]

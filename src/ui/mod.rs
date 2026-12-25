@@ -60,7 +60,10 @@ use signal_hook::{
 use crate::{
     ID, NAME,
     config::{Emblem, Settings, Style, Ui, WindowMode},
-    engine::{explain::Problem, preview::Preview, status, status::Status, store::Kind, switches::Values},
+    engine::{
+        explain::Problem, links::Removed, preview::Preview, status, status::Status, store::Kind,
+        switches::Values, usage::Part,
+    },
     theme::{self, Palette, Theme},
     util::Cancel,
 };
@@ -131,6 +134,10 @@ struct Choices {
     source: Option<String>,
     /// What somebody looks for among the packages of the update.
     packages: updates::Choice,
+    /// The part of the store whose packages are listed.
+    part: Part,
+    /// Builds that somebody has let go. They can be taken back until the next clean up.
+    let_go: Vec<Removed>,
     /// The tab that was seen last on a page without room for everything at once.
     tabs: BTreeMap<Page, char>,
 }
@@ -142,6 +149,8 @@ struct Busy {
     /// Whether nobody answered the last time that somebody asked. What was known before stays.
     silent: Cell<bool>,
     weighing: Cell<bool>,
+    /// Why nobody could look into the store the last time.
+    unreadable: RefCell<Option<Problem>>,
     loading: Cell<bool>,
     comparing: Cell<bool>,
     /// The search for the exact list of packages.

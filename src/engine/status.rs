@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    check::Check, generations, lock, place, place::Place, prepare::Prepared, profiles, storage::Usage,
+    check::Check, generations, lock, place, place::Place, prepare::Prepared, profiles, usage::Usage,
 };
 use crate::config::Settings;
 

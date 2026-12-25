@@ -14,7 +14,7 @@ use super::{
     words,
 };
 use crate::{
-    engine::storage::optimises_itself,
+    engine::usage::Part as Owner,
     paths,
     theme::{Color, Palette},
 };
@@ -47,7 +47,7 @@ pub fn fill(app: &Rc<App>, content: &gtk::Box) {
         let parts: [(&str, u64, Paint); 5] = [
             ("Your system", usage.system, |palette| palette.primary),
             ("Older generations", usage.older, |palette| palette.primary.mix(palette.surface, 0.4)),
-            ("Your programs", usage.profiles, |palette| palette.primary.mix(palette.surface, 0.65)),
+            ("Your programs", usage.programs, |palette| palette.primary.mix(palette.surface, 0.65)),
             ("Other things in use", usage.other, |palette| palette.on_surface_variant),
             ("Not needed", usage.free, |palette| palette.error),
         ];
@@ -84,7 +84,7 @@ pub fn fill(app: &Rc<App>, content: &gtk::Box) {
     let linking = Rc::clone(app);
     let optimise = button("link", "Optimise", &[], move || linking.optimise());
     optimise.set_sensitive(!app.is_working());
-    let text = if optimises_itself() {
+    let text = if usage.is_optimised {
         "Your system already does this after every build"
     } else {
         "Stores identical files only once. This can take a few minutes"
@@ -92,16 +92,19 @@ pub fn fill(app: &Rc<App>, content: &gtk::Box) {
     section.add(&setting("Optimise", text, &optimise));
 
     let mut parts = Vec::new();
-    if !usage.biggest.is_empty() {
+    let biggest =
+        usage.contents.get(&Owner::System).map(|content| content.largest.as_slice()).unwrap_or_default();
+    if !biggest.is_empty() {
         let part = column(18.0);
         let section = Section::new(&part, "The largest packages of your system");
-        let largest = usage.biggest.first().map_or(1, |(_, _, size)| *size).max(1);
-        for (name, version, size) in usage.biggest.iter().filter(|(name, ..)| name != "source").take(12) {
+        let largest = biggest.first().map_or(1, |item| item.size).max(1);
+        for item in biggest.iter().filter(|item| item.name != "source").take(12) {
+            let (name, version, size) = (&item.name, item.versions.join(", "), &item.size);
             let row = line(12.0);
             row.add_css_class("line");
             let words = line(8.0);
             words.append(&label(name, &[]));
-            words.append(&label(version, &["caption", "version"]));
+            words.append(&label(&version, &["caption", "version"]));
             words.set_hexpand(true);
             row.append(&words);
             let meter = drawings::meter(*size as f64 / largest as f64);
@@ -115,10 +118,12 @@ pub fn fill(app: &Rc<App>, content: &gtk::Box) {
         }
         parts.push((12, part.upcast()));
     }
-    if !usage.keepers.is_empty() {
+    if !usage.holders.is_empty() {
         let part = column(10.0);
         let section = Section::new(&part, "Other things that are in use");
-        for (link, size) in usage.keepers.iter().take(12) {
+        for holder in usage.holders.iter().take(12) {
+            let place = holder.link.places.first().map(|place| place.display().to_string());
+            let (link, size) = (&place.unwrap_or_default(), &holder.alone);
             let row = line(12.0);
             row.add_css_class("line");
             let shown = if link.starts_with('/') { paths::display(link.as_ref()) } else { link.clone() };

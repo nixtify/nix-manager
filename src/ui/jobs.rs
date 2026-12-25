@@ -39,9 +39,9 @@ use crate::{
         redact::{self, Person},
         report,
         root::{self, Done},
-        status,
-        storage::{self, Store},
+        status, storage,
         switches::Values,
+        usage::Store,
     },
     util::{Cancel, Cancelled},
 };
@@ -52,6 +52,8 @@ type Steps = [(&'static str, &'static str)];
 const BEAT: Duration = Duration::from_millis(80);
 /// How long the end of a job can be seen before the program goes on.
 const REST: Duration = Duration::from_millis(1400);
+/// The pages that say how much room something takes.
+const WEIGHED: [Page; 3] = [Page::Overview, Page::Generations, Page::Storage];
 /// How long the program waits for the record of a job. A disk that hangs must not hold up anything else.
 const PATIENCE: Duration = Duration::from_secs(10);
 /// How long the program stays after a notification that nobody could see the reason for. Most desktops tell only a
@@ -244,6 +246,11 @@ impl App {
         let record = job.recorder.ticket;
         if has_worked && !notice.bad {
             self.show_done(&job.task);
+        }
+        if job.task == Task::CleanUp {
+            // One that was stopped has deleted something as well.
+            self.choices.borrow_mut().let_go.clear();
+            self.weigh_again();
         }
         if let Some(problem) = ending.problem {
             self.finished.replace(Some(Finished {
@@ -533,7 +540,11 @@ impl App {
         );
     }
 
-    fn put(self: &Rc<Self>, data: Data) {
+    fn put(self: &Rc<Self>, mut data: Data) {
+        if self.data.borrow().is_loaded {
+            // The file has it only for the next start, and can be older than what is known here.
+            data.usage = self.data.borrow().usage.clone();
+        }
         let running = |data: &Data| data.running().map(|one| one.path.clone());
         let is_other_system = running(&data) != running(&self.data.borrow());
         if is_other_system {
@@ -740,10 +751,28 @@ impl App {
             return;
         }
         let list = self.data.borrow().generations.clone();
+        self.weigh_with(move || Store::read(&list));
+    }
+
+    /// The same for a store of which is known what is different, which only takes a moment.
+    pub(super) fn weigh_changed(self: &Rc<Self>, change: impl FnOnce(&Store) -> Store + Send + 'static) {
+        let store = self.slow.borrow().store.clone();
+        match store {
+            Some(store) if !self.busy.weighing.replace(true) => self.weigh_with(move || Ok(change(&store))),
+            _ => self.weigh_again(),
+        }
+    }
+
+    fn weigh_with(self: &Rc<Self>, find: impl FnOnce() -> Result<Store> + Send + 'static) {
+        self.busy.unreadable.replace(None);
+        self.changed_on(&WEIGHED, What::DATA);
+        let before = self.data.borrow().usage.before;
         let app = Rc::clone(self);
         background(
             move || {
-                let (store, usage) = Store::read(&list)?;
+                let store = find()?;
+                let mut usage = store.usage();
+                usage.follow(before);
                 let _ = place::remember(&place::cache("usage.json"), &usage);
                 anyhow::Ok((Arc::new(store), usage))
             },
@@ -754,15 +783,15 @@ impl App {
                         app.slow.borrow_mut().store = Some(store);
                         app.data.borrow_mut().usage = usage;
                     }
-                    Err(error) => app.tell(format!("Cannot look into the store: {error}"), true),
+                    Err(error) => _ = app.busy.unreadable.replace(Some(Problem::of(&error))),
                 }
-                app.changed_on(&[Page::Overview, Page::Generations, Page::Storage], What::DATA);
+                app.changed_on(&WEIGHED, What::DATA);
             },
         );
     }
 
     /// The store has changed, so what was known about it is old.
-    fn weigh_again(self: &Rc<Self>) {
+    pub(super) fn weigh_again(self: &Rc<Self>) {
         self.slow.borrow_mut().store = None;
         self.weigh();
     }
@@ -949,7 +978,7 @@ impl App {
             true,
             move |live, cancel| storage::collect(expected, live, cancel),
             |app, freed| {
-                app.weigh_again();
+                app.data.borrow_mut().usage.clean();
                 if freed == 0 {
                     "There was nothing to clean up".into()
                 } else {

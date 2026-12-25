@@ -19,6 +19,7 @@ pub mod groups;
 pub mod history;
 pub mod index;
 pub mod kernel;
+pub mod links;
 pub mod listfile;
 #[allow(dead_code, unused_imports, reason = "The page for it comes next")]
 pub mod lists;
@@ -52,6 +53,7 @@ pub mod storage;
 pub mod store;
 pub mod switches;
 pub mod traffic;
+pub mod usage;
 pub mod vitals;
 #[allow(dead_code, reason = "The page for it comes next")]
 pub mod weight;
@@ -96,8 +98,12 @@ mod real {
             eprintln!("{words}: {:?}", names(words));
         }
         time("searches");
-        let (store, usage) = storage::Store::read(&list).unwrap();
-        time(&format!("storage {usage:?}"));
+        let store = usage::Store::read(&list).unwrap();
+        time("storage");
+        let usage = store.usage();
+        let parts = usage::Part::ALL.map(|part| (part, usage.of(part)));
+        time(&format!("{} is {parts:?} and {:?}", usage.total, usage.holders));
+        assert_eq!(parts.iter().map(|(_, size)| size).sum::<u64>(), usage.total);
         eprintln!("without 1 and 2: {}", store.freed(&|number| number < 3));
         time("freed");
     }
