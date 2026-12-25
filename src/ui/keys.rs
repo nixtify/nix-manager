@@ -18,10 +18,11 @@ impl App {
             let control = modifiers.contains(gdk::ModifierType::CONTROL_MASK);
             let number = key.to_unicode().and_then(|key| key.to_digit(10)).map(|number| number as usize);
             match key {
+                gdk::Key::Escape if is_held.get() => {}
                 gdk::Key::Escape => {
-                    if app.close_sheet() || app.stop_seeking() {
+                    if app.close_sheet() || app.step_back() || app.stop_seeking() {
                         is_held.set(true);
-                    } else if !is_held.get() {
+                    } else {
                         app.close();
                     }
                 }
@@ -46,6 +47,7 @@ impl App {
                         None => return glib::Propagation::Proceed,
                     }
                 }
+                _ if !modifiers.contains(gdk::ModifierType::ALT_MASK) && app.press(key) => {}
                 _ => return glib::Propagation::Proceed,
             }
             glib::Propagation::Stop

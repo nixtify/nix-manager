@@ -4,13 +4,20 @@ use gtk::glib;
 
 use crate::engine::check::now;
 
+const MEBIBYTE: u64 = 1 << 20;
+const GIBIBYTE: u64 = 1 << 30;
+
 pub fn size(bytes: u64) -> String {
     glib::format_size(bytes).replace('\u{a0}', " ")
 }
 
-/// Memory is sold in powers of two. With the other units, 32 GB would read as 34.4 GB.
+/// "3.3 GiB", "410 MiB". Memory is sold in powers of two: with the other units, 32 GB would read as 34.4 GB.
 pub fn memory(bytes: u64) -> String {
-    glib::format_size_full(bytes, glib::FormatSizeFlags::IEC_UNITS).replace('\u{a0}', " ")
+    match bytes {
+        ..MEBIBYTE => format!("{} KiB", bytes >> 10),
+        MEBIBYTE..GIBIBYTE => format!("{:.0} MiB", bytes as f64 / MEBIBYTE as f64),
+        _ => format!("{:.1} GiB", bytes as f64 / GIBIBYTE as f64),
+    }
 }
 
 /// "+12 MB" or "−3 MB". Changes that nobody would notice are left out.
@@ -25,7 +32,8 @@ pub fn growth(bytes: i64) -> String {
 pub fn count(number: usize, one: &str) -> String {
     // "entry" becomes "entries", but "day" becomes "days".
     let is_short = |start: &&str| !start.ends_with(['a', 'e', 'o', 'u']);
-    let (start, end) = one.strip_suffix('y').filter(is_short).map_or((one, "s"), |start| (start, "ies"));
+    let end = if one.ends_with('s') { "es" } else { "s" };
+    let (start, end) = one.strip_suffix('y').filter(is_short).map_or((one, end), |start| (start, "ies"));
     match number {
         1 => format!("1 {one}"),
         _ => format!("{} {start}{end}", thousands(number)),
@@ -56,8 +64,11 @@ pub fn part_of(part: u64, whole: u64, size: fn(u64) -> String) -> String {
 
 /// "0.7 / 15.7 GiB". Both have the unit of the larger one, so that the text keeps its width while the number moves.
 pub fn memory_of(part: u64, whole: u64) -> String {
-    let unit = if whole < 1 << 30 { 1u64 << 20 } else { 1 << 30 };
-    format!("{:.1} / {}", part as f64 / unit as f64, memory(whole))
+    let whole_words = memory(whole).replace(".0 ", " ");
+    if whole < GIBIBYTE {
+        return format!("{:.0} / {whole_words}", part as f64 / MEBIBYTE as f64);
+    }
+    format!("{:.1} / {whole_words}", part as f64 / GIBIBYTE as f64)
 }
 
 /// "1,204"
@@ -72,10 +83,15 @@ pub fn thousands(number: usize) -> String {
     groups.join(",")
 }
 
-/// "1.2 MB/s"
+/// "1.2 MB/s", "161 MB/s". Single bytes are nothing that anybody wants to read about.
 pub fn rate(bytes: f64) -> String {
-    // Single bytes are nothing that anybody wants to read about.
-    if bytes < 1000.0 { "0 kB/s".into() } else { format!("{}/s", size(bytes as u64)) }
+    let (number, unit) = match bytes {
+        ..1e3 => return "0 kB/s".into(),
+        ..1e6 => return format!("{:.0} kB/s", bytes / 1e3),
+        ..1e9 => (bytes / 1e6, "MB/s"),
+        _ => (bytes / 1e9, "GB/s"),
+    };
+    if number < 9.95 { format!("{number:.1} {unit}") } else { format!("{number:.0} {unit}") }
 }
 
 /// "3 hours, 12 min", for something that goes on.
@@ -89,6 +105,20 @@ pub fn span(seconds: i64) -> String {
         (days, 0, _) => of(days, "day"),
         (days, hours, _) => format!("{}, {}", of(days, "day"), of(hours, "hour")),
     }
+}
+
+/// "24 s", "2 min 30 s", "3 h 21 min", for places with little room.
+pub fn short_span(seconds: u64) -> String {
+    let (days, hours, minutes) = (seconds / 86_400, seconds / 3600 % 24, seconds / 60 % 60);
+    let (large, small) = match (days, hours, minutes) {
+        (0, 0, 0) => return format!("{seconds} s"),
+        (0, 0, minutes) => ((minutes, "min"), (seconds % 60, "s")),
+        (0, hours, minutes) => ((hours, "h"), (minutes, "min")),
+        (1, hours, _) => ((1, "day"), (hours, "h")),
+        (days, hours, _) => ((days, "days"), (hours, "h")),
+    };
+    let rest = if small.0 == 0 { String::new() } else { format!(" {} {}", small.0, small.1) };
+    format!("{} {}{rest}", large.0, large.1)
 }
 
 /// "5 minutes ago"
@@ -176,13 +206,17 @@ mod tests {
         assert_eq!(length(20 * 86_400), "2 weeks");
         assert_eq!((span(59), span(11_520)), ("0 min".into(), "3 hours, 12 min".into()));
         assert_eq!((span(90_000), span(172_800)), ("1 day, 1 hour".into(), "2 days".into()));
+        let spans = [24, 60, 150, 12_060, 90_000, 180_000].map(short_span);
+        assert_eq!(spans, ["24 s", "1 min", "2 min 30 s", "3 h 21 min", "1 day 1 h", "2 days 2 h"]);
         assert_eq!((thousands(204), thousands(1_204_000)), ("204".into(), "1,204,000".into()));
         assert_eq!(part_of(9_400_000_000, 32_000_000_000, size), "9.4 / 32.0 GB");
         assert_eq!(part_of(900_000_000, 32_000_000_000, size), "900.0 MB / 32.0 GB");
-        assert_eq!(memory_of(3 << 30, 32 << 30), "3.0 / 32.0 GiB");
-        assert_eq!(memory_of(700 << 20, 16 << 30), "0.7 / 16.0 GiB");
-        assert_eq!(memory_of(100 << 20, 512 << 20), "100.0 / 512.0 MiB");
-        assert_eq!((rate(12.0), rate(1_200_000.0)), ("0 kB/s".into(), "1.2 MB/s".into()));
+        assert_eq!(memory_of(3 << 30, 32 << 30), "3.0 / 32 GiB");
+        assert_eq!(memory_of(700 << 20, 16 << 30), "0.7 / 16 GiB");
+        assert_eq!(memory_of(100 << 20, 512 << 20), "100 / 512 MiB");
+        assert_eq!([3 << 30, 410 << 20, 9 << 10].map(memory), ["3.0 GiB", "410 MiB", "9 KiB"]);
+        let rates = [12.0, 90_600.0, 1.2e6, 1.614e8, 2.6e9].map(rate);
+        assert_eq!(rates, ["0 kB/s", "91 kB/s", "1.2 MB/s", "161 MB/s", "2.6 GB/s"]);
         assert_eq!((growth(0), growth(-2_000_000)), (String::new(), "−2.0 MB".into()));
         assert_eq!(release("27.05.20261216.23bf328"), "27.05");
     }

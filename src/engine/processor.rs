@@ -322,15 +322,11 @@ impl Sensors {
 pub struct About {
     pub name: String,
     pub layout: Layout,
-    /// What decides how fast it is, such as "amd-pstate-epp".
-    pub driver: Option<String>,
     /// In hertz.
     pub base: Option<f64>,
     pub highest: Option<f64>,
     /// Degrees at which it slows itself down. AMD tells nobody.
     pub limit: Option<f64>,
-    /// The cores that the processor itself calls its best, by their place in the layout. Empty if it has no favorites.
-    pub best: Vec<usize>,
 }
 
 impl About {
@@ -346,29 +342,12 @@ impl About {
         let speeds = layout.parts.iter().map(|part| part.speed(tree));
         Self {
             name: facts::processor(&tree.text("proc/cpuinfo")),
-            driver: kernel::word(clock_file(tree, first, "scaling_driver")),
             base: kilo("base_frequency").or_else(nominal),
             highest: speeds.max().filter(|&kilo| kilo > 0).map(|kilo| kilo as f64 * 1e3),
             limit: sensors.limit,
-            best: best(tree, &layout),
             layout,
         }
     }
-}
-
-fn best(tree: &Tree, layout: &Layout) -> Vec<usize> {
-    let rank = |core: &Core| {
-        let thread = core.threads[0];
-        kernel::number::<u32>(clock_file(tree, thread, "amd_pstate_prefcore_ranking"))
-            .or_else(|| kernel::number(tree.at(format!("{PROCESSORS}/cpu{thread}/acpi_cppc/highest_perf"))))
-    };
-    let ranks: Vec<Option<u32>> = layout.cores().map(rank).collect();
-    let highest = ranks.iter().flatten().max();
-    let best: Vec<usize> = (0..ranks.len())
-        .filter(|&place| ranks[place].is_some() && ranks[place].as_ref() == highest)
-        .collect();
-    // If many are the best, they are only of another kind than the rest.
-    if best.len() * 4 > ranks.len() { Vec::new() } else { best }
 }
 
 #[cfg(test)]
@@ -391,9 +370,7 @@ pub mod tests {
                     ("topology/physical_package_id", "0\n"),
                     ("cache/index3/shared_cpu_list", &format!("{first}-{last},{}-{}\n", first + 4, last + 4)),
                     ("cache/index3/size", "32768K\n"),
-                    ("cpufreq/scaling_driver", "amd-pstate-epp\n"),
                     ("cpufreq/cpuinfo_max_freq", "5733000\n"),
-                    ("cpufreq/amd_pstate_prefcore_ranking", ["236\n", "231\n", "226\n", "221\n"][core]),
                     ("cpufreq/scaling_cur_freq", "3000000\n"),
                     ("acpi_cppc/nominal_freq", "4700\n"),
                 ],
@@ -434,7 +411,6 @@ pub mod tests {
                     ("cache/index3/size", "24576K\n"),
                     ("cpufreq/cpuinfo_max_freq", &speed.to_string()),
                     ("cpufreq/base_frequency", "2300000\n"),
-                    ("acpi_cppc/highest_perf", if thread < 4 { "65\n" } else { "43\n" }),
                 ],
             );
         }
@@ -485,7 +461,6 @@ pub mod tests {
         assert_eq!(threads(&parts[0]), [[0, 4], [1, 5]]);
         assert_eq!(threads(&parts[1]), [[2, 6], [3, 7]]);
         assert_eq!((about.base, about.highest, about.limit), (Some(4.7e9), Some(5.733e9), None));
-        assert_eq!((about.best.as_slice(), about.driver.as_deref()), (&[0][..], Some("amd-pstate-epp")));
         let heat = sensors.read(&about.layout);
         assert_eq!(heat.whole, Some(72.5));
         assert_eq!((heat.parts, heat.cores), (vec![Some(71.0), Some(58.0)], Vec::new()));
@@ -520,7 +495,6 @@ pub mod tests {
         let kinds: Vec<_> = about.layout.parts.iter().map(|part| (part.kind, part.cores.len())).collect();
         assert_eq!(kinds, [(Kind::Fast, 2), (Kind::Small, 2)]);
         assert_eq!((about.base, about.limit), (Some(2.3e9), Some(100.0)));
-        assert!(about.best.is_empty());
         let heat = sensors.read(&about.layout);
         // The last core has no sensor of its own.
         assert_eq!(heat.cores, [Some(80.0), Some(62.0), Some(55.0), None]);

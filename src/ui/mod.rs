@@ -23,6 +23,7 @@ mod outlook;
 mod overview;
 mod page;
 mod pane;
+mod performance;
 #[cfg(debug_assertions)]
 mod places;
 mod programs;
@@ -136,6 +137,8 @@ struct Choices {
     part: Part,
     /// Builds that somebody has let go. They can be taken back until the next clean up.
     let_go: Vec<Removed>,
+    /// What somebody looks at on the page about performance.
+    performance: performance::Choice,
     /// The tab that was seen last on a page without room for everything at once.
     tabs: BTreeMap<Page, char>,
 }
@@ -189,6 +192,8 @@ pub struct App {
     /// The new system that has already come in on its page.
     presented: Cell<i64>,
     search: OnceCell<programs::Search>,
+    /// What the computer does, for as long as somebody looks.
+    performance: Rc<performance::Feed>,
     overview: overview::Known,
     page: Cell<Page>,
     monitors: RefCell<Vec<gio::FileMonitor>>,
@@ -361,6 +366,7 @@ impl App {
             activity: RefCell::default(),
             presented: Cell::default(),
             search: OnceCell::new(),
+            performance: Rc::default(),
             overview: overview::Known::default(),
             page: Cell::new(Page::ALL[0]),
             monitors: RefCell::default(),
