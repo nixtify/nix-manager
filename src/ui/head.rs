@@ -3,7 +3,7 @@
 
 use gtk::{Align, prelude::*};
 
-use super::widgets::{button, column, label, line, set_class, set_text};
+use super::widgets::{button, column, label, line, set_class, set_text, whole_on_hover};
 
 pub struct Head {
     pub widget: gtk::Box,
@@ -19,6 +19,7 @@ impl Head {
         words.set_hexpand(true);
         let (title, note) = (label("", &["title"]), label("", &["dim"]));
         title.set_widget_name("title");
+        whole_on_hover(&note);
         words.append(&title);
         words.append(&note);
         widget.append(&words);
@@ -33,6 +34,13 @@ impl Head {
         button.set_tooltip_text(Some(hint));
         self.widget.append(&button);
         self.action = Some(button);
+        self
+    }
+
+    /// Something else that stands there, like a switch.
+    pub fn with(self, aside: &impl IsA<gtk::Widget>) -> Self {
+        aside.set_valign(Align::Center);
+        self.widget.append(aside);
         self
     }
 

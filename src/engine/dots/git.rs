@@ -9,7 +9,10 @@ use std::{
     os::unix::{ffi::OsStrExt, fs::DirBuilderExt},
     path::{Path, PathBuf},
     process::{Command, Output},
-    sync::atomic::{AtomicU32, Ordering},
+    sync::{
+        Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicU32, Ordering},
+    },
     time::Duration,
 };
 
@@ -18,6 +21,7 @@ use anyhow::Result;
 use super::{CONFIG, trouble};
 use crate::{
     engine::{
+        changed::Changed,
         explain::Problem,
         live::Live,
         pull::Commit,
@@ -77,7 +81,7 @@ pub struct Loose {
 }
 
 /// A commit and the files in it. A merge has none, because they are in the commits that it brings together.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Entry {
     pub commit: Commit,
     pub files: Vec<PathBuf>,
@@ -187,12 +191,16 @@ impl Repo {
                 format!("{shown} is not a Git repository"),
                 "Look at the settings of dots in your configuration.",
             )
+            .because("They say that the dots are in there.")
+            .after_change()
         })?;
         if HALF_DONE.iter().any(|name| own.join(name).exists()) {
             return Err(Problem::new(
                 "Something in the repository is only half done",
-                format!("A merge or a rebase was begun in {shown}. End it there with Git, then try again."),
+                "End it there with Git, then try again.",
             )
+            .because(format!("A merge or a rebase was begun in {shown}."))
+            .after_change()
             .into());
         }
         let id =
@@ -202,22 +210,26 @@ impl Repo {
                 "The repository is still empty",
                 format!("Make a first commit in {shown}."),
             )
+            .because("There is no commit in it that anybody could get.")
+            .after_change()
             .into());
         };
         let Ok(name) = self.line(&["symbolic-ref", "--quiet", "--short", "HEAD"]) else {
             return Err(Problem::new(
                 "No branch is checked out",
-                format!("The repository shows an old commit. Switch back to your branch in {shown}, then try again."),
+                format!("Switch back to your branch in {shown}, then try again."),
             )
+            .because("The repository shows an old commit.")
+            .after_change()
             .into());
         };
         if self.line(&["config", "remote.origin.url"]).is_err() {
             return Err(Problem::new(
                 "The repository has no server",
-                format!(
-                    "Without one there is nobody to share with. Add it in {shown} under the name “origin”."
-                ),
+                format!("Add it in {shown} under the name “origin”."),
             )
+            .because("Without one there is nobody to share with.")
+            .after_change()
             .into());
         }
         let there = id(&format!("refs/remotes/origin/{name}"));
@@ -236,11 +248,10 @@ impl Repo {
             if [b"DD", b"AU", b"UD", b"UA", b"DU", b"AA", b"UU"].iter().any(|both| state.starts_with(*both)) {
                 return Err(Problem::new(
                     format!("{} has a conflict that has to be solved first", path(file).display()),
-                    format!(
-                        "Git has left both versions in the file. Correct it in {}.",
-                        crate::paths::display(&self.folder)
-                    ),
+                    format!("Correct it in {}, then try again.", crate::paths::display(&self.folder)),
                 )
+                .because("Git has left both versions in the file.")
+                .after_change()
                 .into());
             }
             others += usize::from(!path(file).starts_with(CONFIG));
@@ -287,18 +298,20 @@ impl Repo {
 
     /// Asks the server for the branch. That changes no file.
     pub fn fetch(&self, branch: &str, live: &Live, cancel: &Cancel) -> Result<()> {
+        let _alone = alone();
         self.talk(live, cancel, &[&FETCH[..], &[&tracked(branch)]].concat())?
-            .map_err(|said| trouble::with_server(self, branch, &said).into())
+            .map_err(|said| trouble::with_server(self, branch, &said))
     }
 
     /// Does the same for somebody who only looks, without a trace and not for long.
     pub fn fetch_within(&self, branch: &str, limit: Duration) -> Result<()> {
+        let _alone = alone();
         let command = self.command(&[&FETCH[..], &[&tracked(branch)]].concat());
-        let output = run::output_within(command, limit)?;
+        let output = run::output_within(command, limit).map_err(|error| trouble::in_silence(self, error))?;
         if output.status.success() {
             return Ok(());
         }
-        Err(trouble::with_server(self, branch, &String::from_utf8_lossy(&output.stderr)).into())
+        Err(trouble::with_server(self, branch, &String::from_utf8_lossy(&output.stderr)))
     }
 
     /// Sends one commit and all before it.
@@ -307,7 +320,7 @@ impl Repo {
         match self.talk(live, cancel, &["push", "--quiet", "origin", &from_to])? {
             Ok(()) => Ok(Pushed::Sent),
             Err(said) if TOO_LATE.iter().any(|why| said.contains(why)) => Ok(Pushed::TooLate),
-            Err(said) => Err(trouble::with_server(self, branch, &said).into()),
+            Err(said) => Err(trouble::with_server(self, branch, &said)),
         }
     }
 
@@ -318,6 +331,7 @@ impl Repo {
         aside.read(&["read-tree", "HEAD"], b"")?;
         aside.read(&STAGE, &list)?;
         aside.act(live, &["commit", "--quiet", "-m", message], b"")?;
+        live.has_changed(Changed::Dots);
         self.read(&STAGE, &list).map(drop)
     }
 
@@ -353,7 +367,9 @@ impl Repo {
 
     /// Moves the branch on to a later commit. Files that nobody has written into a commit stay, or nothing happens.
     pub fn advance(&self, to: &str, live: &Live) -> Result<()> {
-        self.act(live, &["merge", "--quiet", "--ff-only", "--no-autostash", to], b"").map(drop)
+        self.act(live, &["merge", "--quiet", "--ff-only", "--no-autostash", to], b"")?;
+        live.has_changed(Changed::Dots);
+        Ok(())
     }
 
     /// Works on the side. Without `keeps`, the new objects are gone after it as well.
@@ -459,6 +475,12 @@ impl Drop for Aside {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.folder);
     }
+}
+
+/// Git stops if two at once ask for the same branch, so the second one waits.
+fn alone() -> MutexGuard<'static, ()> {
+    static ALONE: Mutex<()> = Mutex::new(());
+    ALONE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Where a branch comes from, and under which name it is known here.

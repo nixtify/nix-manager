@@ -9,16 +9,17 @@ use crate::{
         explain::Problem,
         facts::Health,
         generations::{self, Generation},
-        index::{self, Index},
+        index,
+        lists::Home,
         lock::{self, Input},
         place::{self, Place},
         prepare::Prepared,
         preview,
-        profiles::{self, Entry, Version},
+        profiles::{self, Entry, LastChange},
         pull::Remote,
         storage::{self, Disk},
         store::Packages,
-        switches::{self, Catalog, Values},
+        switches::{self, Catalog, Value, Values},
         usage::{Store, Usage},
     },
 };
@@ -39,12 +40,14 @@ pub struct Data {
     pub catalog: Option<Catalog>,
     /// What the file with the switches says.
     pub switches: Values,
+    /// The lists of programs in the configuration.
+    pub home: Home,
     pub remote: Option<Remote>,
     pub disk: Option<Disk>,
     pub usage: Usage,
     pub programs: Vec<Entry>,
     pub program_news: BTreeMap<String, Option<String>>,
-    pub history: Vec<Version>,
+    pub last_change: Option<LastChange>,
     pub prepared: Option<Prepared>,
     /// Whether the configuration is still the one that `prepared` was built from.
     pub is_current: bool,
@@ -74,12 +77,13 @@ impl Data {
             generations: generations::system(),
             catalog: Catalog::read(),
             switches: place.as_ref().and_then(|place| switches::read(place).ok()).unwrap_or_default(),
+            home: place.as_ref().map(Home::find).unwrap_or_default(),
             remote: of_git.and_then(Remote::read),
             unknown_files: of_git.map(Place::unknown_files).unwrap_or_default(),
             disk: storage::disk(),
             usage: place::recall(&place::cache("usage.json")).unwrap_or_default(),
             program_news: profiles::news(&programs, &check),
-            history: profiles::history(),
+            last_change: profiles::last_change(),
             is_current: prepared.as_ref().is_some_and(Prepared::is_current),
             needs_restart: generations::needs_restart(generations::RUNNING),
             prepared,
@@ -133,13 +137,23 @@ impl Data {
         channels
     }
 
+    /// The list of packages for the system. Without one, that of new programs.
+    pub fn channel(&self, source: &str) -> String {
+        let programs = lock::Origin::from_url(source);
+        // There can be several releases of Nixpkgs, and nearly everybody calls the main one that.
+        let main = self.inputs.iter().filter(|input| input.name == "nixpkgs");
+        let origins = main.chain(&self.inputs).map(|input| &input.origin).chain([&programs]);
+        let mut channels = origins.filter(|origin| origin.is_nixpkgs()).filter_map(|origin| origin.branch());
+        channels.find(|branch| index::is_channel(branch)).unwrap_or("nixos-unstable").to_string()
+    }
+
     /// Switches in the file that the running system does not have yet.
-    pub fn pending(&self) -> usize {
-        let Some(catalog) = &self.catalog else { return 0 };
-        self.switches
-            .iter()
-            .filter(|(key, value)| catalog.current.get(*key).is_some_and(|now| now != *value))
-            .count()
+    pub fn pending(&self) -> impl Iterator<Item = &String> {
+        let is_other = |key: &str, value: &Value| {
+            let now = self.catalog.as_ref().and_then(|catalog| catalog.current.get(key));
+            now.is_some_and(|now| now != value)
+        };
+        self.switches.iter().filter(move |(key, value)| is_other(key, value)).map(|(key, _)| key)
     }
 }
 
@@ -148,6 +162,4 @@ impl Data {
 pub struct Slow {
     pub installed: Option<Arc<Packages>>,
     pub store: Option<Arc<Store>>,
-    /// The list of packages that was searched last, and its channel.
-    pub index: Option<(String, Arc<Index>)>,
 }

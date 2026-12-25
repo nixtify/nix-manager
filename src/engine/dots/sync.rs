@@ -13,7 +13,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    CONFIG, Done, Dots, MOST_BYTES,
+    CONFIG, Done, Dots, MOST_BYTES, Need,
     changes::{self, Change},
     copies::{Copies, now},
     git::{Branch, Entry, Loose, Merged, Pushed, Repo, halves, parts, path},
@@ -138,13 +138,13 @@ fn by_size(repo: &Repo, loose: &Loose) -> (Vec<PathBuf>, Vec<PathBuf>) {
 fn does_not_fit(repo: &Repo, files: &[PathBuf]) -> Problem {
     let names: Vec<String> = files.iter().map(|file| file.display().to_string()).collect();
     let place = crate::paths::display(&repo.folder);
-    Problem {
-        excerpt: names.join("\n"),
-        ..Problem::new(
-            "Files that do not belong to the dots were changed on both sides",
-            format!("They are a part of the same repository. Bring them together with Git in {place} first."),
-        )
-    }
+    Problem::new(
+        "Files that do not belong to the dots were changed on both sides",
+        format!("Bring them together with Git in {place} first."),
+    )
+    .because("They are in the same repository, so nothing can go on without them.")
+    .showing(names.join("\n"))
+    .after_change()
 }
 
 /// One try to bring both sides together.
@@ -174,7 +174,8 @@ pub fn run(dots: &Dots, order: &Exchange, live: &Live, cancel: &Cancel) -> Resul
             Err(error) => return Err(error),
         }
     }
-    Err(Problem::new("The other computers are faster", "They send all the time. Try again in a moment.")
+    Err(Problem::new("The other computers are faster", "Try again in a moment.")
+        .because("Whenever this one wanted to send, there was something new again.")
         .into())
 }
 
@@ -227,8 +228,10 @@ impl Try<'_> {
             if tip != here {
                 repo.advance(&tip, live)?;
             }
-            self.got += news.len();
-            for new in &news {
+            // Where the version of this computer has won, nothing came.
+            let came: Vec<&Change> = news.iter().filter(|new| !self.keeps_own(&new.path)).collect();
+            self.got += came.len();
+            for new in came {
                 let from = new.by.as_ref().and_then(|commit| commit.computer()).unwrap_or_default();
                 live.line(new.path.display().to_string(), from);
             }
@@ -246,6 +249,12 @@ impl Try<'_> {
         Ok(pushed)
     }
 
+    /// Whether somebody wants the version of this computer for a file, and for what the other one has in its place.
+    fn keeps_own(&self, path: &Path) -> bool {
+        let is_mine = |(file, winner): &(OsString, Winner)| *winner == Winner::Mine && path.starts_with(file);
+        self.order.winners.iter().any(is_mine)
+    }
+
     /// Nothing is sent that somebody has not agreed to.
     fn ask_for_foreign(&self, outgoing: &[Entry]) -> Result<()> {
         let is_new = |entry: &&Entry| entry.is_foreign() && !self.order.agreed.contains(&entry.commit.id);
@@ -255,9 +264,9 @@ impl Try<'_> {
             1 => "A commit would be sent that has nothing to do with the dots".to_string(),
             number => format!("{number} commits would be sent that have nothing to do with the dots"),
         };
-        let advice =
-            "Nothing was sent. They are in the same repository, so they go along or everything waits.";
-        Err(Problem { excerpt: titles.join("\n"), ..Problem::new(title, advice) }.into())
+        let problem = Problem::new(title, "Say on the page Dots that they may go along.")
+            .because("They are in the same repository, so they go along or everything waits.");
+        Err(Need::Answer.with(problem.showing(titles.join("\n")).after_change()))
     }
 
     /// Makes one commit out of two. Where both have changed the same file, the order says who wins.
@@ -283,8 +292,10 @@ impl Try<'_> {
                 1 => format!("“{}” was changed on both sides", open[0]),
                 number => format!("{number} files were changed on both sides"),
             };
-            let advice = "Choose which version stays. Both are still there, and nothing was sent.";
-            return Err(Problem { excerpt: open.join("\n"), ..Problem::new(title, advice) }.into());
+            let problem = Problem::new(title, "Choose on the page Dots which version stays.").because(
+                "This computer and another one have changed the same place. Both versions are still there.",
+            );
+            return Err(Need::Answer.with(problem.showing(open.join("\n")).after_change()));
         }
         let mut tree = merged.tree.clone();
         if !winners.is_empty() {

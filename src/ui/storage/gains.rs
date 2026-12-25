@@ -12,7 +12,7 @@ use gtk::{Align, pango::EllipsizeMode, prelude::*};
 use super::{
     super::{
         App,
-        page::Page,
+        page::{Page, What},
         pane::Pane,
         widgets::{column, label, leave, line, paragraph, px, set_text, text_button},
         words,
@@ -87,7 +87,7 @@ impl Gain {
             Way::Build(link) => name(link),
             Way::Older(numbers, _) => words::count(numbers.len(), "older generation"),
             Way::Running(_) => "Old programs that still run".into(),
-            Way::Twice => "Files that are there twice".into(),
+            Way::Twice => "Files kept twice".into(),
         }
     }
 
@@ -106,7 +106,7 @@ impl Gain {
             },
             Way::Running(names) if names.is_empty() => "Close them, or restart the computer".into(),
             Way::Running(names) => format!("Close {}", listed(names)),
-            Way::Twice => "Nix can keep each file only once. That takes some minutes".into(),
+            Way::Twice => "One of each is enough. Takes some minutes".into(),
         }
     }
 
@@ -147,6 +147,7 @@ impl Gain {
             Way::Build(link) => app.let_go_of(link),
             Way::Older(numbers, _) => {
                 app.choices.borrow_mut().marked = numbers;
+                app.changed_on(&[Page::Generations], What::CHOICE);
                 app.go(Page::Generations);
             }
             Way::Twice => app.optimise(),
@@ -194,7 +195,13 @@ impl Gains {
         let gains = Gain::all(&data.usage, &data.generations, keep as usize);
         let nothing =
             Silence::Nothing("Nothing more to get back", "Only your system and your programs are left.");
-        let silence = Silence::of(app).or_else(|| gains.is_empty().then_some(nothing));
+        let silence = match Silence::of(app) {
+            // The other pane says why.
+            Some(Silence::Broken(_)) => {
+                Some(Silence::Nothing("Not known", "“Measure” looks into the store once more."))
+            }
+            silence => silence.or_else(|| gains.is_empty().then_some(nothing)),
+        };
         self.quiet.say(app, &self.pane, silence);
 
         let mut rows = self.rows.borrow_mut();

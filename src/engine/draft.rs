@@ -1,0 +1,241 @@
+//! What somebody has chosen and not built yet: switches of the system, and programs for the lists. It is on the disk, so
+//! that it is still there after the window was closed. Nothing of it is in the configuration before a build.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    iter,
+    path::PathBuf,
+};
+
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+
+use super::{
+    lists::{Action, Change, Line, Lists},
+    place::{self, Place},
+    switches::Values,
+};
+use crate::paths;
+
+/// Nobody goes back further than this.
+const STEPS: usize = 100;
+
+static NOTHING: Wanted = Wanted { switches: BTreeMap::new(), programs: BTreeMap::new() };
+
+/// Every step that somebody took, to take the last one back.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Draft {
+    /// The configuration that it is for.
+    folder: PathBuf,
+    /// What was wanted after each step.
+    steps: Vec<Wanted>,
+}
+
+/// Only what is different from the configuration.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Wanted {
+    pub switches: Values,
+    /// By the name that stands in a list.
+    pub programs: BTreeMap<String, Wish>,
+}
+
+/// How a program has to stand in the lists.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Wish {
+    /// The line that counts. `None` takes the program out of all lists.
+    pub line: Option<Line>,
+    /// The name that allows a licence that is not free.
+    pub allow: Option<String>,
+}
+
+impl Draft {
+    /// What was not built the last time.
+    pub fn recall(place: &Place) -> Self {
+        let known: Option<Self> = place::recall(&file());
+        let is_ours = |draft: &Self| draft.folder == place.folder;
+        known.filter(is_ours).unwrap_or(Self { folder: place.folder.clone(), steps: Vec::new() })
+    }
+
+    pub fn remember(&self) -> Result<()> {
+        place::remember(&file(), self)
+    }
+
+    pub fn now(&self) -> &Wanted {
+        self.steps.last().unwrap_or(&NOTHING)
+    }
+
+    /// Takes one step.
+    pub fn change(&mut self, change: impl FnOnce(&mut Wanted)) {
+        let mut wanted = self.now().clone();
+        change(&mut wanted);
+        if self.steps.len() == STEPS {
+            self.steps.remove(0);
+        }
+        self.steps.push(wanted);
+    }
+
+    /// Takes the last step back.
+    pub fn undo(&mut self) {
+        self.steps.pop();
+    }
+
+    /// Forgets what the configuration says by now. Without lists, or with one that nobody can read, the programs wait.
+    pub fn settle(&mut self, switches: &Values, lists: Option<&Lists>) {
+        let lists = lists.filter(|lists| lists.files.iter().all(|list| list.problem.is_none()));
+        for wanted in &mut self.steps {
+            wanted.switches.retain(|name, value| switches.get(name) != Some(value));
+            if let Some(lists) = lists {
+                wanted.programs.retain(|name, wish| !wish.changes(name, lists).is_empty());
+            }
+        }
+        self.steps.dedup();
+        if *self.now() == NOTHING {
+            self.steps.clear();
+        }
+    }
+}
+
+fn file() -> PathBuf {
+    paths::state_dir().join("draft.json")
+}
+
+impl Wanted {
+    pub fn count(&self) -> usize {
+        self.switches.len() + self.programs.len()
+    }
+
+    /// What has to be written into the lists.
+    pub fn changes(&self, lists: &Lists) -> Vec<Change> {
+        self.programs.iter().flat_map(|(name, wish)| wish.changes(name, lists)).collect()
+    }
+}
+
+impl Wish {
+    fn changes(&self, name: &str, lists: &Lists) -> Vec<Change> {
+        let change = |list: &str, action| Change { list: list.into(), name: name.into(), action };
+        let known = lists.programs.iter().find(|program| program.name == name);
+        let lines = known.into_iter().flat_map(|program| iter::once(&program.line).chain(&program.others));
+        let Some(wanted) = &self.line else {
+            let files: BTreeSet<&str> = lines.map(|line| line.list.as_str()).collect();
+            return files.into_iter().map(|list| change(list, Action::Remove)).collect();
+        };
+        let mut changes = Vec::new();
+        if let Some(program) = known.filter(|program| program.line.list != wanted.list) {
+            changes.push(change(&program.line.list, Action::Remove));
+        }
+        let (category, is_on) = (wanted.category.clone(), wanted.is_on);
+        match lines.into_iter().find(|line| line.list == wanted.list) {
+            None => changes.push(change(&wanted.list, Action::Add { category, is_on })),
+            Some(line) => {
+                if line.category != category {
+                    changes.push(change(&wanted.list, Action::Move { category }));
+                }
+                if line.is_on != is_on {
+                    changes.push(change(&wanted.list, Action::Switch(is_on)));
+                }
+            }
+        }
+        if let Some(allow) = self.allow.as_ref().filter(|name| !lists.allows_name(name)) {
+            changes.push(Change { list: wanted.list.clone(), name: allow.clone(), action: Action::Allow });
+        }
+        changes
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::{
+        lists::{List, Program, State},
+        switches::Value,
+    };
+
+    const SHARED: &str = "packages.toml";
+    const OWN: &str = "desk/packages.toml";
+
+    fn line(list: &str, category: &str, is_on: bool) -> Line {
+        Line { list: list.into(), category: category.into(), is_on }
+    }
+
+    fn lists() -> Lists {
+        let list = |name: &str| List { name: name.into(), ..List::default() };
+        let program = |name: &str, line: Line, others: Vec<Line>| Program {
+            name: name.into(),
+            line,
+            others,
+            state: State::Built,
+        };
+        let mut lists = Lists::default();
+        lists.files = vec![list(SHARED), list(OWN)];
+        lists.programs = vec![
+            program("mpv", line(SHARED, "Media", true), Vec::new()),
+            program("vlc", line(OWN, "Media", false), vec![line(SHARED, "Media", true)]),
+        ];
+        lists
+    }
+
+    fn changes(name: &str, line: Option<Line>, allow: Option<&str>) -> Vec<(String, Action)> {
+        let wish = Wish { line, allow: allow.map(str::to_string) };
+        wish.changes(name, &lists()).into_iter().map(|one| (one.list, one.action)).collect()
+    }
+
+    #[test]
+    fn what_has_to_be_written() {
+        let add = |category: &str| Action::Add { category: category.into(), is_on: true };
+        let to = |category: &str| Action::Move { category: category.into() };
+        let (own, shared) = (OWN.to_string(), SHARED.to_string());
+        assert_eq!(changes("mpv", Some(line(SHARED, "Media", true)), None), []);
+        assert_eq!(changes("new", None, None), []);
+        assert_eq!(
+            changes("mpv", Some(line(SHARED, "Players", false)), None),
+            [(shared.clone(), to("Players")), (shared.clone(), Action::Switch(false))]
+        );
+        assert_eq!(
+            changes("mpv", Some(line(OWN, "Media", true)), None),
+            [(shared.clone(), Action::Remove), (own.clone(), add("Media"))]
+        );
+        // A line of the other list is used again.
+        assert_eq!(changes("vlc", Some(line(SHARED, "Media", true)), None), [(own.clone(), Action::Remove)]);
+        assert_eq!(changes("vlc", None, None), [(own.clone(), Action::Remove), (shared, Action::Remove)]);
+        assert_eq!(
+            changes("obsidian", Some(line(OWN, "Work", true)), Some("obsidian")),
+            [(own.clone(), add("Work")), (own, Action::Allow)]
+        );
+    }
+
+    #[test]
+    fn steps() {
+        let place = Place { folder: "/etc/nixos".into(), host: "desk".into() };
+        let mut draft = Draft { folder: place.folder, ..Draft::default() };
+        let want = |name: &str, line: Option<Line>| {
+            let (name, wish) = (name.to_string(), Wish { line, allow: None });
+            move |wanted: &mut Wanted| drop(wanted.programs.insert(name, wish))
+        };
+        draft.change(want("mpv", None));
+        draft.change(|wanted| drop(wanted.switches.insert("kernel".into(), Value::Switch(true))));
+        draft.change(want("new", Some(line(OWN, "Work", true))));
+        assert_eq!((draft.now().count(), draft.now().changes(&lists()).len()), (3, 2));
+        draft.undo();
+        assert_eq!((draft.now().count(), draft.now().programs.contains_key("new")), (2, false));
+
+        // The switch is built, and with it the step that was only about it.
+        let switches = Values::from([("kernel".to_string(), Value::Switch(true))]);
+        draft.settle(&switches, Some(&lists()));
+        assert_eq!((draft.steps.len(), draft.now().count()), (1, 1));
+        // Nobody knows what stands in a list that cannot be read.
+        let mut broken = lists();
+        broken.programs.clear();
+        broken.files[0].problem = Some(crate::engine::explain::Problem::new("Broken", ""));
+        draft.settle(&switches, Some(&broken));
+        draft.settle(&switches, None);
+        assert_eq!(draft.now().count(), 1);
+
+        draft.change(want("mpv", Some(line(SHARED, "Media", true))));
+        draft.settle(&switches, Some(&lists()));
+        assert!(draft.steps.is_empty());
+        draft.undo();
+        assert_eq!(*draft.now(), NOTHING);
+        let text = serde_json::to_string(&draft).unwrap();
+        assert_eq!(serde_json::from_str::<Draft>(&text).unwrap(), draft);
+    }
+}

@@ -3,8 +3,11 @@
 mod activity;
 mod arrangement;
 mod bar;
+mod columns;
 mod data;
 mod diff;
+mod dots;
+mod draft;
 mod drawings;
 mod filled;
 #[cfg(debug_assertions)]
@@ -13,7 +16,6 @@ mod generations;
 mod head;
 mod jobs;
 mod keys;
-#[allow(dead_code, reason = "the pages that need a chosen row are built right now")]
 mod list;
 mod logo;
 mod messages;
@@ -46,7 +48,7 @@ mod window;
 mod words;
 
 use std::{
-    cell::{Cell, OnceCell, RefCell},
+    cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
     process::ExitCode,
     rc::Rc,
@@ -61,10 +63,9 @@ use signal_hook::{
 
 use crate::{
     ID, NAME,
-    config::{Emblem, Settings, Style, Ui, WindowMode},
+    config::{Emblem, Mistakes, Settings, Style, Ui, WindowMode},
     engine::{
-        explain::Problem, links::Removed, preview::Preview, status, status::Status, switches::Values,
-        usage::Part,
+        draft::Draft, explain::Problem, links::Removed, preview::Preview, status, status::Status, usage::Part,
     },
     theme::{self, Palette, Theme},
 };
@@ -123,10 +124,10 @@ struct Choices {
     marked: BTreeSet<u32>,
     /// The generation whose changes are shown, with these changes once they are known.
     opened: Option<u32>,
-    /// Switches that are not in the file yet.
-    draft: Values,
-    /// What is typed into the search for programs.
-    query: String,
+    /// Switches and programs that are not in the configuration yet.
+    draft: Draft,
+    /// What somebody looks at and looks for on the page Programs.
+    programs: programs::Choice,
     /// What somebody looks for in the lists of changes, by the title of the list.
     changes: BTreeMap<String, diff::Choice>,
     /// The source whose news are shown.
@@ -137,8 +138,11 @@ struct Choices {
     part: Part,
     /// Builds that somebody has let go. They can be taken back until the next clean up.
     let_go: Vec<Removed>,
+    /// What is typed into the settings and not saved yet, by the name of the setting.
+    typed: BTreeMap<&'static str, String>,
     /// What somebody looks at on the page about performance.
     performance: performance::Choice,
+    dots: dots::Choice,
     /// The tab that was seen last on a page without room for everything at once.
     tabs: BTreeMap<Page, char>,
 }
@@ -164,6 +168,8 @@ pub struct App {
     gtk: gtk::Application,
     provider: gtk::CssProvider,
     settings: RefCell<Settings>,
+    /// What is in their file and does nothing.
+    mistakes: RefCell<Mistakes>,
     theme: RefCell<Theme>,
     data: RefCell<Data>,
     slow: RefCell<Slow>,
@@ -171,6 +177,7 @@ pub struct App {
     choices: RefCell<Choices>,
     busy: Busy,
     differences: RefCell<BTreeMap<u32, generations::Difference>>,
+    dots: RefCell<dots::Known>,
     /// What happened in the sources that somebody looked at, by name and newest revision.
     ways: RefCell<BTreeMap<(String, String), updates::Way>>,
     job: RefCell<Option<jobs::Job>>,
@@ -191,7 +198,6 @@ pub struct App {
     activity: RefCell<Option<activity::Parts>>,
     /// The new system that has already come in on its page.
     presented: Cell<i64>,
-    search: OnceCell<programs::Search>,
     /// What the computer does, for as long as somebody looks.
     performance: Rc<performance::Feed>,
     overview: overview::Known,
@@ -261,7 +267,7 @@ pub fn run() -> ExitCode {
     match Command::parse(&words) {
         Ok(Command::Open { .. } | Command::Service) => {}
         Ok(Command::Status { is_new }) => {
-            let settings = Settings::load().unwrap_or_default();
+            let (settings, _) = Settings::load();
             let has_answer = !is_new || status::check(&settings);
             println!("{}", Status::read(&settings).line());
             return if has_answer { ExitCode::SUCCESS } else { ExitCode::FAILURE };
@@ -335,15 +341,14 @@ fn choose(settings: &gtk::Settings, name: &str, choice: &str) -> bool {
 
 impl App {
     fn new(application: &gtk::Application) -> Rc<Self> {
-        let (settings, problem) = match Settings::load() {
-            Ok(settings) => (settings, None),
-            Err(error) => (Settings::default(), Some(format!("{error:#}. Using the defaults for now"))),
-        };
+        let (settings, mistakes) = Settings::load();
+        let problem = settings::warning(&mistakes);
         let theme = Theme::load(&settings.ui, desktop_is_light());
         let app = Rc::new(Self {
             gtk: application.clone(),
             provider: gtk::CssProvider::new(),
             settings: RefCell::new(settings),
+            mistakes: RefCell::new(mistakes),
             theme: RefCell::new(theme),
             data: RefCell::default(),
             slow: RefCell::default(),
@@ -351,6 +356,7 @@ impl App {
             choices: RefCell::default(),
             busy: Busy::default(),
             differences: RefCell::default(),
+            dots: RefCell::default(),
             ways: RefCell::default(),
             job: RefCell::default(),
             finished: RefCell::default(),
@@ -365,7 +371,6 @@ impl App {
             wanted: Cell::new(None),
             activity: RefCell::default(),
             presented: Cell::default(),
-            search: OnceCell::new(),
             performance: Rc::default(),
             overview: overview::Known::default(),
             page: Cell::new(Page::ALL[0]),
@@ -495,35 +500,52 @@ impl App {
 
     /// Changes a setting and saves it at once. There is no "Apply" button.
     fn change(self: &Rc<Self>, change: impl FnOnce(&mut Settings)) {
-        let before = self.settings.borrow().ui.clone();
+        let before = self.settings.borrow().clone();
         change(&mut self.settings.borrow_mut());
-        let result = self.settings.borrow().save();
-        if let Err(error) = result {
-            self.tell(format!("{error:#}"), true);
+        let after = self.settings.borrow().clone();
+        match after.save() {
+            // The file is new, and says only what is meant.
+            Ok(()) => drop(self.mistakes.take()),
+            Err(error) => self.tell(format!("{error:#}"), true),
         }
-        let after = self.settings.borrow().ui.clone();
-        if before.window != after.window {
+        if before.ui.window != after.ui.window {
             self.wanted.set(None);
         }
-        if before != after {
-            self.look_changed(&before, &after);
+        if before.ui.hidden != after.ui.hidden {
+            if let Some(view) = &*self.view.borrow() {
+                view.sidebar.choose(self, self.page.get());
+            }
+        } else if before.ui != after.ui {
+            self.look_changed(&before.ui, &after.ui);
         }
+        if before.configuration != after.configuration {
+            self.preview.replace(None);
+            self.load(false);
+        }
+        if before.programs != after.programs {
+            // Nobody knows yet what there is.
+            self.preview.replace(None);
+            self.check();
+        }
+        if before.updates.exact != after.updates.exact {
+            if !after.updates.exact {
+                self.stop_looking_ahead();
+            }
+            self.look_ahead();
+        }
+        self.changed(What::CHOICE);
     }
 
     fn look_changed(self: &Rc<Self>, before: &Ui, after: &Ui) {
         *self.theme.borrow_mut() = Theme::load(after, desktop_is_light());
         self.apply_style();
-        let has_moved = before.side != after.side;
         if before.window != after.window
             || before.scale != after.scale
             || before.size != after.size
-            || (has_moved && self.form() == WindowMode::Panel)
+            || before.style != after.style
+            || (before.side != after.side && self.form() == WindowMode::Panel)
         {
             self.rebuild();
-        } else if has_moved || before.style != after.style {
-            let app = Rc::clone(self);
-            // Later, because the button that asked for this is on the page.
-            glib::idle_add_local_once(move || app.refresh());
         }
     }
 

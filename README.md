@@ -10,7 +10,10 @@
 - **Generations**: a timeline with the differences between systems. Switch to an older one or remove those that you do not
   need.
 - **Storage**: what uses the space in the Nix store, and cleaning it up.
-- **Programs**: search Nixpkgs, and install, update or remove programs for your user.
+- **Programs**: search Nixpkgs, and see what a program is, how much comes with it and why it is there. Add it to your
+  configuration, switch it off or take it out, and build all of that at once. Or install it only for your user.
+- **Dots**: the folders of `~/.config` that several computers share, for configurations that work with `dots`. See what
+  has changed here and there, bring both sides together, and get an earlier version back.
 - **Performance**: processor, graphics card, memory, disks and network, and all programs with what they need. It shows
   which programs still run an old version after an update, and can end them.
 - **System**: the switches of configurations that work with `nxctl`.
@@ -92,6 +95,8 @@ If a package is in several lists, the last one counts. So one list can be for al
 them. A package that is unknown, broken, unsafe or not allowed is left out with a warning, and the rest of the system is
 built as always.
 
+The page Programs changes these lists. Without a list it makes the first one, and shows the line that you have to paste.
+
 ## Use
 
 ```bash
@@ -129,6 +134,11 @@ They are kept in `~/.config/nix-manager/config.toml` and apply at once.
 - **Logo**: made of letters, pixels or triangles, or plain.
 - **Window**: floating above the others, an ordinary window, or a panel at the left or right side of the screen.
 - **Colors, corners and size**: those of the desktop, or your own.
+- **Pages**: Programs, Dots, Performance and System can be left out of the navigation.
+- **Jobs**: how long their history stays, whether a notification says how they ended, and whether names are taken out of
+  reports.
+
+A value that means nothing is said at its setting, and all others still count.
 
 By default, Nix Manager looks for updates when you open it and the last check is more than an hour old.
 
@@ -179,9 +189,13 @@ noctalia msg plugins enable nixtify/nix-manager
 - **Your generations**, when you switch, go back or remove some.
 - **Your own profile**, when you install, update or remove a program.
 - **The switches of `features.nix`**, only if your configuration works with `nxctl` and only those that you change.
+- **Your lists of programs**, one line for each change. A new list is made known to Git with `git add`.
+- **The dots**, only if your configuration works with `dots` and only when you ask. A sync commits what has changed in
+  the folder `config/` of its repository and pushes it. Other commits go along only after a yes, and what is replaced is
+  kept in `~/.local/state/nix-manager/dots`.
 
-It never writes anything else into your configuration, and never commits or pushes. New commits of the configuration are
-shown, and fetched only when you ask.
+It never writes anything else into your configuration, and never commits or pushes anything else. New commits of the
+configuration are shown, and fetched only when you ask.
 
 ## Admin rights
 
@@ -203,7 +217,7 @@ systems from the Nix store.
   stays for up to an hour, because most desktops only pass on a click on its notification while it runs.
 - Every job leaves a record below `~/.local/state/nix-manager/history`, with all that Nix said and without passwords. A
   failure is shown until you close it, also after a restart. "Copy" makes a report of it that leaves out your name, your
-  computer and private addresses.
+  computer and private addresses, unless you want them in it.
 
 ## Build from source
 

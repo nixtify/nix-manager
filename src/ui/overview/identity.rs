@@ -16,11 +16,12 @@ use super::{
         look,
         mosaic::{Air, Mosaic, Plan},
         motion, narrow,
-        widgets::{card, column, label, line, px, pxf, separator, set_class, set_text, titled},
+        widgets::{
+            card, column, label, line, px, pxf, separator, set_class, set_text, titled, whole_on_hover,
+        },
         words,
     },
     module::{data, is_console},
-    whole_on_hover,
 };
 use crate::{
     engine::facts::{self, Facts},

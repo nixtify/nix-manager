@@ -26,6 +26,8 @@ use crate::{
         ahead::Doubt,
         changed::Changed,
         check::{Check, now},
+        dots,
+        draft::Draft,
         explain::{ASK_FOR_HELP, Problem, guarded},
         generations,
         history::{self, End, History, Record, Subject, Task},
@@ -99,6 +101,13 @@ pub struct Unseen {
     _hold: gio::ApplicationHoldGuard,
 }
 
+impl Job {
+    /// Whether the page that it was started from shows how it goes and what came of it.
+    pub fn is_in_place(&self) -> bool {
+        matches!(self.task, Task::Dots(_) | Task::SignIn)
+    }
+}
+
 impl App {
     pub(super) fn is_working(&self) -> bool {
         self.job.borrow().is_some()
@@ -106,7 +115,7 @@ impl App {
 
     /// Runs something slow on another thread. It goes on without a window. A large job has a page of its own, a small
     /// one only its place in the sidebar. `then` puts the result in place and says in a few words what it is.
-    fn start<T: Send + 'static>(
+    pub(super) fn start<T: Send + 'static>(
         self: &Rc<Self>,
         subject: Subject,
         steps: &Steps,
@@ -126,7 +135,8 @@ impl App {
             Page::Activity => before.unwrap_or(Page::Overview),
             page => page,
         };
-        let recorder = Recorder::start(History::open(), subject.clone(), &live);
+        let recorder =
+            Recorder::start(History::open(), self.settings.borrow().jobs.keep, subject.clone(), &live);
         self.job.replace(Some(Job {
             title: subject.title,
             cancel: cancel.clone(),
@@ -234,12 +244,15 @@ impl App {
     fn finish(self: &Rc<Self>, job: Job, ending: Ending, written: async_channel::Receiver<()>) {
         let has_step = |name: &str| job.live.lock().steps.iter().any(|step| step.name == name);
         let is_on_page = self.page.get() == Page::Activity;
+        let is_on_its_own = job.is_in_place() && self.page.get() == job.from && self.is_visible();
+        let says_itself = is_on_its_own && matches!(job.task, Task::Dots(dots::Order::Sync(_)));
         let has_worked = ending.end == End::Worked;
         // A new system waits on that page for an answer. A switch is best seen on the Overview.
         let waits = has_worked && has_step(prepare::COMPARE) && self.data.borrow().prepared.is_some();
         let to = if has_worked && has_step(prepare::SWITCH) { Page::Overview } else { job.from };
         let notice = Notice { text: ending.text, bad: ending.is_bad };
-        let message = (!self.is_focused() && !notice.text.is_empty()).then(|| message(&notice, &job.title));
+        let tells = self.settings.borrow().jobs.notify && !self.is_focused();
+        let message = (tells && !notice.text.is_empty()).then(|| message(&notice, &job.title));
         let record = job.recorder.ticket;
         if has_worked && !notice.bad {
             self.show_done(&job.task);
@@ -262,8 +275,9 @@ impl App {
             }));
         }
         let stays = is_on_page && (waits || self.finished.borrow().is_some());
+        let has_failed = self.finished.borrow().is_some();
         // A failure has a page of its own, and its place says so until somebody has seen it.
-        if !stays && self.finished.borrow().is_none() {
+        if !stays && !has_failed && !says_itself {
             self.tell(notice.text, notice.bad);
         }
         glib::spawn_future_local(Rc::clone(self).let_go(job.hold, record, written, message));
@@ -272,6 +286,9 @@ impl App {
         }
         if is_on_page && !stays {
             self.go(to)
+        } else if is_on_its_own && has_failed {
+            // Somebody waits for it there, and the reason needs more room.
+            self.go(Page::Activity)
         } else {
             self.refresh()
         }
@@ -451,6 +468,15 @@ impl App {
         );
     }
 
+    /// What a report has in it, and what not.
+    pub(super) fn about_report(&self) -> &'static str {
+        if self.settings.borrow().jobs.nameless {
+            "Everything about this job. Names, addresses and passwords are left out"
+        } else {
+            "Everything about this job, with names and addresses. Only passwords are left out"
+        }
+    }
+
     /// Copies everything about the job that did not work, for somebody who helps.
     pub(super) fn copy_report(self: &Rc<Self>) {
         let Some((record, short)) = self.finished.borrow().as_ref().map(|finished| {
@@ -463,12 +489,13 @@ impl App {
             return;
         };
         let app = Rc::clone(self);
+        let is_nameless = self.settings.borrow().jobs.nameless;
         background(
             move || {
-                let (history, person) = (History::open(), Person::here());
+                let (history, person) = (History::open(), is_nameless.then(Person::here));
                 Ok(match record.number().and_then(|number| history.read(number)) {
-                    Some(record) => report::write(&history, &record, &person),
-                    None => redact::private(&short, &person),
+                    Some(record) => report::write(&history, &record, person.as_ref()),
+                    None => redact::for_others(&short, person.as_ref()),
                 })
             },
             move |text: Result<String>| match text {
@@ -498,8 +525,9 @@ impl App {
             Task::UpdatePrograms { names } => self.update_programs(names),
             Task::RestorePrograms { number } => self.restore_programs(number),
             Task::SetSplash { name } => self.set_splash(&name),
-            // The page for the dots comes next.
-            Task::Dots(_) | Task::Unknown => {}
+            Task::Dots(order) => self.obey(order),
+            Task::SignIn => self.sign_in(),
+            Task::Unknown => {}
         }
     }
 
@@ -577,11 +605,17 @@ impl App {
         }
         if data.generations != self.data.borrow().generations {
             self.slow.borrow_mut().store = None;
+            self.busy.unreadable.replace(None);
             self.differences.borrow_mut().clear();
             let exists = |number: &u32| data.generations.iter().any(|one| one.number == *number);
             self.choices.borrow_mut().marked.retain(exists);
         }
+        let is_other_place = data.place != self.data.borrow().place;
         self.data.replace(data);
+        if is_other_place && let Some(place) = &self.data.borrow().place {
+            self.choices.borrow_mut().draft = Draft::recall(place);
+        }
+        self.settle_draft();
         self.refresh();
     }
 
@@ -651,7 +685,6 @@ impl App {
             },
             // What is new for the programs depends on these lists, and so does the guess.
             move |result| {
-                app.slow.borrow_mut().index = None;
                 app.forget_guess();
                 if let Err(error) = result {
                     let title = Problem::of(&error).title;
@@ -662,10 +695,11 @@ impl App {
         );
     }
 
-    /// Reads the whole store, to know what takes how much room.
+    /// Reads the whole store, to know what takes how much room. After a failure it waits until somebody asks again.
     pub(super) fn weigh(self: &Rc<Self>) {
         if !self.data.borrow().is_loaded
             || self.slow.borrow().store.is_some()
+            || self.busy.unreadable.borrow().is_some()
             || self.busy.weighing.replace(true)
         {
             return;
@@ -684,8 +718,9 @@ impl App {
     }
 
     fn weigh_with(self: &Rc<Self>, find: impl FnOnce() -> Result<Store> + Send + 'static) {
-        self.busy.unreadable.replace(None);
-        self.changed_on(&WEIGHED, What::DATA);
+        let app = Rc::clone(self);
+        // Later, because a page may ask for this while it is brought in line.
+        glib::idle_add_local_once(move || app.changed_on(&WEIGHED, What::DATA));
         let before = self.data.borrow().usage.before;
         let app = Rc::clone(self);
         background(
@@ -716,6 +751,7 @@ impl App {
     /// The store has changed, so what was known about it is old.
     pub(super) fn weigh_again(self: &Rc<Self>) {
         self.slow.borrow_mut().store = None;
+        self.busy.unreadable.replace(None);
         self.busy.is_outdated.set(self.busy.weighing.get());
         self.weigh();
     }
@@ -764,7 +800,6 @@ impl App {
             programs: order.programs.clone(),
             despite: despite.clone(),
         };
-        let switches = order.switches.clone();
         self.start(
             Subject { title, task, sources },
             &prepare::STEPS,
@@ -773,8 +808,6 @@ impl App {
                 prepare::prepare(&order, &|question| despite.contains(&question.doubt), live, cancel)
             },
             move |app, prepared| {
-                // What somebody chose in the meantime still waits.
-                app.choices.borrow_mut().draft.retain(|key, value| switches.get(key) != Some(value));
                 let text = if prepared.is_same { "Nothing changes" } else { "The new system is ready" };
                 let mut data = app.data.borrow_mut();
                 (data.prepared, data.is_current) = (Some(prepared), true);

@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 
 use super::{
     CONFIG, Done, Dots,
@@ -14,7 +14,10 @@ use super::{
     copies::Copies,
     git::{Entry, joined},
 };
-use crate::engine::{explain::Problem, live::Live, pull::Commit};
+use crate::{
+    engine::{changed::Changed, explain::Problem, live::Live, pull::Commit},
+    paths::display,
+};
 
 const TAKE_BACK: &str = "Take back";
 pub const STEPS: [(&str, &str); 1] = [(TAKE_BACK, "restore")];
@@ -59,8 +62,10 @@ impl Dots {
         }
         let (back, gone): (Vec<&Change>, Vec<&Change>) =
             changes.iter().partition(|change| change.after.is_some());
+        live.has_changed(Changed::Dots);
         for change in &gone {
-            fs::remove_file(self.shared().join(&change.path))?;
+            let file = self.shared().join(&change.path);
+            fs::remove_file(&file).with_context(|| format!("Cannot delete {}", display(&file)))?;
         }
         if !back.is_empty() {
             let files: Vec<PathBuf> =
@@ -74,7 +79,10 @@ impl Dots {
             })?;
         }
         changes.iter().for_each(|change| live.line(change.path.display().to_string(), ""));
-        let text = format!("{} is as it was then. The others get it with the next sync", path.display());
-        Ok(Done { text, is_bad: false, copies: copies.folder() })
+        Ok(Done {
+            text: format!("{} is as it was then", path.display()),
+            is_bad: false,
+            copies: copies.folder(),
+        })
     }
 }

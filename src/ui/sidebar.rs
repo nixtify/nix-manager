@@ -98,10 +98,27 @@ impl Sidebar {
         Self { widget, buttons, spot: None }
     }
 
-    /// Marks the page that is open.
-    pub fn choose(&self, page: Page) {
+    /// Marks the page that is open, and shows those that the settings do not leave out.
+    pub fn choose(&self, app: &App, page: Page) {
+        let here = app.pages_here();
         for (other, button) in &self.buttons {
             button.set_active(*other == page);
+            // The place of the job says on its own whether it is there.
+            if !other.is_last() {
+                button.set_visible(here.contains(other));
+            }
+        }
+        self.name_keys(app);
+    }
+
+    /// Says which keys lead to the pages, and what their names are where they do not stand beside the symbol.
+    fn name_keys(&self, app: &App) {
+        let has_names = self.spot.is_some() && !self.widget.has_css_class("compact");
+        for (page, button) in &self.buttons {
+            if let Some(keys) = app.keys_to(*page) {
+                let hint = if has_names { keys } else { format!("{} ({keys})", page.name()) };
+                button.set_tooltip_text(Some(&hint));
+            }
         }
     }
 
@@ -112,20 +129,17 @@ impl Sidebar {
     }
 
     /// Shows only the symbols where there is not enough room for words.
-    pub fn set_compact(&self, is_compact: bool) {
+    pub fn set_compact(&self, app: &App, is_compact: bool) {
         let Some(spot) = &self.spot else { return };
         spot.set_small(is_compact);
         set_class(&self.widget, "compact", is_compact);
         self.widget.set_width_request(width(is_compact));
-        for (page, button) in &self.buttons {
+        for (_, button) in &self.buttons {
             if let Some(content) = button.child() {
                 content.set_halign(if is_compact { Align::Center } else { Align::Start });
             }
-            if let Some(keys) = page.keys() {
-                // The name is not said twice.
-                button.set_tooltip_text(Some(&if is_compact { hint(*page, &keys) } else { keys }));
-            }
         }
+        self.name_keys(app);
         hide_words(self.widget.upcast_ref(), is_compact);
     }
 }
@@ -146,12 +160,7 @@ fn hide_words(widget: &gtk::Widget, is_hidden: bool) {
 fn button(app: &Rc<App>, page: Page, content: &gtk::Box) -> gtk::ToggleButton {
     let button = gtk::ToggleButton::builder().child(content).css_classes(["nav"]).build();
     describe(&button, page.name());
-    button.set_tooltip_text(page.keys().map(|keys| hint(page, &keys)).as_deref());
     let app = Rc::clone(app);
     button.connect_clicked(move |_| app.go(page));
     button
-}
-
-fn hint(page: Page, keys: &str) -> String {
-    format!("{} ({keys})", page.name())
 }

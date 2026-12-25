@@ -13,7 +13,6 @@ use super::{
     },
     module::is_console,
 };
-use crate::engine::switches::Values;
 
 const FRAMED: [Plan; 2] = [
     Plan { from: 520.0, map: &["ab", "cd", "ef"] },
@@ -52,7 +51,7 @@ impl Shortcuts {
             grid.put(letter, &button);
             button
         };
-        let page = |page: Page| page.keys().unwrap_or_default().replace('+', " ");
+        let page = |page: Page| app.keys_to(page).unwrap_or_default().replace('+', " ");
         let build = add('a', "play", "Rebuild", "Ctrl B", App::build_again);
         describe(&build, "Builds what the configuration says, without updates");
         let check = add('b', "refresh", "Check for updates", "Ctrl R", App::check);
@@ -84,11 +83,6 @@ impl Shortcuts {
 }
 
 impl App {
-    /// Builds what the configuration says, without updates.
-    pub(in crate::ui) fn build_again(self: &Rc<Self>) {
-        self.prepare(Default::default(), Values::new(), Vec::new());
-    }
-
     /// Shows the configuration in the file manager of the desktop.
     pub(in crate::ui) fn open_configuration(self: &Rc<Self>) {
         let Some(place) = self.data.borrow().place.clone() else { return };

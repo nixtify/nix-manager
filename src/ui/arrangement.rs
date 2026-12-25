@@ -11,7 +11,7 @@ use super::{
     page::Page,
     pane::Pane,
     style,
-    widgets::{column, label, line, scrolled},
+    widgets::{column, label, line, scrolled, set_text},
 };
 
 /// The row of tabs in a map.
@@ -40,7 +40,13 @@ struct Tabs {
     page: Page,
     widget: gtk::Box,
     mosaic: glib::WeakRef<Mosaic>,
-    buttons: RefCell<Vec<(char, gtk::ToggleButton)>>,
+    buttons: RefCell<Vec<Tab>>,
+}
+
+struct Tab {
+    letter: char,
+    button: gtk::ToggleButton,
+    name: gtk::Label,
 }
 
 impl Arrangement {
@@ -90,7 +96,24 @@ impl Arrangement {
         self.tabs.add(letter, name, pane);
     }
 
-    /// The same for something that is never a tab. Where a map has no place for it, it is not there.
+    /// Gives a tab another name, for a pane that is not always about the same thing.
+    pub fn rename(&self, letter: char, name: &str) {
+        if let Some(tab) = self.tabs.buttons.borrow().iter().find(|tab| tab.letter == letter) {
+            set_text(&tab.name, name);
+        }
+    }
+
+    /// Brings a pane into view that can be behind a tab, and says whether it was another tab before.
+    pub fn open(&self, letter: char) -> bool {
+        self.tabs.choose(letter)
+    }
+
+    /// Whether there is only room for one pane at a time.
+    pub fn is_folded(&self) -> bool {
+        self.tabs.widget.is_mapped()
+    }
+
+    /// The same as `put` for something that is never a tab. Where a map has no place for it, it is not there.
     pub fn put_only(&self, letter: char, part: &impl IsA<gtk::Widget>) {
         self.mosaic.put(letter, part);
     }
@@ -101,19 +124,18 @@ impl Tabs {
         let words = label(name, &[]);
         words.set_xalign(0.5);
         let button = gtk::ToggleButton::builder().child(&words).build();
-        button.set_group(self.buttons.borrow().first().map(|(_, first)| first));
+        button.set_group(self.buttons.borrow().first().map(|first| &first.button));
         let chosen = Rc::downgrade(self);
         button.connect_clicked(move |_| {
             if let Some(tabs) = chosen.upgrade() {
-                tabs.app.choices.borrow_mut().tabs.insert(tabs.page, letter);
-                tabs.settle();
+                tabs.choose(letter);
             }
         });
         pane.bind_property("visible", &button, "visible").sync_create().build();
         let seen = Rc::downgrade(self);
         pane.connect_visible_notify(move |_| seen.upgrade().into_iter().for_each(|tabs| tabs.settle()));
         self.widget.append(&button);
-        self.buttons.borrow_mut().push((letter, button));
+        self.buttons.borrow_mut().push(Tab { letter, button, name: words });
         self.settle();
     }
 
@@ -121,14 +143,19 @@ impl Tabs {
     fn settle(&self) {
         let last = self.app.choices.borrow().tabs.get(&self.page).copied();
         let buttons = self.buttons.borrow();
-        let there = || buttons.iter().filter(|(_, button)| button.get_visible());
-        let Some((letter, button)) = there().find(|(letter, _)| Some(*letter) == last).or(there().next())
-        else {
-            return;
-        };
-        button.set_active(true);
+        let there = || buttons.iter().filter(|tab| tab.button.get_visible());
+        let Some(tab) = there().find(|tab| Some(tab.letter) == last).or(there().next()) else { return };
+        tab.button.set_active(true);
         if let Some(mosaic) = self.mosaic.upgrade() {
-            mosaic.choose(*letter);
+            mosaic.choose(tab.letter);
         }
+    }
+
+    /// Shows this pane, and says whether it was another one before.
+    fn choose(&self, letter: char) -> bool {
+        let was_seen = self.buttons.borrow().iter().any(|tab| tab.letter == letter && tab.button.is_active());
+        self.app.choices.borrow_mut().tabs.insert(self.page, letter);
+        self.settle();
+        !was_seen
     }
 }

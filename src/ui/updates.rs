@@ -4,7 +4,7 @@ mod cost;
 mod packages;
 mod sources;
 
-use std::{collections::BTreeMap, rc::Rc, time::Duration};
+use std::{rc::Rc, time::Duration};
 
 use gtk::{Align, prelude::*};
 
@@ -115,8 +115,7 @@ impl Living for Updates {
         };
         let working = Rc::clone(app);
         let build = if chosen.is_empty() {
-            let run = move || working.prepare(BTreeMap::new(), Values::new(), Vec::new());
-            Action::new("box", "Rebuild", run)
+            Action::new("box", "Rebuild", move || working.build_again())
         } else {
             let (text, short) = match chosen.len() {
                 1 => (format!("Update {}", chosen.keys().next().map_or("", String::as_str)), "Update"),

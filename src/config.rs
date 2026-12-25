@@ -1,12 +1,14 @@
 //! User settings, stored as TOML in the program's folder below `~/.config`.
 
 use std::{
+    collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
 };
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
+use toml::{Table, Value};
 
 use crate::{NAME, paths, util};
 
@@ -93,6 +95,21 @@ pub struct Ui {
     pub size: Size,
     pub logo: Emblem,
     pub style: Style,
+    /// Pages that are left out of the navigation, by name.
+    pub hidden: Vec<String>,
+}
+
+impl Ui {
+    pub fn hides(&self, page: &str) -> bool {
+        self.hidden.iter().any(|one| one.eq_ignore_ascii_case(page))
+    }
+
+    pub fn hide(&mut self, page: &str, is_hidden: bool) {
+        self.hidden.retain(|one| !one.eq_ignore_ascii_case(page));
+        if is_hidden {
+            self.hidden.push(page.to_lowercase());
+        }
+    }
 }
 
 /// Where the configuration of the system is. Empty means that the program finds it on its own.
@@ -159,6 +176,24 @@ impl Default for Programs {
     }
 }
 
+/// What is remembered of a job, and who hears of it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Jobs {
+    /// For how many days a job is remembered. 0 is forever.
+    pub keep: u32,
+    /// Say in a notification how a job ended if nobody looks at the window.
+    pub notify: bool,
+    /// Leave everything out of a report that says who asks.
+    pub nameless: bool,
+}
+
+impl Default for Jobs {
+    fn default() -> Self {
+        Self { keep: 30, notify: true, nameless: true }
+    }
+}
+
 /// Missing settings take their default, so old files keep working.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -167,7 +202,25 @@ pub struct Settings {
     pub updates: Updates,
     pub generations: Generations,
     pub programs: Programs,
+    pub jobs: Jobs,
     pub ui: Ui,
+}
+
+/// What is in the file and does nothing.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Mistakes {
+    /// Why the file as a whole cannot be read.
+    pub file: Option<String>,
+    /// Values that a setting cannot have, by its name, such as "ui.scale".
+    pub values: BTreeMap<String, String>,
+    /// Names that no setting has.
+    pub unknown: Vec<String>,
+}
+
+impl Mistakes {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 impl Settings {
@@ -175,18 +228,60 @@ impl Settings {
         paths::config_dir().join("config.toml")
     }
 
-    pub fn load() -> Result<Self> {
+    /// Whether the file comes from a configuration. Then nothing can be saved in it.
+    pub fn is_managed() -> bool {
+        managed(&Self::path())
+    }
+
+    /// Reads the file as far as that is possible. One wrong value does not take the others with it.
+    pub fn load() -> (Self, Mistakes) {
         Self::load_from(&Self::path())
     }
 
-    fn load_from(path: &Path) -> Result<Self> {
+    fn load_from(path: &Path) -> (Self, Mistakes) {
         match fs::read_to_string(path) {
-            Ok(text) => {
-                toml::from_str(&text).with_context(|| format!("Invalid settings in {}", path.display()))
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(error) => Err(error).with_context(|| format!("Cannot read {}", path.display())),
+            Ok(text) => Self::read(&text),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Default::default(),
+            Err(error) => Self::unreadable(error.to_string()),
         }
+    }
+
+    fn unreadable(reason: String) -> (Self, Mistakes) {
+        (Self::default(), Mistakes { file: Some(reason), ..Mistakes::default() })
+    }
+
+    fn read(text: &str) -> (Self, Mistakes) {
+        let file: Table = match text.parse() {
+            Ok(file) => file,
+            Err(error) => return Self::unreadable(spot(text, &error)),
+        };
+        let known = Table::try_from(Self::default()).unwrap_or_default();
+        let (mut good, mut mistakes) = (Table::new(), Mistakes::default());
+        for (section, content) in file {
+            let (Some(Value::Table(settings)), Value::Table(content)) = (known.get(&section), content) else {
+                mistakes.unknown.push(section);
+                continue;
+            };
+            for (name, value) in content {
+                let full = format!("{section}.{name}");
+                if !settings.contains_key(&name) {
+                    mistakes.unknown.push(full);
+                    continue;
+                }
+                // Each one alone, to find out which of them is wrong.
+                let alone = Table::from_iter([(name.clone(), value.clone())]);
+                let alone = Table::from_iter([(section.clone(), Value::Table(alone))]);
+                if alone.try_into::<Self>().is_err() {
+                    let text = value.as_str().map_or_else(|| value.to_string(), str::to_string);
+                    mistakes.values.insert(full, text);
+                } else if let Value::Table(all) =
+                    good.entry(section.clone()).or_insert_with(|| Value::Table(Table::new()))
+                {
+                    all.insert(name, value);
+                }
+            }
+        }
+        (good.try_into().unwrap_or_default(), mistakes)
     }
 
     pub fn save(&self) -> Result<()> {
@@ -197,13 +292,20 @@ impl Settings {
         if managed(path) {
             anyhow::bail!("Settings are managed by Nix, so this change only lasts until {NAME} closes");
         }
-        // A typo makes the program start with the defaults. They must not wipe out what was in there.
-        if path.exists() && Self::load_from(path).is_err() {
+        // What the program does not understand is not in here. That must not wipe out what somebody wrote.
+        if !Self::load_from(path).1.is_empty() {
             let copy = path.with_extension("toml.bak");
             fs::copy(path, &copy).with_context(|| format!("Cannot write {}", copy.display()))?;
         }
         util::write_atomic(path, toml::to_string_pretty(self)?.as_bytes(), 0o600)
     }
+}
+
+/// What is wrong with a text, and in which line.
+fn spot(text: &str, error: &toml::de::Error) -> String {
+    let line = error.span().map(|span| text[..span.start.min(text.len())].lines().count().max(1));
+    let line = line.map(|line| format!(" in line {line}")).unwrap_or_default();
+    format!("{}{line}", error.message())
 }
 
 /// Home Manager links generated files into the read-only Nix store.
@@ -214,6 +316,7 @@ fn managed(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::util::Scratch;
 
     #[test]
     fn partial_files_use_defaults() {
@@ -224,15 +327,58 @@ mod tests {
     }
 
     #[test]
-    fn unreadable_settings_are_kept() {
-        let folder = std::env::temp_dir().join(format!("{NAME}-config-{}", std::process::id()));
-        fs::create_dir_all(&folder).unwrap();
-        let path = folder.join("config.toml");
-        fs::write(&path, "[ui]\nscale = big").unwrap();
-        assert!(Settings::load_from(&path).is_err());
+    fn a_wrong_value_is_alone() {
+        let (settings, mistakes) = Settings::read(
+            "[ui]\nscale = \"big\"\nsize = \"large\"\nscal = 1\n[updates]\ncheck = false\n[x]\ny = 1",
+        );
+        assert_eq!((settings.ui.scale, settings.ui.size, settings.updates.check), (0, Size::Large, false));
+        assert_eq!(mistakes.values, BTreeMap::from([("ui.scale".into(), "big".into())]));
+        assert_eq!((mistakes.unknown, mistakes.file), (vec!["ui.scal".into(), "x".into()], None));
+        let (settings, mistakes) = Settings::read("ui = 3\n[jobs]\nkeep = 7");
+        assert_eq!((settings.jobs.keep, mistakes.unknown), (7, vec!["ui".into()]));
+    }
+
+    #[test]
+    fn a_broken_file_says_where() {
+        let (settings, mistakes) = Settings::read("[ui]\nscale = 110\nsize = = 3");
+        assert_eq!(settings, Settings::default());
+        assert!(mistakes.file.unwrap().ends_with(" in line 3"));
+        assert!(Settings::read("").1.is_empty());
+        assert!(Settings::load_from(Path::new("/nowhere/config.toml")).1.is_empty());
+    }
+
+    #[test]
+    fn pages_go_and_come_back() {
+        let mut ui = Ui { hidden: vec!["Programs".into(), "later".into()], ..Ui::default() };
+        assert!(ui.hides("programs") && !ui.hides("System"));
+        ui.hide("System", true);
+        ui.hide("System", true);
+        ui.hide("Programs", false);
+        assert_eq!(ui.hidden, ["later", "system"]);
+    }
+
+    #[test]
+    fn everything_that_is_written_can_be_read() {
+        let mut settings = Settings::default();
+        settings.ui.hidden = vec!["programs".into()];
+        settings.updates.ignored = vec!["nixpkgs".into()];
+        assert_eq!(
+            Settings::read(&toml::to_string_pretty(&settings).unwrap()),
+            (settings, Mistakes::default())
+        );
+    }
+
+    #[test]
+    fn what_somebody_wrote_is_kept() {
+        let folder = Scratch::new("kept");
+        let path = folder.0.join("config.toml");
+        let copy = folder.0.join("config.toml.bak");
+        fs::write(&path, "[ui]\nscale = \"big\"").unwrap();
         Settings::default().save_to(&path).unwrap();
-        assert_eq!(Settings::load_from(&path).unwrap(), Settings::default());
-        assert_eq!(fs::read_to_string(folder.join("config.toml.bak")).unwrap(), "[ui]\nscale = big");
-        fs::remove_dir_all(folder).unwrap();
+        assert_eq!(Settings::load_from(&path), Default::default());
+        assert_eq!(fs::read_to_string(&copy).unwrap(), "[ui]\nscale = \"big\"");
+        fs::remove_file(&copy).unwrap();
+        Settings::default().save_to(&path).unwrap();
+        assert!(!copy.exists());
     }
 }

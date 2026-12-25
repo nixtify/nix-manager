@@ -252,12 +252,13 @@ impl App {
                 },
             ])
             .build();
+        self.find_dots();
         let is_panel = form == WindowMode::Panel;
         let sidebar = if is_panel { Sidebar::strip(self) } else { Sidebar::list(self, form) };
         // The pages are written right away, and should fit without being written twice.
         let inner = if is_panel { panel_width(monitor_width) } else { width } as f32;
         let (compact, narrow, wide) = room(form, inner);
-        sidebar.set_compact(compact);
+        sidebar.set_compact(self, compact);
         super::NARROW.set(narrow);
         super::WIDE.set(wide);
 
@@ -432,7 +433,7 @@ impl App {
             WindowMode::Panel => panel_width(width),
         };
         let (compact, narrow, wide) = room(view.form, inner as f32);
-        view.sidebar.set_compact(compact);
+        view.sidebar.set_compact(self, compact);
         view.dock.fit();
         let is_other = super::NARROW.replace(narrow) != narrow;
         if is_other {
@@ -467,6 +468,27 @@ impl App {
         let floats = self.floats();
         let view = self.view.borrow();
         view.as_ref().is_some_and(|view| view.window.is_visible() && (floats || view.window.is_active()))
+    }
+
+    /// Opens a page in the browser.
+    pub(super) fn open_page(self: &Rc<Self>, address: &str) {
+        // Descriptions come from the internet, so only ordinary web pages are opened.
+        if !address.starts_with("https://") && !address.starts_with("http://") {
+            return;
+        }
+        let come_back = self.step_aside();
+        let app = Rc::clone(self);
+        gtk::UriLauncher::new(address).launch(
+            gtk::Window::NONE,
+            gtk::gio::Cancellable::NONE,
+            move |result| {
+                if let Err(error) = result {
+                    come_back();
+                    app.tell(format!("Cannot open the page: {error}"), true);
+                }
+                // The browser is what somebody wants to see now, so the panel stays away.
+            },
+        );
     }
 
     /// Makes room for a window of another program, such as a file dialog, a browser or a password prompt. It would

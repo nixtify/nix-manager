@@ -17,8 +17,8 @@ const OWN: usize = 80;
 /// Nobody reads longer lines.
 const LINE: usize = 500;
 
-/// Everything about a job in Markdown.
-pub fn write(history: &History, record: &Record, person: &Person) -> String {
+/// Everything about a job in Markdown, without anything about this person.
+pub fn write(history: &History, record: &Record, person: Option<&Person>) -> String {
     let log = history.log(record.number);
     // They only say how far Nix was, and there are thousands of them.
     let lines: Vec<&str> = log.lines().filter(|line| !line.starts_with("evaluating file '")).collect();
@@ -31,7 +31,7 @@ pub fn write(history: &History, record: &Record, person: &Person) -> String {
         format!("## The last lines of the log\n\n{}", block(last(&lines, LAST))),
     ];
     let text = parts.iter().filter(|part| !part.is_empty()).map(|part| part.trim_end()).collect::<Vec<_>>();
-    redact::private(&(text.join("\n\n") + "\n"), person)
+    redact::for_others(&(text.join("\n\n") + "\n"), person)
 }
 
 fn head(record: &Record) -> String {
@@ -232,6 +232,6 @@ error: Cannot build '/nix/store/0w772i5xyyacdxa8qnhrkcmnzfm31rrf-nixos-system-[c
         let record = Record { number: 1, ..serde_json::from_str(record).unwrap() };
         let person =
             Person { home: "/home/demo".into(), names: vec!["demo".into()], computers: vec!["desk".into()] };
-        assert_eq!(write(&history, &record, &person), REPORT);
+        assert_eq!(write(&history, &record, Some(&person)), REPORT);
     }
 }
