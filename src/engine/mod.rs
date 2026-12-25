@@ -1,27 +1,41 @@
 //! Everything that the program knows about NixOS. Nothing in here knows about windows.
 
+pub mod battery;
 pub mod check;
+pub mod clients;
 pub mod commits;
 #[allow(dead_code, reason = "The page for it comes next")]
 pub mod details;
 pub mod edit;
+#[allow(dead_code, reason = "The page for it comes next")]
+pub mod ending;
 pub mod explain;
 pub mod facts;
 pub mod generations;
 pub mod gpu;
+pub mod groups;
 pub mod history;
 pub mod index;
+pub mod kernel;
 pub mod listfile;
 #[allow(dead_code, unused_imports, reason = "The page for it comes next")]
 pub mod lists;
 pub mod live;
 pub mod lock;
+pub mod memory;
 mod modules;
 pub mod nixlog;
+pub mod nvml;
+pub mod origin;
+#[allow(dead_code, reason = "The page for it comes next")]
+pub mod performance;
 pub mod place;
 pub mod prepare;
 pub mod preview;
+pub mod processes;
+pub mod processor;
 pub mod profiles;
+pub mod program;
 pub mod pull;
 pub mod recorder;
 pub mod redact;
@@ -33,6 +47,7 @@ pub mod status;
 pub mod storage;
 pub mod store;
 pub mod switches;
+pub mod traffic;
 pub mod vitals;
 #[allow(dead_code, reason = "The page for it comes next")]
 pub mod weight;

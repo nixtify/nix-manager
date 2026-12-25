@@ -3,6 +3,8 @@
 use std::{fs, os::unix::fs::MetadataExt, path::Path, process::Command, time::Duration};
 
 use super::{
+    kernel,
+    memory::Memory,
     run,
     storage::{self, Disk},
     store,
@@ -29,8 +31,8 @@ pub struct Facts {
 
 impl Facts {
     pub fn read() -> Self {
-        let read = |path: &str| fs::read_to_string(path).unwrap_or_default();
-        let word = |path: &str| read(path).trim().to_string();
+        let read = |path: &str| kernel::text(path);
+        let word = |path: &str| kernel::word(path).unwrap_or_default();
         let variable = |name: &str| std::env::var(name).unwrap_or_default();
         let accounts = read("/etc/passwd");
         let account = account(&accounts, &variable("USER"), unsafe { libc::getuid() });
@@ -48,7 +50,7 @@ impl Facts {
             processor: processor(&read("/proc/cpuinfo")),
             threads: std::thread::available_parallelism().map_or(0, usize::from),
             graphics: graphics(),
-            memory: memory(&read("/proc/meminfo")).map_or(0, |(_, all)| all),
+            memory: Memory::of(&read("/proc/meminfo")).map_or(0, |memory| memory.all),
             user,
         }
     }
@@ -146,7 +148,7 @@ fn system(release: &str) -> String {
 }
 
 /// The name without everything that only lawyers and shops need.
-fn processor(info: &str) -> String {
+pub fn processor(info: &str) -> String {
     let name = info.lines().find_map(|line| line.strip_prefix("model name")?.split_once(':'));
     let Some((_, name)) = name else { return String::new() };
     let name = name.replace("(R)", "").replace("(TM)", "").replace("(tm)", "");
@@ -161,31 +163,23 @@ fn processor(info: &str) -> String {
     name.split_whitespace().filter(|word| !is_noise(word)).collect::<Vec<_>>().join(" ")
 }
 
-/// Bytes in use, and all there are.
-pub fn memory(info: &str) -> Option<(u64, u64)> {
-    let field = |name: &str| -> Option<u64> {
-        let line = info.lines().find_map(|line| line.strip_prefix(name)?.strip_prefix(':'))?;
-        line.split_whitespace().next()?.parse::<u64>().ok().map(|kilobytes| kilobytes * 1024)
-    };
-    let all = field("MemTotal")?;
-    Some((all.saturating_sub(field("MemAvailable")?), all))
-}
-
-/// Asks the list of hardware that belongs to systemd. Without it nothing is shown.
 fn graphics() -> Vec<String> {
     let mut found = Vec::new();
     for number in 0..8 {
-        let path = format!("/sys/class/drm/card{number}/device/modalias");
-        let Ok(alias) = fs::read_to_string(Path::new(&path)) else { continue };
-        let mut command = Command::new("systemd-hwdb");
-        command.args(["query", alias.trim()]);
-        if let Some(name) = run::read(command).ok().and_then(|answer| card(&answer))
-            && !found.contains(&name)
-        {
+        let name = card_name(Path::new(&format!("/sys/class/drm/card{number}/device")));
+        if let Some(name) = name.filter(|name| !found.contains(name)) {
             found.push(name);
         }
     }
     found
+}
+
+/// `folder` is that of the card in `/sys`. Asks the list of hardware that belongs to systemd, and without it there is no
+/// name. This takes a few milliseconds.
+pub fn card_name(folder: &Path) -> Option<String> {
+    let mut command = Command::new("systemd-hwdb");
+    command.args(["query", &kernel::word(folder.join("modalias"))?]);
+    card(&run::read(command).ok()?)
 }
 
 /// "NVIDIA Corporation" and "AD102 [GeForce RTX 4090]" → "NVIDIA GeForce RTX 4090"
@@ -270,7 +264,5 @@ mod tests {
     #[test]
     fn files_of_the_system_are_understood() {
         assert_eq!(system("ID=nixos\nPRETTY_NAME=\"NixOS 26.11 (Zokor)\"\n"), "NixOS 26.11 (Zokor)");
-        assert_eq!(memory("MemTotal: 2000 kB\nMemAvailable: 500 kB\n"), Some((1500 * 1024, 2000 * 1024)));
-        assert_eq!(memory(""), None);
     }
 }
