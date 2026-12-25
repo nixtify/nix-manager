@@ -7,7 +7,7 @@ mod parts;
 use std::{cell::RefCell, rc::Rc};
 
 use anyhow::Result;
-use gtk::{Align, glib, prelude::*};
+use gtk::{Align, prelude::*};
 
 use super::{
     App,
@@ -75,6 +75,7 @@ impl Living for Storage {
 
     fn update(&self, _: What) {
         let app = &self.app;
+        app.weigh();
         let (data, is_busy) = (app.data.borrow(), app.busy.weighing.get());
         let trouble = app.busy.unreadable.borrow().as_ref().map(|problem| problem.title.clone());
         self.head.show(&title(&data.usage), &note(&data.usage, data.disk, is_busy, trouble));
@@ -83,12 +84,6 @@ impl Living for Storage {
         self.parts.update(app);
         self.content.update(app);
         self.gains.update(app);
-        let is_unknown = app.slow.borrow().store.is_none() && app.busy.unreadable.borrow().is_none();
-        if data.is_loaded && is_unknown && !is_busy {
-            // Not right now, because it brings the page in line again.
-            let app = Rc::clone(app);
-            glib::idle_add_local_once(move || app.weigh());
-        }
     }
 
     fn bar(&self) -> Bar {
@@ -118,8 +113,7 @@ impl Living for Storage {
     fn shown(&self, is_shown: bool) {
         let is_old = now() - self.app.data.borrow().usage.time > OLD;
         if is_shown && is_old && self.app.slow.borrow().store.is_some() {
-            let app = Rc::clone(&self.app);
-            glib::idle_add_local_once(move || app.weigh_again());
+            self.app.weigh_again();
         }
     }
 }

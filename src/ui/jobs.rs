@@ -580,6 +580,7 @@ impl App {
         }
         if data.generations != self.data.borrow().generations {
             self.slow.borrow_mut().store = None;
+            self.busy.unreadable.replace(None);
             self.differences.borrow_mut().clear();
             let exists = |number: &u32| data.generations.iter().any(|one| one.number == *number);
             self.choices.borrow_mut().marked.retain(exists);
@@ -665,10 +666,11 @@ impl App {
         );
     }
 
-    /// Reads the whole store, to know what takes how much room.
+    /// Reads the whole store, to know what takes how much room. After a failure it waits until somebody asks again.
     pub(super) fn weigh(self: &Rc<Self>) {
         if !self.data.borrow().is_loaded
             || self.slow.borrow().store.is_some()
+            || self.busy.unreadable.borrow().is_some()
             || self.busy.weighing.replace(true)
         {
             return;
@@ -687,8 +689,9 @@ impl App {
     }
 
     fn weigh_with(self: &Rc<Self>, find: impl FnOnce() -> Result<Store> + Send + 'static) {
-        self.busy.unreadable.replace(None);
-        self.changed_on(&WEIGHED, What::DATA);
+        let app = Rc::clone(self);
+        // Later, because a page may ask for this while it is brought in line.
+        glib::idle_add_local_once(move || app.changed_on(&WEIGHED, What::DATA));
         let before = self.data.borrow().usage.before;
         let app = Rc::clone(self);
         background(
@@ -719,6 +722,7 @@ impl App {
     /// The store has changed, so what was known about it is old.
     pub(super) fn weigh_again(self: &Rc<Self>) {
         self.slow.borrow_mut().store = None;
+        self.busy.unreadable.replace(None);
         self.busy.is_outdated.set(self.busy.weighing.get());
         self.weigh();
     }
