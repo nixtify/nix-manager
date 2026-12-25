@@ -50,6 +50,11 @@ pub fn split_name(path: &str) -> (&str, &str) {
     (&name[..start - 1], version)
 }
 
+/// Whether something is a collection of what people chose.
+fn is_choice(name: &str) -> bool {
+    matches!(name, "system-path" | "home-manager-path" | "user-environment")
+}
+
 fn strip_output(name: &str) -> &str {
     match name.rsplit_once('-') {
         Some((rest, end)) if OUTPUTS.contains(&end) && !rest.is_empty() => rest,
@@ -257,15 +262,70 @@ impl Graph {
 
     /// Everything that these paths need, and they themselves.
     pub fn below<'a>(&self, roots: impl IntoIterator<Item = &'a str>) -> Set {
+        self.below_without(roots, |_, _| false)
+    }
+
+    /// The same, as if some paths did not need some others.
+    fn below_without<'a>(
+        &self,
+        roots: impl IntoIterator<Item = &'a str>,
+        is_cut: impl Fn(u32, u32) -> bool,
+    ) -> Set {
         let mut found = self.nothing();
         let mut open: Vec<u32> =
             roots.into_iter().filter_map(|root| self.places.get(root).copied()).collect();
         while let Some(node) = open.pop() {
             if found.add(node) {
-                open.extend(self.nodes[node as usize].needs.iter().filter(|&&other| !found.has(other)));
+                let needs = self.nodes[node as usize].needs.iter();
+                open.extend(needs.filter(|&&other| !found.has(other) && !is_cut(node, other)));
             }
         }
         found
+    }
+
+    fn name(&self, node: u32) -> &str {
+        split_name(&self.nodes[node as usize].path).0
+    }
+
+    /// Everything below a path from near to far, each with the one that it was reached from.
+    fn ways(&self, root: u32) -> (Vec<u32>, HashMap<u32, u32>) {
+        let (mut order, mut from) = (vec![root], HashMap::new());
+        let mut at = 0;
+        while let Some(&node) = order.get(at) {
+            for &other in &self.nodes[node as usize].needs {
+                if other != root && !from.contains_key(&other) {
+                    from.insert(other, node);
+                    order.push(other);
+                }
+            }
+            at += 1;
+        }
+        (order, from)
+    }
+
+    /// See `reason`.
+    fn reason(&self, system: &str, package: &str) -> Option<Reason> {
+        let (order, from) = self.ways(*self.places.get(system)?);
+        let is_meant = |node: u32| self.name(node) == package;
+        let is_chosen = |above: u32, node: u32| is_choice(self.name(above)) && is_meant(node);
+        // Somebody's choice says more than a part of the system that happens to be as near.
+        let choice = order
+            .iter()
+            .copied()
+            .find(|&above| self.nodes[above as usize].needs.iter().any(|&node| is_chosen(above, node)));
+        // One package can be there in several parts, such as its manual.
+        let parts: Vec<u32> = order.iter().copied().filter(|&node| is_meant(node)).collect();
+        let end = choice.or(parts.first().copied())?;
+        let up = std::iter::successors(Some(end), |node| from.get(node).copied());
+        let mut way: Vec<String> = up.map(|node| self.name(node).to_string()).collect();
+        // The first one is the system itself.
+        way.pop();
+        way.reverse();
+        way.extend(choice.map(|_| package.to_string()));
+        let size = self.size(&self.below(parts.iter().map(|&node| self.nodes[node as usize].path.as_str())));
+        let all = || self.size(&self.below([system]));
+        let freed = choice.map(|_| all() - self.size(&self.below_without([system], is_chosen)));
+        Some(Reason { way, size, freed })
     }
 
     pub fn size(&self, set: &Set) -> u64 {
@@ -288,7 +348,7 @@ impl Graph {
                 Some(version) => (format!("{name} source"), version),
                 None => (name.to_string(), version),
             };
-            let is_choice = matches!(&*name, "system-path" | "home-manager-path" | "user-environment");
+            let is_choice = is_choice(&name);
             let package = packages.0.entry(name).or_default();
             package.size += node.size;
             package.paths.insert(node.path.clone());
@@ -420,6 +480,26 @@ pub fn compare(before: &str, after: &str) -> Result<Changes> {
     Ok(packages(before).changes_to(&packages(after)))
 }
 
+/// Why a package is a part of a system.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reason {
+    /// The shortest way to it, without the system itself: `system-path`, `firefox`, `ffmpeg`. The first one is
+    /// `system-path` for everything that stands in the configuration as a program.
+    pub way: Vec<String>,
+    /// The package with everything that it needs.
+    pub size: u64,
+    /// What goes away without it, as soon as no older generation needs it. `None` if nobody chose it, because then it
+    /// only goes together with what needs it.
+    pub freed: Option<u64>,
+}
+
+/// Finds out why a package is in a system, and what removing it brings. It is meant by the name of its entry in the
+/// index and not by its attribute, because the store knows nothing else. `None` if it is not there.
+#[allow(dead_code, reason = "The page for it comes next")]
+pub fn reason(system: &str, package: &str) -> Result<Option<Reason>> {
+    Ok(Graph::of(&[system])?.reason(system, package))
+}
+
 /// Follows a link into the store.
 pub fn target(link: impl AsRef<Path>) -> Option<String> {
     let path = fs::canonicalize(link).ok()?;
@@ -497,5 +577,47 @@ mod tests {
         let list: Vec<_> = changes.list.iter().map(|c| (c.name.as_str(), c.kind, c.is_chosen)).collect();
         assert_eq!(list, [("fd", Kind::Updated, true), ("helix", Kind::Added, true)]);
         assert_eq!((changes.list[0].before.as_str(), changes.list[0].after.as_str()), ("1.0", "2.0"));
+    }
+
+    #[test]
+    fn why_something_is_there() {
+        let path = |name: &str| format!("{STORE}{}-{name}", "a".repeat(32));
+        let needs = [
+            ("nixos-system-x-1", 1, vec!["etc", "system-path"]),
+            ("etc", 2, vec!["unit-x.service"]),
+            ("unit-x.service", 4, vec!["mpv-1.0", "tool-1.0"]),
+            ("system-path", 8, vec!["mpv-1.0", "mpv-1.0-man", "firefox-1.0", "tool-1.0"]),
+            ("firefox-1.0", 16, vec!["ffmpeg-1.0"]),
+            ("mpv-1.0", 32, vec!["ffmpeg-1.0"]),
+            ("mpv-1.0-man", 64, vec![]),
+            ("ffmpeg-1.0", 128, vec!["glibc-1.0"]),
+            ("tool-1.0", 256, vec!["own-1.0"]),
+            ("own-1.0", 512, vec![]),
+            ("glibc-1.0", 1024, vec![]),
+        ];
+        let infos = |without: &str| {
+            let info = |(name, size, needs): &(&str, u64, Vec<&str>)| {
+                let references = needs.iter().filter(|_| *name != without).map(|name| path(name)).collect();
+                (path(name), Some(Info { size: *size, references }))
+            };
+            needs.iter().map(info).collect::<Infos>()
+        };
+        let ask = |without: &str, package: &str| {
+            Graph::build(infos(without)).reason(&path("nixos-system-x-1"), package)
+        };
+        let reason = |way: &[&str], size, freed| {
+            Some(Reason { way: way.iter().map(|name| name.to_string()).collect(), size, freed })
+        };
+        let all = "";
+        // A service needs it as well, so only the manual goes away.
+        assert_eq!(ask(all, "mpv"), reason(&["system-path", "mpv"], 32 + 64 + 128 + 1024, Some(64)));
+        assert_eq!(ask("etc", "mpv"), reason(&["system-path", "mpv"], 32 + 64 + 128 + 1024, Some(32 + 64)));
+        assert_eq!(ask("etc", "tool"), reason(&["system-path", "tool"], 256 + 512, Some(256 + 512)));
+        assert_eq!(ask("etc", "own"), reason(&["system-path", "tool", "own"], 512, None));
+        assert_eq!(
+            ask("system-path", "mpv"),
+            reason(&["etc", "unit-x.service", "mpv"], 32 + 128 + 1024, None)
+        );
+        assert_eq!(ask(all, "nothing"), None);
     }
 }

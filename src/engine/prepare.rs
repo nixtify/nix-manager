@@ -176,7 +176,7 @@ pub fn work_out(
     }
     // What is in the store can have changed since, so this is asked every time. It is quick.
     live.now("Finding out what is missing");
-    let plan = dry_run(&worked.recipe, live, cancel, shows_tiles)?;
+    let plan = dry_run(&format!("{}^out", worked.recipe), live, cancel, shows_tiles)?;
     (worked.builds, worked.fetches) = (plan.builds, plan.fetches);
     (worked.download, worked.unpacked) = (plan.download, plan.unpacked);
     forget_worked();
@@ -184,12 +184,13 @@ pub fn work_out(
     Ok((worked, lock_text))
 }
 
-fn dry_run(recipe: &str, live: &Live, cancel: &Cancel, shows_tiles: bool) -> Result<Plan> {
+/// Asks what is missing for some outputs of a recipe.
+pub(super) fn dry_run(target: &str, live: &Live, cancel: &Cancel, shows_tiles: bool) -> Result<Plan> {
     let mut reader = Reader::new(live);
     if !shows_tiles {
         reader = reader.without_tiles();
     }
-    let command = run::nix(&["build", "--dry-run", "--no-link", &format!("{recipe}^out")]);
+    let command = run::nix(&["build", "--dry-run", "--no-link", target]);
     nixlog::follow(command, cancel, &mut reader)?;
     Ok(reader.plan)
 }
