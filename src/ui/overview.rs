@@ -28,7 +28,10 @@ use super::{
     pulse::Live,
     widgets::{background, column, scrolled, whole_on_hover},
 };
-use crate::engine::{check::now, facts::Facts};
+use crate::{
+    config::WindowMode,
+    engine::{check::now, facts::Facts},
+};
 use configuration::Configuration;
 use generations::Generations;
 use health::Health;
@@ -41,8 +44,7 @@ use store::Store;
 /// Where the modules are: i(dentity), c(pu), m(emory), x (graphics card), v(ram), d(isk), h(ealth), u(pdates), s(tore),
 /// g(enerations), f(older of the configuration), k(eys). Health is only there when something is wrong.
 ///
-/// The side panel begins with what matters most, and leaves out what its bar and its other pages have as well: all of it
-/// has to fit on a monitor with 1080 lines.
+/// Where there is little room, the page begins with what matters most.
 const CONSOLE: [Plan; 7] = [
     Plan {
         from: 1180.0,
@@ -83,7 +85,7 @@ const CONSOLE: [Plan; 7] = [
         map: &["iiiicc", "iiiimm", "iiiixx", "iiiivv", "dddddd", "hhhhhh", "uussgg", "fffkkk"],
     },
     Plan { from: 480.0, map: &["ii", "cm", "xv", "dd", "hh", "us", "gg", "ff", "kk"] },
-    Plan { from: 340.0, map: &["uu", "hh", "cm", "xv", "dd", "sg", "ii"] },
+    Plan { from: 340.0, map: &["uu", "hh", "cm", "xv", "dd", "sg", "ii", "ff", "kk"] },
     Plan { from: 0.0, map: &["u", "h", "c", "m", "x", "v", "d", "s", "g", "i", "f", "k"] },
 ];
 /// The same for a computer whose graphics card says nothing.
@@ -94,7 +96,7 @@ const CONSOLE_PLAIN: [Plan; 5] = [
     },
     Plan { from: 860.0, map: &["iiiicc", "iiiimm", "iiiidd", "hhhhhh", "uussgg", "fffkkk"] },
     Plan { from: 480.0, map: &["ii", "cm", "dd", "hh", "us", "gg", "ff", "kk"] },
-    Plan { from: 340.0, map: &["uu", "hh", "cm", "dd", "sg", "ii"] },
+    Plan { from: 340.0, map: &["uu", "hh", "cm", "dd", "sg", "ii", "ff", "kk"] },
     Plan { from: 0.0, map: &["u", "h", "c", "m", "d", "s", "g", "i", "f", "k"] },
 ];
 const OPEN: [Plan; 4] = [
@@ -110,7 +112,7 @@ const OPEN: [Plan; 4] = [
         ],
     },
     Plan { from: 480.0, map: &["iiiiii", "ccmmdd", "xxxvvv", "hhhhhh", "uuusss", "gggfff", "kkkkkk"] },
-    Plan { from: 340.0, map: &["uu", "hh", "cm", "xv", "dd", "sg", "ii"] },
+    Plan { from: 340.0, map: &["uu", "hh", "cm", "xv", "dd", "sg", "ii", "ff", "kk"] },
     Plan { from: 0.0, map: &["u", "h", "c", "m", "x", "v", "d", "s", "g", "i", "f", "k"] },
 ];
 
@@ -194,6 +196,11 @@ impl Overview {
             overview.page.put(letter, &module.widget);
         }
         overview.page.put('k', &overview.shortcuts.widget);
+        if app.form() == WindowMode::Panel {
+            // Its other pages have both of them as well, and all of this has to fit on a monitor with 1080 lines.
+            overview.configuration.module.widget.set_visible(false);
+            overview.shortcuts.widget.set_visible(false);
+        }
         let ticking = Rc::downgrade(app);
         motion::repeat(&overview.page, CLOCK, move |_| {
             if let Some(app) = ticking.upgrade() {

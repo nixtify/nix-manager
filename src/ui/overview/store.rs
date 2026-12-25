@@ -79,8 +79,8 @@ fn story(known: &Data, is_weighing: bool, is_narrow: bool) -> Story {
     if usage.total == 0 {
         let (large, detail) = match () {
             () if !known.is_loaded => ("Reading", ""),
-            () if is_weighing => ("Weighing", "Reading the whole store once"),
-            () => ("Not weighed", "The page Storage reads the whole store"),
+            () if is_weighing => ("Weighing", "Reading the store"),
+            () => ("Not weighed", "Storage can do that"),
         };
         return Story { large: large.into(), detail: detail.into(), ..Story::default() };
     }
