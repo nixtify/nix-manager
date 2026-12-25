@@ -592,6 +592,15 @@ pub fn spinner() -> gtk::Spinner {
     gtk::Spinner::builder().spinning(true).valign(Align::Center).build()
 }
 
+/// What the program is finding out, while there is nothing else to show.
+pub fn waiting(text: &str) -> gtk::Box {
+    let row = line(10.0);
+    row.set_halign(Align::Center);
+    row.append(&spinner());
+    row.append(&label(text, &["dim"]));
+    row
+}
+
 /// A page without anything to show says why, and what to do about it.
 pub fn empty(symbol: &str, title: &str, text: &str) -> gtk::Box {
     let words = column(6.0);
