@@ -349,7 +349,10 @@ impl Pane {
         let Some(content) = body.first_child() else { return };
         if let Some(words) = words {
             words.set_valign(gtk::Align::Center);
-            body.add_child(words);
+            // The same words can come again and again.
+            if words.parent().as_ref() != Some(body.upcast_ref()) {
+                body.add_child(words);
+            }
         }
         body.set_visible_child(words.unwrap_or(&content));
         // Only one of them is needed at a time.
