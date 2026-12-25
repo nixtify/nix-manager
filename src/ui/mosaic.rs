@@ -253,7 +253,7 @@ impl Mosaic {
         }
     }
 
-    /// Lets all modules come in from below, one after another. Unlike `motion::rise`, this moves only the picture:
+    /// Lets all modules come in from below, one after another as people read them. Unlike `motion::rise`, this moves only the picture:
     /// the page keeps its size, and nothing beside a module has to make room for it.
     pub fn arrive(&self) {
         let own = self.imp();
@@ -272,7 +272,14 @@ impl Mosaic {
             let own = mosaic.imp();
             own.passed.set(own.passed.get() + seconds);
             let mut moves = false;
-            for (turn, part) in own.parts.borrow().iter().enumerate() {
+            let map = mosaic.map(mosaic.width());
+            let corner =
+                |part: &Part| mosaic.place(map, part.letter).map(|place| (place.1.start, place.0.start));
+            let parts = own.parts.borrow();
+            let mut corners: Vec<_> = parts.iter().map(corner).collect();
+            corners.sort();
+            for part in &*parts {
+                let turn = corners.partition_point(|other| *other < corner(part));
                 if own.passed.get() < turn as f64 * 0.05 {
                     moves = true;
                     continue;
