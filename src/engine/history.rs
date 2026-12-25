@@ -15,11 +15,14 @@ use std::{
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 
 use super::{
+    ahead::{self, Doubt},
+    changed::{Changed, Snapshot},
     check, dots,
     explain::Problem,
+    generations,
     lists::Change,
     live::{Live, State},
-    place, prepare, storage,
+    place, prepare, store,
     switches::Values,
 };
 use crate::paths;
@@ -43,6 +46,9 @@ pub enum Task {
         switches: Values,
         #[serde(default)]
         programs: Vec<Change>,
+        /// What somebody has said yes to, although it speaks against it.
+        #[serde(default)]
+        despite: Vec<Doubt>,
     },
     Activate {
         system: String,
@@ -93,6 +99,51 @@ pub enum End {
     /// Written by another version of the program.
     #[default]
     Unknown,
+}
+
+impl Task {
+    /// The same once more, although something speaks against it.
+    pub fn despite(&self, doubt: Doubt) -> Option<Self> {
+        let mut task = self.clone();
+        let Self::Prepare { despite, .. } = &mut task else { return None };
+        despite.push(doubt);
+        Some(task)
+    }
+
+    /// The same update without one of its sources, if that leaves anything of it.
+    pub fn without(&self, source: &str) -> Option<Self> {
+        let mut task = self.clone();
+        let Self::Prepare { updates, .. } = &mut task else { return None };
+        (updates.remove(source).is_some() && !updates.is_empty()).then_some(task)
+    }
+
+    /// The most that it can change. Whatever else is different afterwards, somebody else did.
+    pub fn reach(&self) -> Changed {
+        match self {
+            Self::Prepare { .. } | Self::Pull | Self::SignIn => Changed::Nothing,
+            Self::CleanUp | Self::Optimise => Changed::Store,
+            Self::Dots(_) => Changed::Dots,
+            Self::AddProgram { .. }
+            | Self::RemoveProgram { .. }
+            | Self::UpdatePrograms { .. }
+            | Self::RestorePrograms { .. } => Changed::Programs,
+            Self::Delete { .. } => Changed::Profile,
+            Self::Activate { .. } | Self::GoTo { .. } | Self::SetSplash { .. } | Self::Unknown => {
+                Changed::System
+            }
+        }
+    }
+
+    /// The system that runs once it is done, if it lets one take over at once.
+    fn goal(&self) -> Option<String> {
+        match self {
+            Self::Activate { system, now: true } => Some(system.clone()),
+            Self::GoTo { number, now: true } => {
+                store::target(Path::new(generations::PROFILES).join(format!("system-{number}-link")))
+            }
+            _ => None,
+        }
+    }
 }
 
 /// What a job is about. All of it is known before it starts.
@@ -146,6 +197,12 @@ pub struct Record {
     pub problem: Option<Problem>,
     #[serde(deserialize_with = "if_known")]
     pub versions: Versions,
+    /// What the computer looked like before.
+    #[serde(deserialize_with = "if_known")]
+    pub before: Option<Snapshot>,
+    /// What the job has changed. Nothing as long as it runs, and in records of older versions.
+    #[serde(deserialize_with = "if_known")]
+    pub changed: Option<Changed>,
 }
 
 /// A newer version may write some of it in another way. The rest is still good.
@@ -158,30 +215,43 @@ impl Record {
         matches!(self.end, End::Failed | End::CutOff)
     }
 
-    /// Ends a record that nobody could end any more.
-    fn cut_off(&mut self, ended: i64) {
-        let problem = interruption(&self.step);
-        (self.end, self.ended, self.is_bad) = (End::CutOff, ended, true);
+    /// Ends a record that nobody could end any more. A switch goes on without the program, so it can have worked.
+    fn cut_off(&mut self, ended: i64, state: &State) {
+        self.ended = ended;
         self.seconds = (ended - self.started).try_into().unwrap_or(0);
+        let task = &self.subject.task;
+        // Files that were changed for a build have been put back since.
+        let is_restored = matches!(task, Task::Prepare { .. }) && !prepare::has_leftovers();
+        let changed = match &self.before {
+            Some(_) if is_restored => Changed::Nothing,
+            Some(before) => before.since(state, task.reach()),
+            None => Changed::Unknown,
+        };
+        self.changed = Some(changed);
+        let running = store::target(generations::RUNNING);
+        if changed == Changed::System && running.is_some() && task.goal() == running {
+            self.end = End::Worked;
+            self.text = "The switch went on without this window. Your new system is running".into();
+            return;
+        }
+        let problem = interruption(changed);
+        (self.end, self.is_bad) = (End::CutOff, true);
         self.text.clone_from(&problem.title);
         self.problem = Some(problem);
     }
 }
 
-/// What to say about a job that was cut off in this step.
-pub fn interruption(step: &str) -> Problem {
-    let title = "This was interrupted";
-    if step == prepare::SWITCH || step == storage::REMOVE {
-        return Problem::new(
-            title,
-            "The program or the computer stopped while the system was being changed. That can have gone on without \
-             the window, so look at the page Generations before you try again.",
-        );
-    }
-    Problem::new(
-        title,
-        "The program or the computer stopped before this was done. Your system is as it was before.",
-    )
+/// What to say about a job that was cut off.
+pub fn interruption(changed: Changed) -> Problem {
+    let advice = match changed {
+        Changed::Unknown => {
+            "It can have gone on without the window. Look at the page Generations before you try again."
+        }
+        Changed::Profile | Changed::System => "Look at the page Generations before you try again.",
+        _ => "Try again.",
+    };
+    Problem::new("This was interrupted", advice)
+        .because("The program or the computer stopped before it was done.")
 }
 
 /// The folder with all records.
@@ -225,10 +295,26 @@ impl History {
         let is_running = is_running(&folder);
         let mut record: Record = place::recall(&folder.join(RECORD))?;
         record.number = number;
-        if record.end == End::Running && !is_running {
-            record.cut_off(last_change(&folder));
+        // A switch goes on without its window, and nobody knows its end before it is there.
+        let goes_on = || record.subject.task.reach() >= Changed::Profile && ahead::is_switching();
+        if record.end == End::Running && !is_running && !goes_on() {
+            let state = place::recall(&folder.join(STATE)).unwrap_or_default();
+            record.cut_off(last_change(&folder), &state);
         }
         Some(record)
+    }
+
+    /// Writes down how jobs ended that were cut off, before anything else changes the system.
+    pub fn settle(&self) {
+        for number in self.numbers() {
+            let path = self.folder(number).join(RECORD);
+            let written: Option<Record> = place::recall(&path);
+            if written.is_some_and(|record| record.end == End::Running)
+                && let Some(record) = self.read(number).filter(|record| record.end != End::Running)
+            {
+                let _ = place::remember(&path, &record);
+            }
+        }
     }
 
     /// What Nix and the helper said.
@@ -310,9 +396,10 @@ fn is_running(folder: &Path) -> bool {
         .is_ok_and(|file| matches!(file.try_lock_shared(), Err(fs::TryLockError::WouldBlock)))
 }
 
-/// When something was written into a folder for the last time.
+/// When a job wrote something into its folder for the last time.
 fn last_change(folder: &Path) -> i64 {
     let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+    let entries = entries.filter(|entry| entry.file_name() != SEEN);
     let times =
         entries.filter_map(|entry| entry.metadata().ok()?.modified().ok()?.duration_since(UNIX_EPOCH).ok());
     times.max().map_or(0, |time| time.as_secs() as i64)
@@ -377,6 +464,45 @@ mod tests {
         assert_eq!(numbers(&history.missed()), [1]);
         history.see(1).unwrap();
         assert!(history.missed().is_empty());
+    }
+
+    #[test]
+    fn a_job_that_was_cut_off_says_what_it_changed() {
+        let scratch = Scratch::new("cut-off-changed");
+        let history = History::at(scratch.0.clone());
+        let before = serde_json::to_string(&Snapshot::now()).unwrap();
+        let changed = |task: &str, before: &str, state: &str| {
+            let record = format!(r#"{{"task":{task},"end":"Running","before":{before}}}"#);
+            write(&history, 1, RECORD, &record);
+            write(&history, 1, STATE, state);
+            let record = history.read(1).unwrap();
+            assert_eq!(record.end, End::CutOff);
+            (record.changed.unwrap(), record.problem.unwrap().advice)
+        };
+        let switch = r#"{"Activate":{"system":"/nix/store/x","now":true}}"#;
+        assert_eq!(changed(switch, &before, "{}"), (Changed::Nothing, "Try again.".into()));
+        assert_eq!(changed(switch, &before, r#"{"is_open":true}"#).0, Changed::Unknown);
+        assert_eq!(changed("\"Pull\"", &before, r#"{"changed":"Configuration"}"#).0, Changed::Configuration);
+        // An older version of the program did not look before.
+        assert_eq!(changed(switch, "null", "{}").0, Changed::Unknown);
+        let build = r#"{"Prepare":{"updates":{},"switches":{}}}"#;
+        assert_eq!(changed(build, &before, "{}").0, Changed::Nothing);
+    }
+
+    #[test]
+    fn another_try_can_be_a_different_one() {
+        let update = |names: &[&str], despite: Vec<Doubt>| Task::Prepare {
+            updates: names.iter().map(|name| (name.to_string(), "1".to_string())).collect(),
+            switches: Values::new(),
+            programs: Vec::new(),
+            despite,
+        };
+        let task = update(&["a", "b"], Vec::new());
+        assert_eq!(task.without("a"), Some(update(&["b"], Vec::new())));
+        assert_eq!(task.without("c"), None);
+        assert_eq!(update(&["a"], Vec::new()).without("a"), None);
+        assert_eq!(task.despite(Doubt::Disk), Some(update(&["a", "b"], vec![Doubt::Disk])));
+        assert_eq!((Task::CleanUp.despite(Doubt::Disk), Task::CleanUp.without("a")), (None, None));
     }
 
     #[test]

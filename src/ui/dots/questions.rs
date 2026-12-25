@@ -11,7 +11,8 @@ use super::{
         widgets::{clear, column, label, line, paragraph, set_text},
         words,
     },
-    known::{Choice, Look},
+    known::Choice,
+    look::Look,
 };
 use crate::{
     engine::dots::{Traffic, Winner},

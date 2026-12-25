@@ -2,9 +2,8 @@
 //! file lies beside the program's own files, and only goes into the configuration together with the switch.
 
 use std::{
-    collections::{BTreeMap, hash_map::DefaultHasher},
+    collections::{BTreeMap, BTreeSet},
     fs,
-    hash::{Hash, Hasher},
     path::{Path, PathBuf},
 };
 
@@ -12,19 +11,26 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
 use super::{
+    ahead::{self, Ask},
+    changed::Changed,
     check,
     edit::Edit,
+    explain::Problem,
     generations,
+    known::{self, Known},
     lists::{self, Change},
     live::Live,
     lock,
     nixlog::{self, Plan, Reader},
     place::{self, Place},
-    root, run,
+    preview, root, run,
     store::{self, Changes},
     switches::{self, Values},
 };
-use crate::{paths, util, util::Cancel};
+use crate::{
+    paths, util,
+    util::{Cancel, Cancelled, Fingerprint},
+};
 
 pub const LOOK_UP: &str = "Look up";
 pub const WORK_OUT: &str = "Work out";
@@ -39,6 +45,9 @@ pub const SWITCH_STEPS: [(&str, &str); 2] = [(PASSWORD, "lock"), (SWITCH, "power
 
 /// How many old lock files are kept.
 const KEPT_LOCKS: usize = 10;
+
+/// How many warnings of the configuration are shown.
+const NOTES: usize = 5;
 
 /// What somebody wants to have: newer sources, other switches, or simply what the configuration says.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -80,6 +89,11 @@ pub struct Worked {
     pub fetches: Vec<String>,
     pub download: u64,
     pub unpacked: u64,
+    /// What the configuration warns about, although it works.
+    pub notes: Vec<String>,
+    /// Servers that did not answer when this was asked.
+    #[serde(skip)]
+    pub(super) silent: BTreeSet<String>,
 }
 
 /// A system that is built and waits to be switched on.
@@ -134,7 +148,11 @@ fn new_lock(
     for (name, revision) in updates {
         let input = inputs.iter().find(|input| input.name == *name);
         let source = input.and_then(|input| input.origin.at(revision));
-        let source = source.with_context(|| format!("{name} cannot be updated"))?;
+        let source = source.ok_or_else(|| {
+            Problem::new(format!("{name} cannot be updated"), "Look at its address in flake.nix.")
+                .because("Either flake.lock does not know it, or its address names one version only.")
+                .after_change()
+        })?;
         command.args(["--override-input", name, &source]);
     }
     nixlog::follow(command, cancel, reader)?;
@@ -153,6 +171,8 @@ pub fn work_out(
     shows_tiles: bool,
 ) -> Result<(Worked, String)> {
     let mut reader = Reader::new(live).without_tiles();
+    let old_lock = fs::read_to_string(place.lock()).unwrap_or_default();
+    suspect(&mut reader, &old_lock, updates);
     let lock_text = new_lock(place, updates, cancel, &mut reader)?;
     if !updates.is_empty() {
         live.result(if updates.len() == 1 {
@@ -161,11 +181,7 @@ pub fn work_out(
             format!("{} sources", updates.len())
         });
     }
-    let key = {
-        let mut hasher = DefaultHasher::new();
-        (place.fingerprint(), &lock_text).hash(&mut hasher);
-        format!("{:016x}", hasher.finish())
-    };
+    let key = Fingerprint::default().with(place.fingerprint()).with(&lock_text).to_string();
     live.step(WORK_OUT, "Working out the new system");
     live.result("Known already");
     let known: Option<Worked> = place::recall(&worked_file(&key));
@@ -180,6 +196,8 @@ pub fn work_out(
             command.arg(format!("{}.drvPath", place.system()));
             let mut reader = Reader::new(live).without_tiles();
             reader.files_expected = place::recall(&counted).unwrap_or(5000);
+            reader.failure.known.folder.clone_from(&place.folder);
+            suspect(&mut reader, &lock_text, updates);
             let recipe = nixlog::follow(command, cancel, &mut reader);
             let _ = fs::remove_file(&lock_file);
             let recipe = recipe?;
@@ -188,7 +206,12 @@ pub fn work_out(
             if reader.files > 500 {
                 let _ = place::remember(&counted, &reader.files);
             }
-            Worked { key: key.clone(), recipe: recipe.trim().to_string(), ..Worked::default() }
+            Worked {
+                key: key.clone(),
+                recipe: recipe.trim().to_string(),
+                notes: reader.failure.notes(),
+                ..Worked::default()
+            }
         }
     };
     if !worked.recipe.ends_with(".drv") {
@@ -198,9 +221,10 @@ pub fn work_out(
     live.now("Finding out what is missing");
     let plan = dry_run(&format!("{}^out", worked.recipe), live, cancel, shows_tiles)?;
     (worked.builds, worked.fetches) = (plan.builds, plan.fetches);
-    (worked.download, worked.unpacked) = (plan.download, plan.unpacked);
+    (worked.download, worked.unpacked, worked.silent) = (plan.download, plan.unpacked, plan.silent);
     forget_worked();
-    place::remember(&worked_file(&key), &worked)?;
+    // Without it, the next time only takes longer.
+    let _ = place::remember(&worked_file(&key), &worked);
     Ok((worked, lock_text))
 }
 
@@ -212,7 +236,13 @@ pub(super) fn dry_run(target: &str, live: &Live, cancel: &Cancel, shows_tiles: b
     }
     let command = run::nix(&["build", "--dry-run", "--no-link", target]);
     nixlog::follow(command, cancel, &mut reader)?;
-    Ok(reader.plan)
+    Ok(Plan { silent: reader.failure.silent_servers(), ..reader.plan })
+}
+
+/// Lets a failure name the source that brought it.
+fn suspect(reader: &mut Reader, lock_text: &str, updates: &BTreeMap<String, String>) {
+    reader.failure.inputs = lock::parse(lock_text).unwrap_or_default();
+    reader.failure.updated = updates.keys().cloned().collect();
 }
 
 /// Only the last few answers are of any use.
@@ -230,44 +260,72 @@ fn forget_worked() {
     }
 }
 
-/// Builds what was ordered. If that does not work, everything is as it was before, also a system that still waits.
-pub fn prepare(order: &Order, live: &Live, cancel: &Cancel) -> Result<Prepared> {
+/// Builds what was ordered. If that does not work, everything is as it was before, also a system that still waits. `ask`
+/// decides about what speaks against it.
+pub fn prepare(order: &Order, ask: Ask, live: &Live, cancel: &Cancel) -> Result<Prepared> {
     live.step(LOOK_UP, "Looking at the configuration");
     order.place.check_conflicts()?;
+    ahead::look(order, ask)?;
     let waiting = Prepared::recall().and_then(|waiting| waiting.edit);
     if let Some(edit) = &waiting {
         edit.undo()?;
     }
-    let result = change_and_build(order, live, cancel);
-    if result.is_err()
-        && let Some(edit) = waiting
-    {
-        edit.redo()?;
-    }
-    result
+    change_and_build(order, ask, live, cancel).or_else(|error| match waiting {
+        Some(edit) => restore(error, live, || edit.redo().map(|()| Vec::new())),
+        None => Err(error),
+    })
 }
 
-fn change_and_build(order: &Order, live: &Live, cancel: &Cancel) -> Result<Prepared> {
+fn change_and_build(order: &Order, ask: Ask, live: &Live, cancel: &Cancel) -> Result<Prepared> {
     let mut files = lists::plan(&order.place, &order.programs)?;
     if !order.switches.is_empty() {
         files.push(switches::plan(&order.place, &order.switches)?);
     }
     let edit = Edit::make(files)?;
-    let missing = order.place.unknown_files();
-    let warnings = missing.iter().take(3).map(|file| format!("{file} is not in Git, so Nix does not see it"));
-    let result = build(order, edit.clone(), warnings.collect(), live, cancel);
-    if result.is_err()
-        && let Some(edit) = edit
-    {
-        edit.undo()?;
+    if edit.is_some() {
+        live.lock().changed = Changed::Configuration;
     }
-    result
+    let mut unseen = order.place.missing_files();
+    let unknown = order.place.unknown_files();
+    unseen.extend(unknown.into_iter().filter(|file| !unseen.contains(file)).collect::<Vec<_>>());
+    let warnings = unseen.iter().take(3).map(|file| format!("{file} is not in Git, so Nix does not see it"));
+    build(order, edit.clone(), warnings.collect(), ask, live, cancel).or_else(|error| match edit {
+        Some(edit) => restore(error, live, || edit.undo()),
+        None => Err(error),
+    })
+}
+
+/// Puts the configuration back in order after something else did not work. That stays the reason, and only what is not in
+/// order is added to it.
+fn restore<T>(error: anyhow::Error, live: &Live, back: impl FnOnce() -> Result<Vec<String>>) -> Result<T> {
+    let left = match back() {
+        Ok(others) if others.is_empty() => {
+            live.lock().changed = Changed::Nothing;
+            return Err(error);
+        }
+        Ok(others) => format!(
+            "{} was changed by somebody else in the meantime and stays as it is.",
+            known::names(&others)
+        ),
+        Err(left) => {
+            format!("The configuration could not be put back: {left:#}. The next start tries it again.")
+        }
+    };
+    live.lock().changed = Changed::Configuration;
+    let mut problem = if error.is::<Cancelled>() {
+        Problem::new("Stopped, but not everything is as before", "Look at this file before you build again.")
+    } else {
+        Problem::of(&error)
+    };
+    problem.reason = format!("{} {left}", problem.reason).trim_start().to_string();
+    Err(problem.into())
 }
 
 fn build(
     order: &Order,
     edit: Option<Edit>,
     mut warnings: Vec<String>,
+    ask: Ask,
     live: &Live,
     cancel: &Cancel,
 ) -> Result<Prepared> {
@@ -285,6 +343,14 @@ fn build(
         }
     }
     let (worked, lock_after) = work_out(place, &order.updates, live, cancel, true)?;
+    if lock_after != lock_before {
+        ahead::can_write(&place.lock())?;
+    }
+    if let Some(question) = ahead::room(worked.unpacked) {
+        question.put(ask)?;
+    }
+    let built_here = preview::built_here(&worked.builds);
+    warnings.extend(ahead::without_servers(&worked.silent, &built_here, &Known::here(), ask)?);
 
     live.step(BUILD, "Starting");
     let link = result_link();
@@ -292,6 +358,8 @@ fn build(
     let mut command = run::nix(&["build", "--print-build-logs", "--out-link"]);
     command.arg(&link).arg(format!("{}^out", worked.recipe));
     let mut reader = Reader::new(live);
+    reader.failure.known.folder.clone_from(&place.folder);
+    suspect(&mut reader, &lock_after, &order.updates);
     nixlog::follow(command, cancel, &mut reader)?;
     let count = reader.plan.fetches.len().max(live.lock().items.len());
     live.result(match count {
@@ -307,10 +375,19 @@ fn build(
         live.line(name, store::split_name(path).1);
     }
     warnings.extend(lists::left_out(&system));
+    warnings.extend(worked.notes.iter().take(NOTES).cloned());
+    if worked.notes.len() > NOTES {
+        warnings.push(format!("The configuration warns about {} more things", worked.notes.len() - NOTES));
+    }
     let changes = if running.is_empty() || running == system {
         Changes::default()
     } else {
-        store::compare(&running, &system).unwrap_or_default()
+        store::compare(&running, &system).unwrap_or_else(|_| {
+            warnings.push(
+                "It could not be compared with the running system, so this does not show what is new".into(),
+            );
+            Changes::default()
+        })
     };
     let is_new = |change: &&store::Change| change.kind != store::Kind::Rebuilt;
     live.result(match changes.list.iter().filter(is_new).count() {
@@ -318,9 +395,10 @@ fn build(
         1 => "1 change".into(),
         count => format!("{} changes", nixlog::figure(count)),
     });
+    warnings.extend(ahead::boot_warning(Path::new(&system)));
     let is_same = running == system
         && store::target(Path::new(generations::PROFILES).join("system")).as_ref() == Some(&system);
-    let prepared = Prepared {
+    let mut prepared = Prepared {
         needs_restart: !is_same && (generations::needs_restart(&system) || must_restart(&running, &system)),
         is_same,
         system,
@@ -337,7 +415,10 @@ fn build(
         edit,
         fingerprint,
     };
-    place::remember(&prepared_file(), &prepared)?;
+    if let Err(error) = place::remember(&prepared_file(), &prepared) {
+        let text = format!("This system is forgotten when the program ends: {error:#}");
+        prepared.warnings.push(text);
+    }
     Ok(prepared)
 }
 
@@ -392,11 +473,16 @@ impl Prepared {
     ) -> Result<root::Done> {
         live.step(PASSWORD, "Waiting for the password");
         if !self.is_current() {
-            return Err(super::explain::Problem::new(
+            return Err(Problem::new(
                 "The configuration has changed in the meantime",
-                "This version was built from an older one. Build it again to go on.",
+                "Build it again to go on.",
             )
+            .because("This system was built from an older version of it.")
+            .after_change()
             .into());
+        }
+        if self.lock_after != self.lock_before {
+            ahead::can_write(&self.place().lock())?;
         }
         let action = if now { "switch" } else { "boot" };
         let ready = || {
@@ -420,9 +506,17 @@ impl Prepared {
 
     /// Throws it away and takes back what was changed for it. It is gone even if a file cannot be written. What is left
     /// of it is taken back with the next start.
-    pub fn discard(&self) -> Result<()> {
+    ///
+    /// The answer names the files that stay as they are, because somebody has changed them since.
+    pub fn discard(&self) -> Result<Vec<String>> {
         self.forget();
-        self.edit.as_ref().map_or(Ok(()), Edit::undo)
+        self.edit.as_ref().map_or(Ok(Vec::new()), Edit::undo)
+    }
+
+    /// Whether the system starts with it already, and the configuration still is the one it was built from.
+    fn has_taken_over(&self) -> bool {
+        let next = store::target(Path::new(generations::PROFILES).join("system"));
+        !self.is_same && next.as_ref() == Some(&self.system) && self.is_current()
     }
 
     fn forget(&self) {
@@ -431,13 +525,32 @@ impl Prepared {
     }
 }
 
-/// Files that were changed for something that was never built, because the program or the computer stopped.
-pub fn clean_up() {
-    if let Some(edit) = Edit::left_over()
-        && Prepared::recall().is_none_or(|prepared| prepared.edit.as_ref() != Some(&edit))
-    {
-        let _ = edit.undo();
+/// Finishes what was in the middle of something when the program or the computer stopped.
+pub fn clean_up() -> Result<()> {
+    let waiting = Prepared::recall();
+    if let Some(prepared) = waiting.as_ref().filter(|prepared| prepared.has_taken_over()) {
+        // It was switched on, but nobody was there any more to write that down.
+        return prepared.keep();
     }
+    let edit = waiting.and_then(|prepared| prepared.edit);
+    // Files that were changed for something that was never built.
+    if let Some(unfinished) = unfinished(edit.as_ref()) {
+        unfinished.undo()?;
+    }
+    // What still waits is only complete with its own changes, and these are taken back while something else is built.
+    match edit {
+        Some(edit) if Edit::left_over().is_none() => edit.redo(),
+        _ => Ok(()),
+    }
+}
+
+/// Whether files of the configuration are not as they were before a build that has no end.
+pub(super) fn has_leftovers() -> bool {
+    unfinished(Prepared::recall().and_then(|prepared| prepared.edit).as_ref()).is_some()
+}
+
+fn unfinished(waiting: Option<&Edit>) -> Option<Edit> {
+    Edit::left_over().filter(|edit| Some(edit) != waiting)
 }
 
 /// Keeps a copy of a lock file, in case somebody wants to go back to it.
@@ -467,6 +580,28 @@ mod tests {
         format!(
             r#"{{ "nodes": {{ "root": {{ "inputs": {{ "a": "a" }} }}, "a": {node} }}, "root": "root", "version": 7 }}"#
         )
+    }
+
+    #[test]
+    fn the_first_reason_stays_if_nothing_can_be_put_back() {
+        let live = Live::default();
+        live.has_changed(Changed::Configuration);
+        let error = || anyhow::Error::from(Problem::new("vlc does not build", "Wait.").because("It broke."));
+        let same = restore::<()>(error(), &live, || Ok(Vec::new())).unwrap_err();
+        assert_eq!(Problem::of(&same).reason, "It broke.");
+        assert_eq!(live.lock().changed, Changed::Nothing);
+
+        let others = || Ok(vec!["host.nix".to_string()]);
+        let problem = Problem::of(&restore::<()>(error(), &live, others).unwrap_err());
+        assert_eq!(problem.title, "vlc does not build");
+        let left = "host.nix was changed by somebody else in the meantime and stays as it is.";
+        assert_eq!(problem.reason, format!("It broke. {left}"));
+        assert_eq!(live.lock().changed, Changed::Configuration);
+
+        // Somebody who has pressed "Stop" has to know it as well.
+        let stopped = restore::<()>(Cancelled.into(), &live, others).unwrap_err();
+        assert_eq!(Problem::of(&stopped).reason, left);
+        assert!(restore::<()>(Cancelled.into(), &live, || Ok(Vec::new())).unwrap_err().is::<Cancelled>());
     }
 
     #[test]

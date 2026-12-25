@@ -4,76 +4,70 @@ use anyhow::Error;
 
 use super::{Need, git::Repo};
 use crate::engine::{
-    explain::Problem,
+    explain::{ASK_FOR_HELP, Problem},
+    known::Known,
     login::{Answer, Server},
+    rules::{self, Facts, Rule, when},
 };
 
-/// Words of Git or of a server, what they mean, and what helps. The first one that fits counts.
-const REASONS: &[(&[&str], &str, &str)] = &[
-    (
-        &["No space left on device"],
-        "The disk is full",
-        "Free some space on the page Storage, then try again.",
-    ),
-    (
+/// What Git and servers say when something about a repository is not right. What they have in common with the sources of
+/// a configuration stands in `reasons.rs`.
+const RULES: &[Rule] = &[
+    when(
         &["would be overwritten by merge", "would lose untracked files"],
         "Files that you have changed are in the way",
-        "The other computer has changed them as well, and yours are in no commit yet. Commit them or take your \
-         changes back, then try again.",
-    ),
-    (
-        &[".lock': File exists"],
-        "Something else is working with the repository",
-        "That can be the automatic sync. Try again in a moment.",
-    ),
-    (
+    )
+    .because("The other computer has changed them as well, and yours are in no commit yet.")
+    .advice("Commit them or take your changes back, then try again.")
+    .after_change(),
+    when(&[".lock': File exists", "cannot lock ref"], "Something else is working with the repository")
+        .because("That can be the automatic sync.")
+        .advice("Try again in a moment."),
+    when(
         &["Please tell me who you are", "unable to auto-detect email address", "empty ident name"],
         "Git does not know who you are",
-        "Every commit has a name and a mail address in it. Set “user.name” and “user.email” for Git in your \
-         configuration.",
-    ),
-    (
-        &["failed to sign", "failed to write commit object"],
-        "The commit could not be signed",
-        "Git is told to sign every commit, and the key did not answer.",
-    ),
-    (
-        &["cannot contain secrets", "GH009"],
-        "GitHub has found a password or a token",
-        "It is in one of the files and was not taken. Take it out of the file and of the commit, and get a new one, \
-         to be on the safe side.",
-    ),
-    (
-        &["GH001", "exceeds GitHub's file size limit"],
-        "A file is too large for GitHub",
-        "Take the commit with this file back in the repository, then try again.",
-    ),
-    (
+    )
+    .because("Every commit has a name and a mail address in it.")
+    .advice("Set “user.name” and “user.email” for Git in your configuration.")
+    .after_change(),
+    when(&["failed to sign", "failed to write commit object"], "The commit could not be signed")
+        .because("Git is told to sign every commit, and the key did not answer.")
+        .advice("Look whether your key is unlocked, then try again."),
+    when(&["cannot contain secrets", "GH009"], "GitHub has found a password or a token")
+        .because("It is in one of the files and was not taken.")
+        .advice("Take it out of the file and of the commit, and get a new one, to be on the safe side.")
+        .after_change(),
+    when(&["GH001", "exceeds GitHub's file size limit"], "A file is too large for GitHub")
+        .because("It is in a commit that was never sent.")
+        .advice("Take this commit back in the repository, then try again.")
+        .after_change(),
+    when(
         &["GH006", "GH013", "protected branch", "repository rule violations", "pre-receive hook declined"],
         "The server does not take changes to this branch",
-        "It has a rule against that. Whoever owns the repository can change it.",
-    ),
-    (
-        &["dubious ownership"],
-        "The repository belongs to somebody else",
-        "Git only works in folders of your own. Look at who owns the folder.",
-    ),
-    (
-        &["insufficient permission", "Permission denied"],
-        "Git may not write here",
-        "Some files in the repository belong to somebody else, often to root after a command with sudo.",
-    ),
+    )
+    .because("It has a rule against that.")
+    .advice("Ask whoever owns the repository to change it.")
+    .after_change(),
+    when(&["dubious ownership"], "The repository belongs to somebody else")
+        .because("Git only works in folders of your own.")
+        .advice("Look at who owns the folder.")
+        .after_change(),
+    when(&["insufficient permission", "Permission denied"], "Git may not write here")
+        .because("Some files belong to somebody else, often to root after a command with sudo.")
+        .advice("Give the files in the repository back to yourself, then try again.")
+        .after_change(),
 ];
 
 /// How many lines of Git are shown.
 const LINES: usize = 12;
 
 pub fn explain(said: &str) -> Problem {
-    let excerpt = excerpt(said);
-    let is_it = |(words, _, _): &&(&[&str], _, _)| words.iter().any(|word| said.contains(word));
-    if let Some((_, title, advice)) = REASONS.iter().find(is_it) {
-        return Problem { excerpt, ..Problem::new(*title, *advice) };
-    }
+    let known = rules::first(RULES, said, said, &Facts::default(), &Known::default());
+    let problem = known.map(|(_, problem)| problem).or_else(|| Problem::known(said, None));
+    problem.unwrap_or_else(|| unknown(said)).showing(excerpt(said))
+}
+
+fn unknown(said: &str) -> Problem {
     // The first one is the cause. What follows are mostly consequences.
     let line = said
         .lines()
@@ -83,15 +77,16 @@ pub fn explain(said: &str) -> Problem {
         Some(line) => format!("Git stopped: {}", line.trim_end_matches('.')),
         None => "Git stopped without a reason".into(),
     };
-    Problem { excerpt, ..Problem::new(title, "") }
+    Problem::new(title, ASK_FOR_HELP).because("What it said stands below.")
 }
 
 pub fn unknown_branch(branch: &str) -> Problem {
     Problem::new(
         format!("The server does not know the branch “{branch}”"),
-        "So nobody else gets what is in it. Switch to the branch that your computers share, or send this one with Git \
-         once.",
+        "Switch to the branch that your computers share, or send this one with Git once.",
     )
+    .because("So nobody else gets what is in it.")
+    .after_change()
 }
 
 /// The same for something that a server had a part in.
@@ -102,8 +97,14 @@ pub fn with_server(repo: &Repo, branch: &str, said: &str) -> Error {
     let answer = Answer::of(said);
     let server = Server::of(repo).filter(|_| !matches!(answer, Answer::Other(_)));
     let Some(server) = server else { return explain(said).into() };
-    let problem = Problem { excerpt: excerpt(said), ..server.advice(&answer) };
+    let problem = server.advice(&answer).showing(excerpt(said));
     if server.lets_in_after(&answer) { Need::Login.with(problem) } else { problem.into() }
+}
+
+/// The server has said nothing at all.
+pub fn in_silence(repo: &Repo, error: Error) -> Error {
+    let Some(server) = Server::of(repo) else { return error };
+    server.advice(&Answer::Offline).showing(error.to_string()).into()
 }
 
 /// What was said, without the tips for people at a terminal.
@@ -135,9 +136,16 @@ mod tests {
             ),
             ("remote: error: GH006: Protected branch", "The server does not take changes to this branch"),
             ("remote: error: bad object x.\nerror: y", "Git stopped: bad object x"),
+            ("fatal: write error: No space left on device", "The disk is full"),
+            (
+                "fatal: unable to access 'https://example.org/a/b/': The requested URL returned error: 429",
+                "example.org wants a break",
+            ),
             ("", "Git stopped without a reason"),
         ] {
-            assert_eq!(explain(said).title, title);
+            let problem = explain(said);
+            assert_eq!(problem.title, title);
+            assert!(!problem.reason.is_empty() && !problem.advice.is_empty(), "{problem:?}");
         }
         let excerpt = explain("error: a\nhint: b\n\n\tother.nix\n").excerpt;
         assert_eq!(excerpt, "error: a\n\tother.nix");

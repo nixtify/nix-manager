@@ -13,14 +13,14 @@ use super::{
         sheets::{answers, ask, confirm, sheet},
         widgets::{column, label, paragraph},
     },
-    known::Login,
+    known::{Login, Refusal},
 };
 use crate::{
     engine::{
+        check::now,
         dots::{Caution, Direction, Done, Exchange, Need, Order, State, Traffic},
         explain::Problem,
         history::{Subject, Task},
-        live::Live,
         login::{self, GitHub},
     },
     paths::display,
@@ -34,50 +34,74 @@ impl App {
     pub(in crate::ui) fn obey(self: &Rc<Self>, order: Order) {
         let Some(dots) = self.dots.borrow().place.clone() else { return };
         let (title, task) = (order.title(), Task::Dots(order.clone()));
-        let is_sync = matches!(order, Order::Sync(_));
+        let direction = match &order {
+            Order::Sync(exchange) => Some(exchange.direction),
+            _ => None,
+        };
         self.dots.borrow_mut().said = None;
         self.start(
             Subject::new(title, task),
             order.steps(),
             false,
             move |live, cancel| {
-                let served = match order.run(&dots, live, cancel) {
-                    Ok(done) => Served { done, need: None },
+                let end = match order.run(&dots, live, cancel) {
+                    Ok(done) => End::Done(done),
                     Err(error) => match Need::of(&error) {
                         // The page can get what is missing, so this is no failure.
-                        Some(need) => missing(&error, need, live),
+                        Some(need) => End::Missing(need, Problem::of(&error)),
                         None => return Err(error),
                     },
                 };
-                Ok((served, dots.state()))
+                if let End::Missing(_, problem) = &end {
+                    live.result(problem.title.clone());
+                }
+                Ok((end, dots.state()))
             },
-            move |app, (served, state)| app.served(served, state, is_sync),
+            move |app, (end, state)| app.obeyed(end, state, direction),
         );
     }
 
-    fn served(self: &Rc<Self>, Served { done, need }: Served, state: State, is_sync: bool) -> Notice {
+    /// Shows how everything stands after an order. It had a direction if it was a sync.
+    fn obeyed(self: &Rc<Self>, end: End, state: State, direction: Option<Direction>) -> Notice {
+        let needs_yes = matches!(end, End::Missing(Need::Answer, _)) && state.traffic.conflicts.is_empty();
+        let notice = match end {
+            End::Done(done) => self.done(done, direction.is_some()),
+            End::Missing(need, problem) => {
+                let text = problem.title.clone();
+                let needs_login = need == Need::Login;
+                self.dots.borrow_mut().refusal = needs_login.then_some(Refusal { problem, needs_login });
+                Notice { text, bad: true }
+            }
+        };
+        self.put_dots(state);
+        // The switch and the server can have something new to say as well.
+        self.read_dots();
+        if let Some(direction) = direction.filter(|_| needs_yes) {
+            // Somebody has made a commit since the page has looked, so nobody was asked about it.
+            self.sync_dots(direction);
+        }
+        notice
+    }
+
+    fn done(self: &Rc<Self>, done: Done, is_sync: bool) -> Notice {
         let copies = done.copies.as_deref().map(display);
         let mut text = done.text;
-        if need == Some(Need::Login) {
-            self.ask_dots();
-        } else if is_sync {
-            let mut known = self.dots.borrow_mut();
-            // The server has just answered.
-            known.refusal = None;
-            known.said = Some(text.clone());
-        } else if let Some(copies) = &copies {
-            text += &format!(". What was there before is in {copies}");
-        }
         {
             let choice = &mut self.choices.borrow_mut().dots;
             choice.version = None;
-            if need.is_none() {
-                choice.winners.clear();
-            }
+            choice.winners.clear();
         }
-        self.put_dots(state);
-        if let Some(copies) = copies.filter(|_| is_sync) {
-            self.tell(format!("Both versions of what was changed twice are in {copies}"), false);
+        if is_sync {
+            let mut known = self.dots.borrow_mut();
+            // The server has just answered.
+            (known.refusal, known.said) = (None, Some((text.clone(), now())));
+        }
+        match copies {
+            Some(copies) if is_sync => {
+                self.tell(format!("Both versions of what was changed twice are in {copies}"), false);
+            }
+            Some(copies) => text += &format!(". What was there before is in {copies}"),
+            None => {}
         }
         Notice { text, bad: done.is_bad }
     }
@@ -85,9 +109,7 @@ impl App {
     /// Brings both sides together, or only one of them. Commits that have nothing to do with the dots only go along if
     /// somebody has seen them.
     pub(super) fn sync_dots(self: &Rc<Self>, direction: Direction) {
-        let known = self.dots.borrow();
-        let Some(state) = known.state.clone() else { return };
-        drop(known);
+        let Some(state) = self.dots.borrow().state.clone() else { return };
         let winners = &self.choices.borrow().dots.winners;
         let winners = winners.iter().map(|(file, winner)| (file.clone().into_os_string(), *winner)).collect();
         let direction = useful(direction, &state.traffic);
@@ -198,16 +220,11 @@ impl App {
     }
 }
 
-/// What came of an order, and what is missing for more.
-struct Served {
-    done: Done,
-    need: Option<Need>,
-}
-
-fn missing(error: &anyhow::Error, need: Need, live: &Live) -> Served {
-    let text = Problem::of(error).title;
-    live.result(text.clone());
-    Served { done: Done { text, is_bad: true, copies: None }, need: Some(need) }
+/// How an order ended, if it did not fail.
+enum End {
+    Done(Done),
+    /// It can only go on once somebody has done something.
+    Missing(Need, Problem),
 }
 
 /// Without anything of the dots to send, nobody has to be asked about the rest.

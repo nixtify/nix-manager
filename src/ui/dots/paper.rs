@@ -8,7 +8,7 @@ use gtk::{glib::translate::IntoGlib, pango, prelude::*};
 use super::{
     super::{look, style, widgets::px, words},
     footer::source,
-    known::{Sheet, Way},
+    look::{Sheet, Way},
 };
 use crate::engine::dots::{Kind, Piece, Side};
 
@@ -59,7 +59,9 @@ impl Paper {
         view.update_property(&[gtk::accessible::Property::Label("What has changed")]);
         let paper = Self { view, shows: RefCell::default() };
         let table = paper.view.buffer().tag_table();
-        Ink::ALL.map(|ink| table.add(&gtk::TextTag::new(Some(ink.tag()))));
+        for ink in Ink::ALL {
+            table.add(&gtk::TextTag::new(Some(ink.tag())));
+        }
         paper.dye();
         paper
     }

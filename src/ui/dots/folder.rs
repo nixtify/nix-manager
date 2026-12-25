@@ -10,7 +10,7 @@ use super::{
         list::{List, Row},
         page::What,
         pane::Pane,
-        widgets::{Slot, column, empty, label, line, paragraph, set_text},
+        widgets::{Slot, column, empty, label, line, paragraph, set_text, text_button},
         words,
     },
     known::Known,
@@ -91,7 +91,8 @@ impl FolderPane {
         self.path.set_visible(look.is_some());
 
         let choices = self.app.choices.borrow();
-        let offered = look.map(|look| offer(look, &known, self.app.is_working()));
+        let own = known.place.as_ref().map_or("", |dots| &dots.computer);
+        let offered = look.map(|look| offer(look, own, self.app.is_working()));
         self.offer.show(offered, |place, offer| {
             if let Some(offer) = offer {
                 write_offer(&self.app, place, offer);
@@ -152,7 +153,7 @@ fn words_of(reason: &Reason) -> gtk::Widget {
     let quiet = |title: &str, text: &str| empty("folder", title, text).upcast();
     match reason {
         Reason::Reading => waiting("Reading the folder"),
-        Reason::Trouble(problem) => empty("link", &problem.title, &problem.advice).upcast(),
+        Reason::Trouble(problem) => empty("link", &problem.title, &problem.text()).upcast(),
         Reason::NoCode => waiting("Asking GitHub for a code"),
         Reason::Code(invitation) => code(invitation),
         Reason::NothingChosen => quiet("No folder is chosen", "Choose one to see what is in it."),
@@ -186,24 +187,24 @@ fn centered(text: &str) -> gtk::Label {
 
 /// How the folder stands on the left, and what can be done with it on the right.
 fn write_offer(app: &Rc<App>, place: &gtk::Box, offer: &Offer) {
-    let whole = line(16.0);
+    let (whole, first) = (column(2.0), line(8.0));
     whole.add_css_class("offer");
-    let words = column(2.0);
-    words.set_hexpand(true);
-    words.append(&paragraph(&offer.title, &[]));
-    words.append(&paragraph(&offer.text, &["caption"]));
-    for (warning, is_bad) in &offer.warnings {
-        words.append(&paragraph(warning, if *is_bad { &["caption", "bad"] } else { &["caption", "accent"] }));
-    }
-    whole.append(&words);
+    let title = paragraph(&offer.title, &[]);
+    title.set_hexpand(true);
+    title.set_valign(Align::Center);
+    first.append(&title);
     for deed in &offer.deeds {
         let (doing, own) = (Rc::clone(app), deed.clone());
-        let classes: &[&str] = if deed.is_quiet() { &["ghost"] } else { &[] };
-        let button = super::super::widgets::text_button(deed.text(), classes, move || act(&doing, &own));
-        button.set_valign(Align::Start);
-        button.set_sensitive(offer.is_ready);
+        let button = text_button(deed.text(), &[], move || act(&doing, &own));
+        button.set_valign(Align::Center);
+        button.set_sensitive(offer.hurdle.is_none());
         button.set_tooltip_text(Some(offer.hurdle.unwrap_or(deed.hint())));
-        whole.append(&button);
+        first.append(&button);
+    }
+    whole.append(&first);
+    whole.append(&paragraph(&offer.text, &["caption"]));
+    for (warning, is_bad) in &offer.warnings {
+        whole.append(&paragraph(warning, if *is_bad { &["caption", "bad"] } else { &["caption", "accent"] }));
     }
     place.append(&whole);
 }
@@ -237,7 +238,9 @@ impl FileRow {
         size.set_ellipsize(EllipsizeMode::None);
         size.set_width_chars(8);
         size.set_xalign(1.0);
-        [&name, &when, &size].map(|part| widget.append(part));
+        for part in [&name, &when, &size] {
+            widget.append(part);
+        }
         Self { app, widget, name, when, size }
     }
 }

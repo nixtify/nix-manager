@@ -22,6 +22,7 @@ use std::{
     ffi::{OsStr, OsString},
     fmt, fs,
     os::unix::fs::MetadataExt,
+    panic::resume_unwind,
     path::{Path, PathBuf},
     process::Command,
     thread,
@@ -181,7 +182,7 @@ impl Dots {
     pub fn state(&self) -> State {
         let ((traffic, problem), folders) = thread::scope(|scope| {
             let folders = scope.spawn(|| folders::read(self));
-            (Traffic::read(&self.repo), folders.join().unwrap_or_default())
+            (Traffic::read(&self.repo), folders.join().unwrap_or_else(|panic| resume_unwind(panic)))
         });
         let mut state =
             State { folders, traffic, problem, is_automatic: self.is_automatic(), asked: self.asked() };

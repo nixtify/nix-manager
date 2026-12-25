@@ -85,7 +85,7 @@ fn signing_in(app: &Rc<App>, known: &Known, job: &Job) -> Bar {
 /// What waits here and there, and when the server was asked.
 fn words_for(known: &Known, state: &State, choice: &Choice) -> (String, String) {
     if let Some(problem) = &state.problem {
-        return (problem.title.clone(), problem.advice.clone());
+        return (problem.title.clone(), problem.text());
     }
     let traffic = &state.traffic;
     if known.needs_login() {
@@ -144,8 +144,11 @@ fn answered(known: &Known, state: &State) -> String {
     match (&known.said, &known.refusal) {
         _ if known.is_asking => "Asking the server".into(),
         (_, Some(refusal)) => format!("{}. {}", refusal.problem.title, when("Last answer")),
-        (Some(said), None) => format!("{said}, {}", state.asked.map_or(String::new(), words::ago)),
-        (None, None) => when("The server was asked"),
+        // Until somebody asks again.
+        (Some((said, time)), None) if state.asked.is_none_or(|asked| asked <= *time) => {
+            format!("{said}, {}", words::ago(*time))
+        }
+        (_, None) => when("The server was asked"),
     }
 }
 

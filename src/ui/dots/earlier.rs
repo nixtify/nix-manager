@@ -41,7 +41,9 @@ impl VersionRow {
         time.set_ellipsize(EllipsizeMode::None);
         note.set_ellipsize(EllipsizeMode::None);
         who.set_hexpand(true);
-        [&time, &who, &note].map(|part| widget.append(part));
+        for part in [&time, &who, &note] {
+            widget.append(part);
+        }
         Self { widget, time, who, note }
     }
 }

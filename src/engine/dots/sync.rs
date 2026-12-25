@@ -138,13 +138,13 @@ fn by_size(repo: &Repo, loose: &Loose) -> (Vec<PathBuf>, Vec<PathBuf>) {
 fn does_not_fit(repo: &Repo, files: &[PathBuf]) -> Problem {
     let names: Vec<String> = files.iter().map(|file| file.display().to_string()).collect();
     let place = crate::paths::display(&repo.folder);
-    Problem {
-        excerpt: names.join("\n"),
-        ..Problem::new(
-            "Files that do not belong to the dots were changed on both sides",
-            format!("They are a part of the same repository. Bring them together with Git in {place} first."),
-        )
-    }
+    Problem::new(
+        "Files that do not belong to the dots were changed on both sides",
+        format!("Bring them together with Git in {place} first."),
+    )
+    .because("They are in the same repository, so nothing can go on without them.")
+    .showing(names.join("\n"))
+    .after_change()
 }
 
 /// One try to bring both sides together.
@@ -174,7 +174,8 @@ pub fn run(dots: &Dots, order: &Exchange, live: &Live, cancel: &Cancel) -> Resul
             Err(error) => return Err(error),
         }
     }
-    Err(Problem::new("The other computers are faster", "They send all the time. Try again in a moment.")
+    Err(Problem::new("The other computers are faster", "Try again in a moment.")
+        .because("Whenever this one wanted to send, there was something new again.")
         .into())
 }
 
@@ -255,9 +256,9 @@ impl Try<'_> {
             1 => "A commit would be sent that has nothing to do with the dots".to_string(),
             number => format!("{number} commits would be sent that have nothing to do with the dots"),
         };
-        let advice =
-            "Nothing was sent. They are in the same repository, so they go along or everything waits.";
-        Err(Need::Answer.with(Problem { excerpt: titles.join("\n"), ..Problem::new(title, advice) }))
+        let problem = Problem::new(title, "Say on the page Dots that they may go along.")
+            .because("They are in the same repository, so they go along or everything waits.");
+        Err(Need::Answer.with(problem.showing(titles.join("\n")).after_change()))
     }
 
     /// Makes one commit out of two. Where both have changed the same file, the order says who wins.
@@ -283,10 +284,10 @@ impl Try<'_> {
                 1 => format!("“{}” was changed on both sides", open[0]),
                 number => format!("{number} files were changed on both sides"),
             };
-            let advice = "Choose which version stays. Both are still there, and nothing was sent.";
-            return Err(
-                Need::Answer.with(Problem { excerpt: open.join("\n"), ..Problem::new(title, advice) })
+            let problem = Problem::new(title, "Choose on the page Dots which version stays.").because(
+                "This computer and another one have changed the same place. Both versions are still there.",
             );
+            return Err(Need::Answer.with(problem.showing(open.join("\n")).after_change()));
         }
         let mut tree = merged.tree.clone();
         if !winners.is_empty() {

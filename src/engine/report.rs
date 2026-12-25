@@ -46,7 +46,8 @@ fn head(record: &Record) -> String {
     let place =
         if record.step.is_empty() { String::new() } else { format!(" in the step “{}”", record.step) };
     let time = duration(Duration::from_secs(record.seconds));
-    format!("# {}\n\n{how}{place}, after {time}.", record.subject.title)
+    let changed = record.changed.map(|changed| format!(" {}", changed.sentence())).unwrap_or_default();
+    format!("# {}\n\n{how}{place}, after {time}.{changed}", record.subject.title)
 }
 
 fn about(versions: &Versions) -> String {
@@ -91,8 +92,8 @@ fn tried(subject: &Subject, live: &Live) -> String {
 
 fn reason(problem: &Problem) -> String {
     let mut text = format!("## What went wrong\n\n{}\n", problem.title);
-    if !problem.advice.is_empty() {
-        text += &format!("\n{}\n", problem.advice);
+    if !problem.text().is_empty() {
+        text += &format!("\n{}\n", problem.text());
     }
     if !problem.excerpt.is_empty() {
         text += &format!("\n{}", block(&problem.excerpt.lines().collect::<Vec<_>>()));
@@ -156,7 +157,7 @@ error: Cannot build '/nix/store/0w772i5xyyacdxa8qnhrkcmnzfm31rrf-nixos-system-de
     const REPORT: &str = "\
 # Updating 1 source
 
-It failed in the step “Download and build”, after 1 min 05 s.
+It failed in the step “Download and build”, after 1 min 05 s. Nothing was changed.
 
 - Nix Manager: 1.2.3
 - NixOS: 27.05
@@ -174,7 +175,7 @@ It failed in the step “Download and build”, after 1 min 05 s.
 
 bad 1.0 does not build
 
-Wait for a fix.
+It broke. Wait for a fix.
 
 ````
 ```
@@ -222,10 +223,10 @@ error: Cannot build '/nix/store/0w772i5xyyacdxa8qnhrkcmnzfm31rrf-nixos-system-[c
             {"name":"Download and build","state":"Failed"},
             {"name":"Compare","state":"Waiting"}]}"#;
         fs::write(history.folder(1).join("state.json"), state).unwrap();
-        let record = r#"{"title":"Updating 1 source","seconds":65,"step":"Download and build","end":"Failed",
+        let record = r#"{"title":"Updating 1 source","seconds":65,"step":"Download and build","end":"Failed","changed":"Nothing",
             "task":{"Prepare":{"updates":{"nixpkgs":"def"},"switches":{"my.kernel":"latest"}}},
             "sources":[["nixpkgs","abc","def"]],
-            "problem":{"title":"bad 1.0 does not build","advice":"Wait for a fix.",
+            "problem":{"title":"bad 1.0 does not build","reason":"It broke.","advice":"Wait for a fix.",
                 "excerpt":"```\nmake: *** [Makefile:12: all] Error 1"},
             "versions":{"program":"1.2.3","system":"27.05","architecture":"x86_64"}}"#;
         let record = Record { number: 1, ..serde_json::from_str(record).unwrap() };

@@ -10,7 +10,10 @@ use std::{
 };
 
 use super::*;
-use crate::{engine::history::Task, util::Scratch};
+use crate::{
+    engine::{changed::Changed, history::Task},
+    util::Scratch,
+};
 
 const START: [(&str, &str); 3] =
     [("config/a/x", "1\n2\n3\n4\n5\n6\n7\n"), ("config/b/y", "old\n"), ("other.nix", "x\n")];
@@ -118,11 +121,21 @@ impl Dots {
     }
 
     fn refusal(&self, direction: Direction) -> Problem {
-        Problem::of(&self.exchange(exchange(direction)).unwrap_err())
+        let problem = Problem::of(&self.exchange(exchange(direction)).unwrap_err());
+        assert!(!problem.reason.is_empty() && !problem.advice.is_empty(), "{problem:?}");
+        problem
     }
 
     fn obey(&self, order: Order) -> Result<Done> {
-        order.run(self, &Live::new(order.steps()), &Cancel::default())
+        self.watch(order).0
+    }
+
+    /// The same, with what the order says about changes.
+    fn watch(&self, order: Order) -> (Result<Done>, Changed) {
+        let live = Live::new(order.steps());
+        let done = order.run(self, &live, &Cancel::default());
+        let changed = live.lock().changed;
+        (done, changed)
     }
 
     fn folder(&self, name: &str) -> Folder {
@@ -734,6 +747,44 @@ fn orders_that_make_no_sense_change_nothing() {
         "“c” is a Git repository of its own"
     );
     assert_eq!(desk.status(), "");
+}
+
+#[test]
+fn nobody_says_that_nothing_was_changed_if_something_was() {
+    let lab = Lab::new("changed");
+    let both = || Order::Sync(exchange(Direction::Both));
+    lab.laptop.put("config/b/y", "new\n");
+    lab.laptop.sync(Direction::Both);
+    let hook = lab.server.join("hooks/pre-receive");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    // Nothing goes, but something came.
+    lab.desk.put("config/a/x", "mine\n");
+    let (done, changed) = lab.desk.watch(both());
+    let problem = Problem::of(&done.unwrap_err());
+    assert_eq!(problem.title, "The server does not take changes to this branch");
+    assert_eq!((lab.desk.get("config/b/y").as_str(), changed), ("new\n", Changed::Dots));
+    // The commit is there already, so the next try really changes nothing.
+    assert_eq!(lab.desk.watch(both()).1, Changed::Nothing);
+
+    let own = lab.desk.config.join("c");
+    fs::create_dir_all(&own).unwrap();
+    fs::write(own.join("x"), "1").unwrap();
+    let name = || OsString::from("c");
+    for (order, changed) in [
+        (Order::Link { name: name() }, Changed::Nothing),
+        (Order::Release { name: name() }, Changed::Nothing),
+        (Order::Adopt { name: name(), in_spite: false }, Changed::Dots),
+        (Order::Adopt { name: name(), in_spite: false }, Changed::Nothing),
+        (Order::Release { name: name() }, Changed::Dots),
+        (Order::Link { name: "a".into() }, Changed::Dots),
+        (Order::TakeBack { path: "b".into(), commit: "HEAD~2".into() }, Changed::Dots),
+        (Order::TakeBack { path: "b".into(), commit: "HEAD~2".into() }, Changed::Nothing),
+    ] {
+        let shown = format!("{order:?}");
+        assert_eq!(lab.desk.watch(order).1, changed, "{shown}");
+    }
 }
 
 #[test]

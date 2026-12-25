@@ -323,8 +323,8 @@ button.shortcut {{ background: {container}; border-color: transparent; }}
 /* Dots */
 .folder {{ padding: 0 {space_s}; min-height: {control}; }}
 .folder.faint {{ color: {variant}; }}
-.offer {{ padding: 0 0 {space_m}; margin-bottom: {space_s}; border-bottom: 1px solid {outline}; }}
-.questions {{ padding: 0 0 {space_m}; margin-bottom: {space_s}; border-bottom: 1px solid {outline}; }}
+.offer {{ padding: 0 {space_s} {space_m}; margin-bottom: {space_s}; border-bottom: 1px solid {outline}; }}
+.questions {{ padding: 0 {space_s} {space_m}; margin-bottom: {space_s}; border-bottom: 1px solid {outline}; }}
 .paper, .paper text {{ background: transparent; }}
 verses {{ color: {on_surface}; }}
 

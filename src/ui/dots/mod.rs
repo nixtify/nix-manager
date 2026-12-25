@@ -6,6 +6,8 @@ mod folder;
 mod folders;
 mod footer;
 mod known;
+mod loading;
+mod look;
 mod offer;
 mod orders;
 mod paper;
@@ -130,14 +132,14 @@ struct Automatic {
 impl Automatic {
     fn new(app: &Rc<App>) -> Self {
         let (widget, words) = (line(12.0), column(2.0));
-        let (title, note) = (label("Sync by itself", &["dim"]), label("", &["caption", "bad"]));
+        let (title, note) = (label("Automatic sync", &["dim"]), label("", &["caption", "bad"]));
         words.set_valign(gtk::Align::Center);
         for part in [&title, &note] {
             part.set_xalign(1.0);
             words.append(part);
         }
         let switch = gtk::Switch::builder().valign(gtk::Align::Center).build();
-        switch.update_property(&[gtk::accessible::Property::Label("Sync by itself")]);
+        switch.update_property(&[gtk::accessible::Property::Label("Automatic sync")]);
         switch.set_tooltip_text(Some("Gets and sends the dots every few minutes"));
         let switching = Rc::clone(app);
         switch.connect_active_notify(move |switch| {

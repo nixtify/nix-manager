@@ -5,15 +5,16 @@ use std::ffi::OsString;
 use super::{
     super::words,
     footer::source,
-    known::{Known, Look, Way},
+    look::{Look, Way},
+    who,
 };
 use crate::{
-    engine::dots::{Caution, Standing},
+    engine::dots::{Caution, Folder, Standing},
     paths::display,
 };
 
 /// Reasons that are named. The others are the same in other words.
-const REASONS: usize = 3;
+const REASONS: usize = 4;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Offer {
@@ -23,7 +24,6 @@ pub struct Offer {
     pub warnings: Vec<(String, bool)>,
     /// The best one comes last.
     pub deeds: Vec<Deed>,
-    pub is_ready: bool,
     /// Why nothing can be done right now.
     pub hurdle: Option<&'static str>,
 }
@@ -31,6 +31,7 @@ pub struct Offer {
 /// Something to do with one folder.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Deed {
+    /// If the repository has one already, it is replaced.
     TakeIn {
         name: OsString,
         cautions: Vec<Caution>,
@@ -55,10 +56,10 @@ pub enum Deed {
 impl Deed {
     pub fn text(&self) -> &'static str {
         match self {
-            Self::TakeIn { replaces: true, .. } => "Take in this one instead",
             Self::TakeIn { cautions, .. } if cautions.iter().any(Caution::is_secret) => {
                 "Take in all the same"
             }
+            Self::TakeIn { replaces: true, .. } => "Take in this one",
             Self::TakeIn { .. } => "Take in",
             Self::Use { .. } => "Use it here",
             Self::LeaveOut { .. } => "Leave out",
@@ -76,104 +77,182 @@ impl Deed {
             Self::Stay { .. } => "Leaves everything as it is (Esc)",
         }
     }
+}
 
-    /// Whether it should not ask for attention.
-    pub fn is_quiet(&self) -> bool {
-        match self {
-            Self::LeaveOut { .. } | Self::Stay { .. } => true,
-            Self::TakeIn { cautions, replaces, .. } => *replaces || cautions.iter().any(Caution::is_secret),
-            Self::Use { .. } | Self::TakeBack { .. } => false,
-        }
+/// `own` is the name of this computer.
+pub fn offer(look: &Look, own: &str, is_working: bool) -> Offer {
+    let mut offer = match &look.version {
+        Some(version) => way_back(look, version, own),
+        None => standing(look),
+    };
+    let waits = look.is_offered() && look.cautions.is_none();
+    offer.warnings.extend(look.problem.iter().map(|problem| (problem.title.clone(), true)));
+    offer.hurdle = match (is_working, waits, &look.problem) {
+        (true, ..) => Some("Something else is running"),
+        (_, true, Some(_)) => Some("Nobody knows what is in its files"),
+        (_, true, None) => Some("Its files are still being looked at"),
+        _ => None,
+    };
+    offer
+}
+
+/// What "Take back" would do with this version.
+fn way_back(look: &Look, version: &str, own: &str) -> Offer {
+    let name = look.folder.name.clone();
+    let commit = look.versions.iter().find(|commit| commit.id == version);
+    let count = look.sheets.len() + look.rest;
+    let mut deeds = vec![Deed::Stay { name: name.clone() }];
+    if count > 0 {
+        deeds.push(Deed::TakeBack { name, commit: version.into() });
+    }
+    Offer {
+        title: commit.map_or("An earlier version".into(), |commit| {
+            format!("{}, {}", words::moment(commit.time), who(commit, own))
+        }),
+        text: match count {
+            0 => "It looks like that already".into(),
+            count => {
+                format!("Taking this back changes {}. What is there now is kept", words::count(count, "file"))
+            }
+        },
+        warnings: Vec::new(),
+        deeds,
+        hurdle: None,
     }
 }
 
-pub fn offer(look: &Look, known: &Known, is_working: bool) -> Offer {
-    let name = look.folder.name.clone();
-    let is_checked = look.cautions.is_some();
+fn standing(look: &Look) -> Offer {
+    let folder = &look.folder;
+    let name = folder.name.clone();
     let cautions = look.cautions.clone().unwrap_or_default();
-    let mut warnings = Vec::new();
-    if let Some(version) = &look.version {
-        let commit = look.versions.iter().find(|commit| commit.id == *version);
-        let count = look.sheets.len() + look.rest;
-        return Offer {
-            title: format!("As it was {}", commit.map_or(String::new(), |commit| words::moment(commit.time))),
-            text: match count {
-                0 => "It looks like that already".into(),
-                count => format!("{} would change. What is here now is kept", words::count(count, "file")),
-            },
-            deeds: if count == 0 {
-                vec![Deed::Stay { name }]
-            } else {
-                vec![Deed::Stay { name: name.clone() }, Deed::TakeBack { name, commit: version.clone() }]
-            },
-            warnings,
-            is_ready: !is_working,
-            hurdle: is_working.then_some("Something else is running"),
-        };
-    }
-    let (title, text, deeds) = match &look.folder.standing {
+    let take_in = |replaces| Deed::TakeIn { name: folder.name.clone(), cautions: cautions.clone(), replaces };
+    let (title, text, deeds) = match &folder.standing {
         Standing::Linked => {
-            let text = if look.folder.is_managed {
+            let text = if folder.is_managed {
                 "Every computer with your configuration has it"
             } else {
                 "Add it to the list of dots in your configuration, so that the others use it as well"
             };
-            ("In your repository".into(), text.into(), vec![Deed::LeaveOut { name }])
+            ("In your repository", text.into(), vec![Deed::LeaveOut { name }])
         }
         Standing::Here => {
             let text = match &look.cautions {
-                None => "Looking for passwords and other things that nobody should share".into(),
-                Some(cautions) if cautions.iter().any(Caution::is_secret) => "Better leave it here".into(),
-                Some(_) => "Take it in, and your other computers can have it too. A copy stays here".into(),
+                None => "Looking for passwords and other things that nobody should share",
+                Some(cautions) if cautions.iter().any(Caution::is_secret) => "Better leave it out",
+                Some(_) => "Take it in, and your other computers can use it as well",
             };
-            let is_repository = cautions.contains(&Caution::OwnRepository("".into()));
-            let take_in = Deed::TakeIn { name, cautions: cautions.clone(), replaces: false };
-            let deeds = if is_repository { Vec::new() } else { vec![take_in] };
-            ("Only on this computer".into(), text, deeds)
+            // Git would send none of its files.
+            let is_possible = !cautions.contains(&Caution::OwnRepository("".into()));
+            let deeds = if is_possible { vec![take_in(false)] } else { Vec::new() };
+            ("Only on this computer", text.into(), deeds)
         }
         Standing::Unused => {
-            let text = "This computer has no folder with this name".to_string();
-            ("In your repository, but not used here".into(), text, vec![Deed::Use { name }])
+            let text = "This computer has no folder with this name";
+            ("In your repository, but not used here", text.into(), vec![Deed::Use { name }])
         }
         Standing::Double => {
-            let text =
-                "This is the one of this computer. Use the other one, and this one is kept as a copy".into();
-            let take_in = Deed::TakeIn { name: name.clone(), cautions: cautions.clone(), replaces: true };
-            (
-                "In your repository, but this computer has its own".into(),
-                text,
-                vec![take_in, Deed::Use { name }],
-            )
+            let text = "Here you see the one of this computer. It is kept if you use the other one";
+            let deeds = vec![take_in(true), Deed::Use { name }];
+            ("In your repository, but this computer has its own", text.into(), deeds)
         }
         Standing::Coming => {
-            let waiting = look.sheets.iter().filter(|sheet| sheet.way == Way::There);
-            let waiting: Vec<_> = waiting.map(|sheet| sheet.change.clone()).collect();
-            (format!("New {}", source(&waiting)), "It comes with the next sync".into(), Vec::new())
+            let sheets = look.sheets.iter().filter(|sheet| sheet.way == Way::There);
+            let changes: Vec<_> = sheets.map(|sheet| sheet.change.clone()).collect();
+            let text = format!("It is new {}, and comes with the next sync", source(&changes));
+            ("Not here yet", text, Vec::new())
         }
         Standing::Gone => {
-            let text = "Somebody has deleted it. Choose an earlier version to get it back".to_string();
-            ("Not in your repository any more".into(), text, vec![Deed::LeaveOut { name }])
+            let text = "Somebody has deleted it. Choose an earlier version to get it back";
+            ("Not in your repository any more", text.into(), Vec::new())
         }
         Standing::Elsewhere { to, is_broken, is_in_repository } => {
             let title = if *is_broken { "A link to nowhere" } else { "A link to another place" };
-            let deeds = if *is_broken && *is_in_repository { vec![Deed::Use { name }] } else { Vec::new() };
-            (title.into(), format!("It leads to {}", display(to)), deeds)
+            let is_free = *is_broken && *is_in_repository;
+            let deeds = if is_free { vec![Deed::Use { name }] } else { Vec::new() };
+            (title, format!("It leads to {}", display(to)), deeds)
         }
     };
-    let needs_check = deeds.iter().any(|deed| matches!(deed, Deed::TakeIn { .. })) && !is_checked;
-    warnings.extend(cautions.iter().take(REASONS).map(|caution| (caution.text(), caution.is_secret())));
-    warnings.extend(look.problem.iter().map(|problem| (problem.title.clone(), true)));
-    let _ = known;
+    let warnings = cautions.iter().take(REASONS).map(|caution| (caution.text(), caution.is_secret()));
     Offer {
-        title,
-        text,
-        warnings,
+        title: title.into(),
+        text: [size(folder), Some(text)].into_iter().flatten().collect::<Vec<_>>().join(". "),
+        warnings: warnings.collect(),
         deeds,
-        is_ready: !is_working && !needs_check,
-        hurdle: match (is_working, needs_check) {
-            (true, _) => Some("Something else is running"),
-            (_, true) => Some("Its files are still being looked at"),
-            _ => None,
-        },
+        hurdle: None,
+    }
+}
+
+/// "3 files, 12 KB", if somebody has counted.
+fn size(folder: &Folder) -> Option<String> {
+    let size = &folder.size;
+    let more = if size.is_all { "" } else { "more than " };
+    (size.files > 0)
+        .then(|| format!("{more}{}, {}", words::count(size.files, "file"), words::size(size.bytes)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::explain::Problem;
+
+    fn look(standing: Standing, cautions: Option<Vec<Caution>>) -> Look {
+        Look { cautions, ..Look::new(Folder::plain("app", standing), None) }
+    }
+
+    fn deeds(look: &Look) -> Vec<&'static str> {
+        offer(look, "desk", false).deeds.iter().map(Deed::text).collect()
+    }
+
+    #[test]
+    fn nothing_is_taken_in_before_its_files_were_read() {
+        let mut look = look(Standing::Here, None);
+        assert_eq!(offer(&look, "desk", false).hurdle, Some("Its files are still being looked at"));
+        look.problem = Some(Problem::new("Broken", ""));
+        assert!(offer(&look, "desk", false).hurdle.is_some());
+        (look.cautions, look.problem) = (Some(Vec::new()), None);
+        assert_eq!((offer(&look, "desk", false).hurdle, deeds(&look)), (None, vec!["Take in"]));
+        assert!(offer(&look, "desk", true).hurdle.is_some());
+    }
+
+    #[test]
+    fn a_folder_with_a_password_says_so() {
+        let secret = Caution::Secret("hosts.yml".into(), 1);
+        let look = look(Standing::Here, Some(vec![secret, Caution::Cache("cache".into())]));
+        let offer = offer(&look, "desk", false);
+        assert_eq!(offer.deeds[0].text(), "Take in all the same");
+        assert_eq!(offer.warnings.iter().map(|(_, is_bad)| *is_bad).collect::<Vec<_>>(), [true, false]);
+        assert!(offer.text.contains("Better leave it out"));
+    }
+
+    #[test]
+    fn only_what_works_is_offered() {
+        let elsewhere = |is_broken, is_in_repository| {
+            look(Standing::Elsewhere { to: "/x".into(), is_broken, is_in_repository }, None)
+        };
+        let own = look(Standing::Here, Some(vec![Caution::OwnRepository("".into())]));
+        for (look, wanted) in [
+            (look(Standing::Linked, None), vec!["Leave out"]),
+            (look(Standing::Unused, None), vec!["Use it here"]),
+            (look(Standing::Double, Some(Vec::new())), vec!["Take in this one", "Use it here"]),
+            (look(Standing::Coming, None), vec![]),
+            (look(Standing::Gone, None), vec![]),
+            (elsewhere(true, true), vec!["Use it here"]),
+            (elsewhere(false, true), vec![]),
+            (elsewhere(true, false), vec![]),
+            (own, vec![]),
+        ] {
+            assert_eq!(deeds(&look), wanted, "{look:?}");
+        }
+    }
+
+    #[test]
+    fn an_earlier_version_that_changes_nothing_cannot_be_taken_back() {
+        let mut look = look(Standing::Linked, None);
+        look.version = Some("abc".into());
+        assert_eq!(deeds(&look), ["Close"]);
+        look.rest = 2;
+        let offer = offer(&look, "desk", false);
+        assert_eq!(offer.deeds[1], Deed::TakeBack { name: "app".into(), commit: "abc".into() });
+        assert!(offer.text.starts_with("Taking this back changes 2 files"));
     }
 }
