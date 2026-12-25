@@ -412,9 +412,7 @@ impl Card {
 
     /// May start a program to find the name, so this is only for the first time and for when a card woke up.
     pub fn about(&mut self) -> About {
-        if self.limits.is_none() && !self.is_left_alone() {
-            self.limits = self.read_limits();
-        }
+        let limits = self.limits();
         About {
             name: facts::card_name(&self.folder()).unwrap_or_default(),
             vendor: match self.kind {
@@ -425,8 +423,16 @@ impl Card {
             memory: self.size.unwrap_or(0),
             memory_maker: kernel::word(self.folder().join("mem_info_vram_vendor"))
                 .filter(|name| name != "unknown"),
-            limits: self.limits.unwrap_or_default(),
+            limits,
         }
+    }
+
+    /// Asks for them once, as soon as the card is awake.
+    pub fn limits(&mut self) -> Limits {
+        if self.limits.is_none() && !self.is_left_alone() {
+            self.limits = self.read_limits();
+        }
+        self.limits.unwrap_or_default()
     }
 
     /// Whether [`Card::about`] would say more than the last time.

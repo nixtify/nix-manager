@@ -110,7 +110,7 @@ impl Living for Updates {
             0 => Bar::new("Your configuration", "Builds what it says now, with the sources you have"),
             count => {
                 let title = format!("{count} of {}", words::count(news.len(), "source"));
-                Bar::new(title, in_short(&app.outlook(), app.fitting_preview().as_deref()))
+                Bar::new(title, brings(app))
             }
         };
         let working = Rc::clone(app);
@@ -145,10 +145,16 @@ fn without_answer(silent: usize, has_answers: bool) -> String {
     }
 }
 
+/// What the chosen update brings, as far as that is known.
+pub fn brings(app: &App) -> String {
+    in_short(&app.outlook(), app.fitting_preview().as_deref())
+}
+
 /// "about 124 packages, 512 MB"
 fn in_short(outlook: &Outlook, preview: Option<&Preview>) -> String {
     let count = |preview: &Preview| words::count(preview.changes.list.len(), "package");
     match (outlook, preview) {
+        (Outlook::NothingChosen, _) => "None of them is chosen".into(),
         (Outlook::Failed(_), _) => "This would not work".into(),
         (_, Some(preview @ Preview { exact: Some(exact), .. })) if exact.download > 0 => {
             format!("{}, {}", count(preview), words::size(exact.download))
