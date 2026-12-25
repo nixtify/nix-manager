@@ -1,7 +1,7 @@
 //! Programs that a user installed on their own with `nix profile`, next to those of the system.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
     process::Command,
@@ -14,8 +14,9 @@ use serde::Deserialize;
 use super::{
     check::{Check, State},
     generations,
-    index::{self, Index},
+    index::{self, Found, Index},
     known,
+    listfile::plain_name,
     live::Live,
     lock::{self, Origin},
     nixlog::{self, Reader},
@@ -46,16 +47,21 @@ impl Entry {
             _ => &self.attribute,
         }
     }
+
+    /// The list of packages that tells about it, if there is one.
+    pub fn channel(&self) -> Option<&str> {
+        self.origin.branch().filter(|branch| self.origin.is_nixpkgs() && index::is_channel(branch))
+    }
 }
 
-/// One of the states a profile was in.
+/// The step between the profile as it is and the one before.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Version {
-    pub number: u32,
-    pub created: i64,
-    pub is_current: bool,
-    /// What was different to the one before, such as "Added mpv".
-    pub changes: Vec<String>,
+pub struct LastChange {
+    /// The number of the one before, for `go_back`.
+    pub before: u32,
+    pub time: i64,
+    /// Such as "Added mpv".
+    pub what: Vec<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -144,32 +150,18 @@ pub fn read() -> Vec<Entry> {
     read_manifest(&link()).unwrap_or_default()
 }
 
-/// The states this profile was in, newest first.
-pub fn history() -> Vec<Version> {
+/// What was changed last, if there is something to go back to.
+pub fn last_change() -> Option<LastChange> {
     let link = link();
-    let (Some(folder), Some(name)) = (link.parent(), link.file_name()) else { return Vec::new() };
-    let current = store::target(&link);
-    let links = generations::links(folder, &name.to_string_lossy());
-    let states: Vec<BTreeMap<String, String>> = links
-        .iter()
-        .take(31)
-        .map(|(_, _, link)| {
-            let entries = read_manifest(link).unwrap_or_default();
-            entries.into_iter().map(|entry| (entry.name, entry.version)).collect()
-        })
-        .collect();
-    let empty = BTreeMap::new();
-    links
-        .iter()
-        .take(30)
-        .enumerate()
-        .map(|(at, (number, created, link))| Version {
-            number: *number,
-            created: *created,
-            is_current: store::target(link) == current,
-            changes: differences(states.get(at + 1).unwrap_or(&empty), &states[at]),
-        })
-        .collect()
+    let links = generations::links(link.parent()?, &link.file_name()?.to_string_lossy());
+    let current = Some(store::target(&link)?);
+    let mut links = links.iter().skip_while(|(.., link)| store::target(link) != current);
+    let ((_, time, new), (before, _, old)) = (links.next()?, links.next()?);
+    let state = |link: &Path| -> BTreeMap<String, String> {
+        let entries = read_manifest(link).unwrap_or_default();
+        entries.into_iter().map(|entry| (entry.name, entry.version)).collect()
+    };
+    Some(LastChange { before: *before, time: *time, what: differences(&state(old), &state(new)) })
 }
 
 /// GitHub's address has the whole revision in it, that of a channel only the start:
@@ -188,10 +180,6 @@ fn differences(before: &BTreeMap<String, String>, after: &BTreeMap<String, Strin
     let mut found = Vec::new();
     for (name, version) in after {
         match before.get(name) {
-            // The first state of all has nothing before it, so everything would be new.
-            None if before.is_empty() && after.len() > 1 => {
-                return vec![format!("Started with {} programs", after.len())];
-            }
             None => found.push(format!("Added {name}")),
             Some(old) if old != version => found.push(format!("{name} {old} → {version}")),
             _ => {}
@@ -205,29 +193,24 @@ fn differences(before: &BTreeMap<String, String>, after: &BTreeMap<String, Strin
 
 /// Which programs have something new, each with the version that comes, if that is known.
 pub fn news(entries: &[Entry], check: &Check) -> BTreeMap<String, Option<String>> {
-    let mut news = BTreeMap::new();
-    for entry in entries {
-        let State::New(_) = check.state(&entry.origin, &entry.revision) else { continue };
-        let channel =
-            entry.origin.branch().filter(|branch| entry.origin.is_nixpkgs() && index::is_channel(branch));
-        let Some(index) = channel.and_then(Index::recall) else {
-            news.insert(entry.name.clone(), None);
-            continue;
-        };
-        match index.get(entry.short()) {
-            // The source has moved on, but not this program. A version with a suffix is a part of the same one.
-            Some(new)
-                if new.version == entry.version
-                    || entry.version.starts_with(&format!("{}-", new.version)) => {}
-            Some(new) if !new.version.is_empty() => {
-                news.insert(entry.name.clone(), Some(new.version.to_string()));
-            }
-            _ => {
-                news.insert(entry.name.clone(), None);
-            }
-        }
+    let is_new = |entry: &&Entry| matches!(check.state(&entry.origin, &entry.revision), State::New(_));
+    let entries: Vec<&Entry> = entries.iter().filter(is_new).collect();
+    let names: HashSet<String> = entries.iter().filter_map(|entry| plain_name(entry.short())).collect();
+    let mut lists: HashMap<&str, HashMap<String, Found>> = HashMap::new();
+    for channel in entries.iter().filter_map(|entry| entry.channel()) {
+        let pick = || Index::recall(channel).map(|index| index.pick(&names)).unwrap_or_default();
+        lists.entry(channel).or_insert_with(pick);
     }
-    news
+    let news = |entry: &&Entry| {
+        let found = entry.channel().and_then(|channel| lists[channel].get(&plain_name(entry.short())?));
+        let version = found.map(|found| found.entry().version).filter(|version| !version.is_empty());
+        // The source has moved on, but not this program. A version with a suffix is a part of the same one.
+        let is_same = version.is_some_and(|version| {
+            entry.version == version || entry.version.starts_with(&format!("{version}-"))
+        });
+        (!is_same).then(|| (entry.name.clone(), version.map(str::to_string)))
+    };
+    entries.iter().filter_map(news).collect()
 }
 
 fn change(mut command: Command, live: &Live, cancel: &Cancel) -> Result<()> {
@@ -409,6 +392,25 @@ mod tests {
         fs::write(folder.join("manifest.json"), old).unwrap();
         assert_eq!(read_manifest(&folder).unwrap()[0].name, "tool");
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn news_of_programs() {
+        let entry = |name: &str, path: &str| Entry {
+            name: name.into(),
+            paths: vec![path.into()],
+            origin: Origin::from_url("github:a/b"),
+            revision: "old".into(),
+            ..Entry::default()
+        };
+        let newest = [("https://github.com/a/b HEAD".to_string(), "new".to_string())].into();
+        let check = Check { newest, ..Check::default() };
+        // One that is locked to a revision has nothing to wait for.
+        let locked =
+            Entry { origin: Origin::from_url(&format!("github:a/b/{}", "1".repeat(40))), ..entry("c", "1") };
+        let current = Entry { revision: "new".into(), ..entry("d", "1") };
+        let news = news(&[entry("a", "1"), locked, current], &check);
+        assert_eq!(news, BTreeMap::from([("a".to_string(), None)]));
     }
 
     #[test]

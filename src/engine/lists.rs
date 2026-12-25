@@ -10,7 +10,7 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 pub use super::listfile::{Action, Change};
 use super::{
@@ -33,17 +33,35 @@ const FIRST_LINES: &str = "\
 /// Longer than any list that a person made.
 const LONGEST: u64 = 1 << 20;
 const NO_SWITCH: &str = "is neither true nor false";
+
 /// More news of one kind are only counted.
 const NEWS: usize = 3;
 
+/// What to do about a program that the system goes without. The reasons come from `nix/packages.nix`.
+pub fn way_on(reason: &str) -> &'static str {
+    let says = |words: &[&str]| words.iter().any(|word| reason.contains(word));
+    match () {
+        () if reason == NO_SWITCH => "Switch it on or off here, and its line is right again.",
+        () if says(&["not in Nixpkgs", "another name"]) => "Search for its new name, or remove it.",
+        () if says(&["not a package"]) => {
+            "It holds other packages. Add the one that you want, and remove this."
+        }
+        () if says(&["not free"]) => "Allow its licence, or remove it.",
+        () if says(&["security holes"]) => "Look for another program. An update can bring it back.",
+        () if says(&["kind of computer"]) => "Remove it, or keep it only for a computer that can run it.",
+        () => "Switch it off for now. An update can bring it back.",
+    }
+}
+
 /// Where programs can be written down on this computer.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub enum Home {
     /// The running system has lists.
     Lists(Lists),
     /// The module for NixOS is there, but it has no list yet.
     NoList(Proposal),
     /// Without the module, the only help is a line to copy: `line_to_copy`.
+    #[default]
     NoModule,
 }
 
@@ -82,7 +100,7 @@ pub struct Program {
 }
 
 /// Where a program stands, and what the line says.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Line {
     pub list: String,
     /// Empty for a line above all categories.
@@ -140,6 +158,13 @@ impl Home {
         Self::from(place, Known::of(generations::RUNNING))
     }
 
+    pub fn lists(&self) -> Option<&Lists> {
+        match self {
+            Self::Lists(lists) => Some(lists),
+            _ => None,
+        }
+    }
+
     fn from(place: &Place, known: Option<Known>) -> Self {
         match known {
             None => Self::NoModule,
@@ -187,10 +212,20 @@ impl Lists {
         self.programs.iter().find(|program| program.name == name)
     }
 
+    /// What the next build brings or takes away, because somebody has written that into a list.
+    pub fn not_built(&self) -> impl Iterator<Item = &String> {
+        let is_new = |program: &&Program| program.state == State::NotBuilt;
+        self.programs.iter().filter(is_new).map(|program| &program.name).chain(&self.leaving)
+    }
+
     /// Whether NixOS would install the package, as far as its licence goes. `Action::Allow` with the name of the entry
     /// allows it.
     pub fn allows(&self, entry: &index::Entry) -> bool {
-        entry.is_free || self.allows_unfree || self.allowed.get(entry.name) == Some(&true)
+        entry.is_free || self.allows_name(entry.name)
+    }
+
+    pub(super) fn allows_name(&self, name: &str) -> bool {
+        self.allows_unfree || self.allowed.get(name) == Some(&true)
     }
 }
 
@@ -289,6 +324,16 @@ fn read(name: &str, path: &Path) -> Result<String, Problem> {
 pub fn plan(place: &Place, changes: &[Change]) -> Result<Vec<Rewrite>> {
     let known = Known::of(generations::RUNNING).unwrap_or_default();
     Ok(rewrite(place, &known.lists, changes)?)
+}
+
+/// The text of one list, as it is and as it would be with these changes.
+pub fn text(place: &Place, name: &str, changes: &[Change]) -> Result<Rewrite> {
+    let path = locate(place, name)?;
+    if let Some(file) = plan(place, changes)?.into_iter().find(|file| file.path == path) {
+        return Ok(file);
+    }
+    let text = read(name, &path)?;
+    Ok(Rewrite { path, before: text.clone(), after: text })
 }
 
 fn rewrite(place: &Place, lists: &[String], changes: &[Change]) -> Result<Vec<Rewrite>, Problem> {
@@ -513,5 +558,17 @@ mod tests {
         let names = ["a", "b", "c", "d", "e"].map(|name| (name.to_string(), broken()));
         let new = known(&serde_json::Value::Object(names.into_iter().collect()));
         assert_eq!(news(&Known::default(), &new).last().unwrap(), "2 more programs were left out");
+    }
+
+    #[test]
+    fn there_is_a_way_on_for_every_reason() {
+        let known = include_str!("../../nix/packages.nix").lines().map(str::trim);
+        let reasons: Vec<&str> = known
+            .filter_map(|line| line.strip_prefix('"')?.trim_end_matches(';').strip_suffix('"'))
+            .collect();
+        let last = way_on("does not work in this version of Nixpkgs");
+        let without: Vec<_> = reasons.iter().filter(|reason| way_on(reason) == last).collect();
+        assert_eq!(without, [&"is marked as broken", &"does not work in this version of Nixpkgs"]);
+        assert!(reasons.contains(&NO_SWITCH) && reasons.len() > 8, "{reasons:?}");
     }
 }

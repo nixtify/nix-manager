@@ -136,6 +136,8 @@ shelf > .part {{ font-size: {caption}; color: {variant}; }}
 shelf > .part > label {{ margin-bottom: {space_xs}; }}
 /* The edge is a shadow, so that it takes no room from the text. */
 shelf.choosing > .chosen {{ background: {container}; box-shadow: inset {edge} 0 0 0 {on_surface}; }}
+/* A card has that color already. */
+pane:not(.console) shelf.choosing > .chosen {{ background: {surface}; }}
 .tabs button {{ background: transparent; border-color: transparent; color: {variant}; min-height: {row}; }}
 .tabs button:hover {{ background: {hover}; color: {on_hover}; }}
 .tabs button:checked {{ background: {container}; border-color: {outline}; color: {on_surface}; }}
@@ -282,6 +284,27 @@ flowbox, flowboxchild {{ padding: 0; margin: 0; background: transparent; }}
 .filters button:hover {{ background: {hover}; color: {on_hover}; }}
 .filters button:checked {{ background: {container}; border-color: {outline}; }}
 .filters button.all:checked {{ color: {on_surface}; }}
+/* Programs. */
+.wanted {{ padding: 0 {space_s}; min-height: {row}; border-top: 1px solid transparent; }}
+.wanted.first {{ border-top-color: {container}; }}
+.wanted .gone {{ color: {variant}; text-decoration: line-through; }}
+.wanted button.cell {{ background: transparent; border: 1px solid {outline}; border-radius: {r_sm}; min-width: {cell}; min-height: {cell}; padding: 0; }}
+.wanted button.cell.on {{ background: {variant}; border-color: {variant}; opacity: 0.6; }}
+.wanted button.cell.new {{ border-color: {primary}; opacity: 1; }}
+.wanted button.cell.new.on {{ background: {primary}; }}
+.wanted button.cell.none {{ border-color: transparent; }}
+.wanted button.cell:hover {{ border-color: {hover}; }}
+.selected {{ padding: {space_s} 0; }}
+.selected > .heading {{ margin-bottom: {space_xs}; }}
+.links {{ padding: {space_s} 0; }}
+.fact-line {{ min-height: {row}; }}
+/* The line is as high with a button as without. */
+.fact-line > button {{ margin: calc(-1 * {space_xs}) 0; }}
+.warning {{ border-left: {edge} solid {on_surface}; padding: 0 0 0 {space_m}; margin: {space_m} 0 0 0; }}
+.warning.wrong {{ border-color: {error}; }}
+.prose {{ margin-top: {space_m}; }}
+.choices {{ border-top: 1px solid {outline}; padding: {space_m} 0; }}
+.step {{ margin-top: {space_l}; }}
 /* Lists of changes, sources and generations. */
 .diff label {{ min-height: 0; }}
 .diff .new {{ color: {tertiary}; }}
@@ -441,6 +464,7 @@ scrolledwindow undershoot, scrolledwindow overshoot {{ background: none; }}
         thin = px(3.0),
         tab = px(3.0),
         edge = px(2.0),
+        cell = px(9.0),
         mark = px(7.0),
         space_xs = px(4.0),
         space_s = px(8.0),

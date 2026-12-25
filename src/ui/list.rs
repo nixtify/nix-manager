@@ -89,6 +89,25 @@ impl<R: Row> List<R> {
         self.widget.scroll_to(0.0);
     }
 
+    /// Brings the chosen row into view, now or as soon as it is in the list.
+    pub fn reveal(&self) {
+        self.widget.imp().is_sought.set(true);
+        self.widget.seek();
+    }
+
+    /// Opens the chosen row as with Enter, if it is in the list.
+    pub fn open(&self) -> bool {
+        self.widget.open()
+    }
+
+    /// Takes the keyboard, and chooses the first row if none of them is chosen.
+    pub fn enter(&self) {
+        self.widget.grab_focus();
+        if self.widget.at().is_none() {
+            self.widget.move_to(0);
+        }
+    }
+
     /// Runs when somebody presses Enter on a row or clicks it twice, or once if rows cannot be chosen.
     pub fn when_opened(&self, open: impl Fn(&R::Of) + 'static) {
         let store = Rc::clone(&self.store);

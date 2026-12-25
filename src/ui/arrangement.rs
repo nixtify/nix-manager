@@ -103,12 +103,17 @@ impl Arrangement {
         }
     }
 
-    /// Brings a pane into view that can be behind a tab.
-    pub fn open(&self, letter: char) {
-        self.tabs.choose(letter);
+    /// Brings a pane into view that can be behind a tab, and says whether it was another tab before.
+    pub fn open(&self, letter: char) -> bool {
+        self.tabs.choose(letter)
     }
 
-    /// The same for something that is never a tab. Where a map has no place for it, it is not there.
+    /// Whether there is only room for one pane at a time.
+    pub fn is_folded(&self) -> bool {
+        self.tabs.widget.is_mapped()
+    }
+
+    /// The same as `put` for something that is never a tab. Where a map has no place for it, it is not there.
     pub fn put_only(&self, letter: char, part: &impl IsA<gtk::Widget>) {
         self.mosaic.put(letter, part);
     }
@@ -134,11 +139,6 @@ impl Tabs {
         self.settle();
     }
 
-    fn choose(&self, letter: char) {
-        self.app.choices.borrow_mut().tabs.insert(self.page, letter);
-        self.settle();
-    }
-
     /// Shows the pane that somebody has chosen, or the first one for as long as that is not there.
     fn settle(&self) {
         let last = self.app.choices.borrow().tabs.get(&self.page).copied();
@@ -149,5 +149,13 @@ impl Tabs {
         if let Some(mosaic) = self.mosaic.upgrade() {
             mosaic.choose(tab.letter);
         }
+    }
+
+    /// Shows this pane, and says whether it was another one before.
+    fn choose(&self, letter: char) -> bool {
+        let was_seen = self.buttons.borrow().iter().any(|tab| tab.letter == letter && tab.button.is_active());
+        self.app.choices.borrow_mut().tabs.insert(self.page, letter);
+        self.settle();
+        !was_seen
     }
 }

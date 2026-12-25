@@ -26,7 +26,8 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
   - `history.rs`: the record that every job leaves, so that no result is lost. `recorder.rs` writes it while the job
     runs, `redact.rs` takes out what is secret or private, `report.rs` makes a text for somebody who helps.
   - `lists.rs`: programs in the configuration of the system, and what the running system says about them.
-    `listfile.rs` changes one line in the text of a list. `edit.rs` writes files of the configuration and takes that
+    `listfile.rs` changes one line in the text of a list, and `linediff.rs` marks it. `draft.rs` keeps what somebody wants
+    to change until it is built, together with the switches. `edit.rs` writes files of the configuration and takes that
     back, also after a crash.
   - `details.rs`: what there is to know about one package, and what to know before it goes into a list. `modules.rs` finds
     the module of NixOS for it, `weight.rs` asks Nix what it would download.
@@ -50,10 +51,13 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
     `sheets.rs` questions, `keys.rs` the keyboard.
   - What pages are made of: `page.rs` has the trait `Living` and brings pages in line, `head.rs` their top, `pane.rs` a
     frame in which only the inside scrolls, `arrangement.rs` puts panes where a map of letters says and makes tabs of
-    them where it is narrow, `list.rs` long lists, `seek.rs` the search in them. `filled.rs` lets pages stand among
-    them that still write themselves anew.
+    them where it is narrow, `list.rs` long lists, `columns.rs` their rows, `seek.rs` the search in them. `draft.rs` is
+    the bar for what is changed and not built yet, the same on every page that changes something. `filled.rs` lets pages
+    stand among them that still write themselves anew.
   - Each page has its own file, and a folder if it has parts. The Overview is made of modules: `mosaic.rs` lays them
-    out, `pulse.rs` has those with live numbers. A job is shown by `activity.rs`, see below.
+    out, `pulse.rs` has those with live numbers. In `programs/`, `known.rs` and `facts.rs` find out what the page says:
+    the first from the index and at once, the second in the background and for the chosen program only. A job is shown
+    by `activity.rs`, see below.
   - The page of a job: `stage.rs` has everything while it runs, and stays when the job is over. `verses.rs` are its
     steps, below each other. Each step has details: `sources.rs` to look up, `load.rs` to download and build, and
     `counting.rs` for all others. `lanes.rs` has the rows of what is in progress, `seats.rs` says who gets one,

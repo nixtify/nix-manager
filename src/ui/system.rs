@@ -1,16 +1,12 @@
 //! The switches of the configuration: what is in the system, the desktop, the kernel and the boot splash.
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    rc::Rc,
-};
+use std::{collections::BTreeSet, rc::Rc};
 
 use gtk::{Align, prelude::*};
 
 use super::{
     App,
-    bar::{Action, Bar},
-    page::What,
+    page::Page,
     widgets::{
         Section, badge, chips, choice, clear, column, columns, empty, insert, label, line, paragraph, px,
         setting, toggle,
@@ -51,7 +47,9 @@ pub fn fill(app: &Rc<App>, content: &gtk::Box) {
         ));
         return;
     };
-    draft(app, catalog);
+    if let Some(bar) = app.draft_bar(Page::System) {
+        app.dock(bar);
+    }
     let mut parts: Vec<(usize, gtk::Widget)> = Vec::new();
     for fill in [desktop, basics] {
         let part = column(18.0);
@@ -94,65 +92,20 @@ fn categories(catalog: &Catalog) -> Vec<String> {
 /// The value as it would be after the next build.
 fn value(app: &App, key: &str) -> Option<Value> {
     let choices = app.choices.borrow();
-    choices.draft.get(key).cloned().or_else(|| app.data.borrow().switches.get(key).cloned())
+    choices.draft.now().switches.get(key).cloned().or_else(|| app.data.borrow().switches.get(key).cloned())
 }
 
 fn set(app: &Rc<App>, key: &str, value: Value) {
     let mut values = app.data.borrow().switches.clone();
-    values.extend(app.choices.borrow().draft.clone());
+    values.extend(app.choices.borrow().draft.now().switches.clone());
     values.insert(key.into(), value);
     let notes = switches::settle(&mut values);
-    {
-        let saved = &app.data.borrow().switches;
-        values.retain(|key, value| saved.get(key) != Some(value));
-    }
-    app.choices.borrow_mut().draft = values;
     if notes.is_empty() {
         app.hush()
     } else {
         app.tell(notes.join(". "), false)
     }
-    let app = Rc::clone(app);
-    gtk::glib::idle_add_local_once(move || app.refresh());
-}
-
-/// What was changed here and is not built yet, or waits in the file. A build brings both.
-fn draft(app: &Rc<App>, catalog: &Catalog) {
-    let draft = app.choices.borrow().draft.clone();
-    let pending = app.data.borrow().pending();
-    if draft.is_empty() && pending == 0 {
-        return;
-    }
-    let count = |number: usize| words::count(number, "change");
-    let effect = draft.keys().map(|key| catalog.effect(key)).max().unwrap_or_default();
-    let (title, text) = if draft.is_empty() {
-        (format!("{} not built yet", count(pending)), "Already saved in features.nix".to_string())
-    } else {
-        let names: Vec<String> =
-            draft.iter().map(|(key, value)| format!("{}: {}", self::title(key), value.text())).collect();
-        let when = match effect {
-            Effect::Now => "",
-            Effect::Relogin => ". Needs a new login",
-            Effect::Reboot => ". Needs a restart",
-        };
-        (count(draft.len()), format!("{}{when}", names.join(", ")))
-    };
-    let mut bar = Bar::new(title, text);
-    if !draft.is_empty() {
-        let undoing = Rc::clone(app);
-        let undo = Action::new("", "Undo", move || {
-            undoing.choices.borrow_mut().draft.clear();
-            undoing.hush();
-            undoing.changed(What::CHOICE);
-        });
-        bar = bar.action(undo.quiet());
-    }
-    let building = Rc::clone(app);
-    let build = Action::new("box", "Build", move || {
-        let switches = building.choices.borrow().draft.clone();
-        building.prepare(BTreeMap::new(), switches, Vec::new());
-    });
-    app.dock(bar.action(build.best().ready(!app.is_working())));
+    app.want(|wanted| wanted.switches = values);
 }
 
 /// Says that the running system does not have this value yet.

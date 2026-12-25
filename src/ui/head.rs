@@ -3,7 +3,7 @@
 
 use gtk::{Align, prelude::*};
 
-use super::widgets::{button, column, label, line, set_class, set_text};
+use super::widgets::{button, column, label, line, set_class, set_text, whole_on_hover};
 
 pub struct Head {
     pub widget: gtk::Box,
@@ -19,6 +19,7 @@ impl Head {
         words.set_hexpand(true);
         let (title, note) = (label("", &["title"]), label("", &["dim"]));
         title.set_widget_name("title");
+        whole_on_hover(&note);
         words.append(&title);
         words.append(&note);
         widget.append(&words);

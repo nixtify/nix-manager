@@ -10,9 +10,9 @@ pub mod check;
 pub mod clients;
 pub mod commits;
 pub mod course;
-#[allow(dead_code, reason = "The page for it comes next")]
 pub mod details;
 pub mod dots;
+pub mod draft;
 pub mod edit;
 #[allow(dead_code, reason = "The page for it comes next")]
 pub mod ending;
@@ -26,9 +26,9 @@ pub mod history;
 pub mod index;
 pub mod kernel;
 pub mod known;
+pub mod linediff;
 pub mod links;
 pub mod listfile;
-#[allow(dead_code, unused_imports, reason = "The page for it comes next")]
 pub mod lists;
 pub mod live;
 pub mod lock;
@@ -67,7 +67,6 @@ pub mod switches;
 pub mod traffic;
 pub mod usage;
 pub mod vitals;
-#[allow(dead_code, reason = "The page for it comes next")]
 pub mod weight;
 
 /// Puts in order what was in the middle of something when the program or the computer stopped. That happens once and
@@ -116,8 +115,10 @@ mod real {
             eprintln!("    {} {} -> {}", one.name, one.before, one.after);
         }
         let index = index::Index::recall("nixos-unstable").unwrap();
-        let names =
-            |words| index.search(words, 8).iter().map(|one| one.attribute.to_string()).collect::<Vec<_>>();
+        let names = |words| {
+            let found = index.find(words);
+            found.iter().take(8).map(|one| one.entry().attribute.to_string()).collect::<Vec<_>>()
+        };
         for words in ["firefox", "video player", "python", "code editor", "steam"] {
             eprintln!("{words}: {:?}", names(words));
         }
@@ -201,7 +202,7 @@ mod real {
         time("index");
         let searches = Instant::now();
         for words in ["firefox", "video player", "python", "code editor", "steam"] {
-            index.search(words, 40);
+            index.find(words);
         }
         eprintln!("{:?} for one search", searches.elapsed() / 5);
         for name in ["mpv", "steam", "python314Packages.black", "inter"] {
@@ -215,9 +216,8 @@ mod real {
             time(&format!("{name} {weight:?}"));
         }
         assert!(weight::Weight::recall(&place, "mpv").is_some());
-        let system = store::target(generations::RUNNING).unwrap();
         for name in ["firefox", "nano", "glibc", "nothing"] {
-            time(&format!("{name} {:?}", store::reason(&system, name).unwrap()));
+            time(&format!("{name} {:?}", store::reason(generations::RUNNING, name).unwrap()));
         }
         time(&format!("{:?}", lists::Home::find(&place)));
     }
