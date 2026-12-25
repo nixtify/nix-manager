@@ -9,8 +9,9 @@ use std::{
 use gtk::{gdk, prelude::*};
 
 use super::{
-    App, activity, bar::Bar, filled::Filled, generations, overview::Overview, performance::Performance,
-    programs, settings::SettingsPage, spot, storage::Storage, system, updates::Updates,
+    App, activity, bar::Bar, dots::DotsPage, filled::Filled, generations::Generations, overview::Overview,
+    performance::Performance, programs, settings::SettingsPage, spot, storage::Storage, system,
+    updates::Updates,
 };
 use crate::config::WindowMode;
 
@@ -24,6 +25,8 @@ pub enum Page {
     Generations,
     Storage,
     Programs,
+    /// Only on a computer with `dots`.
+    Dots,
     Performance,
     System,
     /// The job. Its button is the place for the job in the sidebar.
@@ -32,12 +35,13 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Overview,
         Self::Updates,
         Self::Generations,
         Self::Storage,
         Self::Programs,
+        Self::Dots,
         Self::Performance,
         Self::System,
         Self::Activity,
@@ -53,17 +57,10 @@ impl Page {
     pub fn optional(self) -> Option<&'static str> {
         match self {
             Self::Programs => Some("Search, install and remove programs"),
+            Self::Dots => Some("Folders of ~/.config that dots keeps"),
             Self::Performance => Some("What keeps the computer busy"),
             Self::System => Some("Switches, desktop and start"),
             _ => None,
-        }
-    }
-
-    /// The keys that lead to it, with these pages in the navigation.
-    pub fn keys(self, listed: &[Self]) -> Option<String> {
-        match self {
-            Self::Settings => Some("Ctrl+,".into()),
-            page => listed.iter().position(|other| *other == page).map(|at| format!("Ctrl+{}", at + 1)),
         }
     }
 
@@ -78,6 +75,7 @@ impl Page {
             Self::Generations => "Generations",
             Self::Storage => "Storage",
             Self::Programs => "Programs",
+            Self::Dots => "Dots",
             Self::Performance => "Performance",
             Self::System => "System",
             Self::Settings => "Settings",
@@ -92,6 +90,7 @@ impl Page {
             Self::Generations => "layers",
             Self::Storage => "drive",
             Self::Programs => "box",
+            Self::Dots => "link",
             Self::Performance => "cpu",
             Self::System => "switches",
             Self::Settings => "settings",
@@ -113,8 +112,9 @@ impl Page {
         let fill = match self {
             Self::Overview => return Rc::new(Overview::new(app)),
             Self::Updates => return Rc::new(Updates::new(app)),
+            Self::Dots => return Rc::new(DotsPage::new(app)),
             Self::Performance => return Performance::new(app),
-            Self::Generations => generations::fill,
+            Self::Generations => return Rc::new(Generations::new(app)),
             Self::Storage => return Rc::new(Storage::new(app)),
             Self::Programs => programs::fill,
             Self::System => system::fill,
@@ -145,7 +145,6 @@ impl What {
     pub const ALL: Self = Self(u8::MAX);
 
     /// Whether at least one of these is among them.
-    #[allow(dead_code, reason = "for pages with parts that are slow to bring in line")]
     pub fn has(self, any: Self) -> bool {
         self.0 & any.0 != 0
     }
@@ -277,18 +276,32 @@ impl App {
         self.view.borrow().as_ref().map(|view| Rc::clone(&view.pages))
     }
 
+    /// Whether the page makes sense on this computer. A window finds that out when it opens.
+    pub(super) fn has_page(&self, page: Page) -> bool {
+        page != Page::Dots || self.dots.borrow().place.is_some()
+    }
+
     /// The pages of the navigation in their order, without the two at its end. One that is left out in the settings is
     /// among them for as long as somebody looks at it.
-    pub(super) fn listed(&self) -> Vec<Page> {
+    pub(super) fn pages_here(&self) -> Vec<Page> {
         let ui = &self.settings.borrow().ui;
         let is_hidden =
-            |page: &Page| page.optional().is_some() && ui.hides(page.name()) && *page != self.page.get();
-        let is_listed = |page: &Page| !page.is_last() && !is_hidden(page);
-        Page::ALL.into_iter().filter(is_listed).collect()
+            |page: Page| page.optional().is_some() && ui.hides(page.name()) && page != self.page.get();
+        let is_here = |page: &Page| !page.is_last() && self.has_page(*page) && !is_hidden(*page);
+        Page::ALL.into_iter().filter(is_here).collect()
+    }
+
+    /// The keys that lead to a page.
+    pub(super) fn keys_to(&self, page: Page) -> Option<String> {
+        if page == Page::Settings {
+            return Some("Ctrl+,".into());
+        }
+        self.pages_here().iter().position(|other| *other == page).map(|at| format!("Ctrl+{}", at + 1))
     }
 
     /// Shows a page.
     pub(super) fn go(self: &Rc<Self>, page: Page) {
+        let page = if self.has_page(page) { page } else { Page::Overview };
         self.page.set(page);
         let Some(pages) = self.pages() else { return };
         let living = pages.get(self, page);
@@ -345,7 +358,13 @@ impl App {
         let Some(living) = self.pages().and_then(|pages| pages.find(self.page.get())) else { return };
         let is_panel = self.view.borrow().as_ref().is_some_and(|view| view.form == WindowMode::Panel);
         let bar = match &*self.job.borrow() {
-            Some(job) if is_panel && self.page.get() != Page::Activity => spot::in_bar(self, job),
+            Some(job)
+                if is_panel
+                    && self.page.get() != Page::Activity
+                    && !(job.is_in_place() && self.page.get() == Page::Dots) =>
+            {
+                spot::in_bar(self, job)
+            }
             _ => living.bar(),
         };
         if let Some(view) = &*self.view.borrow() {

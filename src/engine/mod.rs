@@ -11,7 +11,6 @@ pub mod clients;
 pub mod commits;
 #[allow(dead_code, reason = "The page for it comes next")]
 pub mod details;
-#[allow(dead_code, unused_imports, reason = "The page for it comes next")]
 pub mod dots;
 pub mod edit;
 #[allow(dead_code, reason = "The page for it comes next")]
@@ -32,7 +31,6 @@ pub mod listfile;
 pub mod lists;
 pub mod live;
 pub mod lock;
-#[allow(dead_code, reason = "The page for it comes next")]
 pub mod login;
 pub mod memory;
 mod modules;

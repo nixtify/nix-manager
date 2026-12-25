@@ -41,7 +41,8 @@ impl App {
                 gdk::Key::b if control => app.build_again(),
                 gdk::Key::o if control => app.open_configuration(),
                 _ if control => {
-                    let page = number.and_then(|number| app.listed().get(number.checked_sub(1)?).copied());
+                    let page =
+                        number.and_then(|number| app.pages_here().get(number.checked_sub(1)?).copied());
                     match page {
                         Some(page) => app.go(page),
                         None => return glib::Propagation::Proceed,

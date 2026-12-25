@@ -100,22 +100,22 @@ impl Sidebar {
 
     /// Marks the page that is open, and shows those that the settings do not leave out.
     pub fn choose(&self, app: &App, page: Page) {
-        let listed = app.listed();
+        let here = app.pages_here();
         for (other, button) in &self.buttons {
             button.set_active(*other == page);
             // The place of the job says on its own whether it is there.
             if !other.is_last() {
-                button.set_visible(listed.contains(other));
+                button.set_visible(here.contains(other));
             }
         }
-        self.name_keys(&listed);
+        self.name_keys(app);
     }
 
     /// Says which keys lead to the pages, and what their names are where they do not stand beside the symbol.
-    fn name_keys(&self, listed: &[Page]) {
+    fn name_keys(&self, app: &App) {
         let has_names = self.spot.is_some() && !self.widget.has_css_class("compact");
         for (page, button) in &self.buttons {
-            if let Some(keys) = page.keys(listed) {
+            if let Some(keys) = app.keys_to(*page) {
                 let hint = if has_names { keys } else { format!("{} ({keys})", page.name()) };
                 button.set_tooltip_text(Some(&hint));
             }
@@ -139,7 +139,7 @@ impl Sidebar {
                 content.set_halign(if is_compact { Align::Center } else { Align::Start });
             }
         }
-        self.name_keys(&app.listed());
+        self.name_keys(app);
         hide_words(self.widget.upcast_ref(), is_compact);
     }
 }

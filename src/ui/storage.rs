@@ -17,7 +17,7 @@ use super::{
     mosaic::Plan,
     page::{Living, Page, What},
     pane::Pane,
-    widgets::{background, button, column, empty, label, line, spinner},
+    widgets::{background, button, column, empty, waiting},
     words,
 };
 use crate::{
@@ -181,13 +181,7 @@ impl Silence {
 
     fn words(&self, app: &Rc<App>) -> gtk::Widget {
         match self {
-            Self::Looking => {
-                let row = line(10.0);
-                row.set_halign(Align::Center);
-                row.append(&spinner());
-                row.append(&label("Looking into the store", &["dim"]));
-                row.upcast()
-            }
+            Self::Looking => waiting("Looking into the store").upcast(),
             Self::Nothing(title, reason) => empty("box", title, reason).upcast(),
             Self::Broken(problem) => {
                 let whole = column(0.0);

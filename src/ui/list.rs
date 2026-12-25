@@ -26,6 +26,11 @@ pub trait Row: 'static {
     /// What tells one thing from all others. It stays the same when something else about the thing is different.
     fn key(of: &Self::Of) -> &str;
 
+    /// Whether this only says what the rows below it have in common. The mouse and the keyboard pass over it.
+    fn is_title(_of: &Self::Of) -> bool {
+        false
+    }
+
     fn widget(&self) -> gtk::Widget;
 
     fn show(&self, of: &Self::Of);
@@ -90,6 +95,11 @@ impl<R: Row> List<R> {
         })));
     }
 
+    /// A click also opens, for a page where what is chosen can be behind a tab. The arrow keys still only choose.
+    pub fn open_at_once(&self) {
+        self.widget.imp().opens_at_once.set(true);
+    }
+
     /// Lets somebody choose a row, and runs when that is another one. It gets `None` once when what is chosen is not in
     /// the list any more, so that the page can say so: the list never chooses something else on its own. If it comes back,
     /// its row is marked again.
@@ -136,6 +146,7 @@ impl<R: Row> Store<R> {
 trait Things {
     fn count(&self) -> usize;
     fn key(&self, at: usize) -> String;
+    fn is_title(&self, at: usize) -> bool;
     /// Builds one more row and says what its widget is.
     fn add_row(&self) -> gtk::Widget;
     fn show(&self, row: usize, at: usize);
@@ -150,6 +161,10 @@ impl<R: Row> Things for Store<R> {
 
     fn key(&self, at: usize) -> String {
         R::key(&self.things.borrow()[self.order.borrow()[at]]).to_string()
+    }
+
+    fn is_title(&self, at: usize) -> bool {
+        R::is_title(&self.things.borrow()[self.order.borrow()[at]])
     }
 
     fn add_row(&self) -> gtk::Widget {
@@ -258,11 +273,11 @@ impl Grid {
         Some(column * self.rows() + row).filter(|at| *at < self.count)
     }
 
-    /// Where the keyboard goes from here.
-    fn step(&self, at: usize, key: gdk::Key, page: usize) -> Option<usize> {
+    /// Where the keyboard goes from here. Titles on the way are passed.
+    fn step(&self, at: usize, key: gdk::Key, page: usize, is_title: impl Fn(usize) -> bool) -> Option<usize> {
         let last = self.count.checked_sub(1)?;
         let rows = self.rows();
-        Some(match key {
+        let to = match key {
             gdk::Key::Up => at.saturating_sub(1),
             gdk::Key::Down => at + 1,
             gdk::Key::Page_Up => at - self.row(at).min(page),
@@ -272,8 +287,11 @@ impl Grid {
             gdk::Key::Left => at.checked_sub(rows)?,
             gdk::Key::Right if at + rows < self.count => at + rows,
             _ => return None,
-        })
-        .map(|at| at.min(last))
+        }
+        .min(last);
+        let is_free = |at: &usize| !is_title(*at);
+        let (before, after) = (|| (0..=to).rev().find(is_free), || (to..=last).find(is_free));
+        if to < at { before().or_else(after) } else { after().or_else(before) }
     }
 }
 
@@ -305,6 +323,7 @@ mod imp {
         slots: RefCell<Vec<Slot>>,
         pub(super) open: RefCell<Option<Act>>,
         pub(super) choose: RefCell<Option<Act>>,
+        pub(super) opens_at_once: Cell<bool>,
         /// The row that is chosen, or that the keyboard is at.
         pub(super) cursor: RefCell<Option<String>>,
         /// Whether it still has to be brought into view.
@@ -329,6 +348,7 @@ mod imp {
                 slots: RefCell::default(),
                 open: RefCell::default(),
                 choose: RefCell::default(),
+                opens_at_once: Cell::default(),
                 cursor: RefCell::default(),
                 is_sought: Cell::default(),
                 is_here: Cell::default(),
@@ -500,6 +520,7 @@ mod imp {
                 let row = free.pop().unwrap_or_else(|| self.add_slot(store));
                 store.show(row, at);
                 let slot = &mut self.slots.borrow_mut()[row];
+                set_class(&slot.widget, "part", store.is_title(at));
                 #[cfg(debug_assertions)]
                 slot.widget.set_widget_name(&format!("row {key}"));
                 (slot.key, slot.at) = (Some(key), at);
@@ -566,10 +587,11 @@ impl Shelf {
         click.connect_released(move |_, times, x, y| {
             let Some(shelf) = shelf.upgrade() else { return };
             let own = shelf.imp();
-            let Some(at) = own.grid(shelf.width()).at(x as i32, y as i32 + own.top()) else { return };
+            let at = own.grid(shelf.width()).at(x as i32, y as i32 + own.top());
+            let Some(at) = at.filter(|at| !shelf.is_title(*at)) else { return };
             shelf.grab_focus();
             shelf.move_to(at);
-            if times == 2 || own.choose.borrow().is_none() {
+            if times == 2 || own.choose.borrow().is_none() || own.opens_at_once.get() {
                 shelf.open();
             }
         });
@@ -639,6 +661,10 @@ impl Shelf {
         }
     }
 
+    fn is_title(&self, at: usize) -> bool {
+        self.imp().store.get().is_some_and(|store| store.is_title(at))
+    }
+
     /// The row that the keyboard is at.
     fn at(&self) -> Option<usize> {
         let cursor = self.imp().cursor.borrow().clone();
@@ -692,9 +718,11 @@ impl Shelf {
         }
         let grid = own.grid(self.width());
         let page = (self.height() / grid.tall).max(1) as usize;
+        let step = |at: usize, key: gdk::Key| grid.step(at, key, page, |at| self.is_title(at));
         let next = match self.at() {
-            Some(at) => grid.step(at, key, page),
-            None => (grid.count > 0 && matches!(key, gdk::Key::Down | gdk::Key::Up)).then_some(0),
+            Some(at) => step(at, key),
+            None if matches!(key, gdk::Key::Down | gdk::Key::Up) => step(0, gdk::Key::Home),
+            None => None,
         };
         let Some(next) = next else { return false };
         self.move_to(next);
@@ -762,7 +790,7 @@ mod tests {
     #[test]
     fn the_keyboard_stays_inside() {
         let grid = Grid::new(7, 210, (100, 3), 10, 20);
-        let step = |at, key| grid.step(at, key, 2);
+        let step = |at, key| grid.step(at, key, 2, |_| false);
         assert_eq!((step(0, gdk::Key::Up), step(6, gdk::Key::Down)), (Some(0), Some(6)));
         assert_eq!(
             (step(1, gdk::Key::Right), step(3, gdk::Key::Right), step(5, gdk::Key::Left)),
@@ -770,6 +798,16 @@ mod tests {
         );
         assert_eq!((step(0, gdk::Key::Page_Down), step(4, gdk::Key::Page_Down)), (Some(2), Some(6)));
         assert_eq!((step(3, gdk::Key::Home), step(3, gdk::Key::End)), (Some(0), Some(6)));
-        assert_eq!(Grid::new(0, 210, (100, 3), 10, 20).step(0, gdk::Key::Down, 2), None);
+        assert_eq!(Grid::new(0, 210, (100, 3), 10, 20).step(0, gdk::Key::Down, 2, |_| false), None);
+    }
+
+    #[test]
+    fn the_keyboard_passes_titles() {
+        let grid = Grid::new(6, 100, (100, 1), 10, 20);
+        let step = |at, key| grid.step(at, key, 3, |at| [0, 3].contains(&at));
+        assert_eq!((step(2, gdk::Key::Down), step(4, gdk::Key::Up)), (Some(4), Some(2)));
+        assert_eq!((step(1, gdk::Key::Up), step(5, gdk::Key::Home)), (Some(1), Some(1)));
+        assert_eq!((step(5, gdk::Key::Down), step(1, gdk::Key::End)), (Some(5), Some(5)));
+        assert_eq!(grid.step(1, gdk::Key::Down, 3, |_| true), None);
     }
 }

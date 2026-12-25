@@ -12,7 +12,7 @@ use gtk::{Align, pango::EllipsizeMode, prelude::*};
 use super::{
     super::{
         App,
-        page::Page,
+        page::{Page, What},
         pane::Pane,
         widgets::{column, label, leave, line, paragraph, px, set_text, text_button},
         words,
@@ -147,6 +147,7 @@ impl Gain {
             Way::Build(link) => app.let_go_of(link),
             Way::Older(numbers, _) => {
                 app.choices.borrow_mut().marked = numbers;
+                app.changed_on(&[Page::Generations], What::CHOICE);
                 app.go(Page::Generations);
             }
             Way::Twice => app.optimise(),

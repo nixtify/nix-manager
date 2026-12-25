@@ -42,16 +42,6 @@ pub enum Standing {
     Elsewhere { to: PathBuf, is_broken: bool, is_in_repository: bool },
 }
 
-impl Standing {
-    pub fn is_in_repository(&self) -> bool {
-        match self {
-            Self::Linked | Self::Unused | Self::Double => true,
-            Self::Here | Self::Coming | Self::Gone => false,
-            Self::Elsewhere { is_in_repository, .. } => *is_in_repository,
-        }
-    }
-}
-
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Size {
     pub bytes: u64,
@@ -134,15 +124,20 @@ pub fn standing(dots: &Dots, name: &OsStr) -> Option<Standing> {
 
 impl Folder {
     pub fn new(dots: &Dots, name: &OsStr, standing: Standing) -> Self {
+        Self { is_managed: dots.apps.iter().any(|app| name == app.as_str()), ..Self::plain(name, standing) }
+    }
+
+    /// Without anything that is known about it.
+    pub fn plain(name: impl Into<OsString>, standing: Standing) -> Self {
         Self {
+            name: name.into(),
             standing,
-            is_managed: dots.apps.iter().any(|app| name == app.as_str()),
+            is_managed: false,
             size: Size { is_all: true, ..Size::default() },
             changed: None,
             cautions: Vec::new(),
             unsent: 0,
             waiting: 0,
-            name: name.into(),
         }
     }
 

@@ -52,8 +52,7 @@ impl Shortcuts {
             grid.put(letter, &button);
             button
         };
-        let listed = app.listed();
-        let page = |page: Page| page.keys(&listed).unwrap_or_default().replace('+', " ");
+        let page = |page: Page| app.keys_to(page).unwrap_or_default().replace('+', " ");
         let build = add('a', "play", "Rebuild", "Ctrl B", App::build_again);
         describe(&build, "Builds what the configuration says, without updates");
         let check = add('b', "refresh", "Check for updates", "Ctrl R", App::check);

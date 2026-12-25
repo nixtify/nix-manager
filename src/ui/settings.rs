@@ -62,7 +62,7 @@ impl SettingsPage {
 
         let panes = Columns::new();
         panes.add(columns::Side::Left, &look.pane);
-        panes.add(columns::Side::Left, &pages(&rows).pane);
+        panes.add(columns::Side::Left, &pages(app, &rows).pane);
         panes.add(columns::Side::Right, &window.pane);
         panes.add(columns::Side::Right, &configuration.pane);
         panes.add(columns::Side::Right, &updates.pane);
@@ -302,9 +302,10 @@ fn configuration(rows: &Rc<Rows>) -> (Group, Rc<Field>, Rc<Field>) {
 }
 
 /// Pages that not everybody needs.
-fn pages(rows: &Rc<Rows>) -> Group {
+fn pages(app: &App, rows: &Rc<Rows>) -> Group {
     let pages = Group::new(rows, "Pages");
-    for (page, words) in Page::ALL.into_iter().filter_map(|page| Some((page, page.optional()?))) {
+    let here = Page::ALL.into_iter().filter(|page| app.has_page(*page));
+    for (page, words) in here.filter_map(|page| Some((page, page.optional()?))) {
         let is_shown = Value {
             key: "ui.hidden",
             get: Rc::new(move |settings| !settings.ui.hides(page.name())),
