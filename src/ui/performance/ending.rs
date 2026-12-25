@@ -105,7 +105,7 @@ impl Endings {
     /// What is on its way out.
     pub fn closing(&self) -> Option<String> {
         let case = self.case.borrow();
-        case.as_ref().filter(|case| case.stage != Stage::Asked(None)).map(|case| case.key.clone())
+        case.as_ref().filter(|case| !matches!(case.stage, Stage::Asked(_))).map(|case| case.key.clone())
     }
 
     pub fn stage(&self) -> Option<Stage> {
@@ -221,12 +221,12 @@ fn question(name: &str, processes: usize) -> String {
     }
 }
 
-/// Everything that a process was started by, up to the first one.
+/// A process and everything that it was started by, up to the first one.
 fn above(moment: &Moment, number: u32) -> Vec<u32> {
     let all = || moment.groups.iter().flat_map(|group| &group.processes);
     let parent = |number: &u32| all().find(|one| one.id.number == *number).map(|one| one.parent);
     // Not without an end, because the parents can be from a moment ago.
-    std::iter::successors(parent(&number), parent).take_while(|number| *number > 1).take(64).collect()
+    std::iter::successors(Some(number), parent).take_while(|number| *number > 1).take(64).collect()
 }
 
 /// Programs that a desktop consists of. Without them, more than their own window is gone.
@@ -261,18 +261,21 @@ const SESSIONS: [&str; 8] = [
 ];
 const SHELLS: [&str; 7] = ["noctalia", "noctalia-shell", "quickshell", "waybar", "ags", "eww", "plasmashell"];
 
-/// What else is gone when this ends, if that is more than the program itself.
+/// What else is gone when this ends, if that is more than the program itself. `above` begins with this program here.
 fn warning(group: &Group, processes: &[Process], above: &[u32]) -> Option<&'static str> {
     let names = [&*group.name, &*group.family];
     let is_one_of =
         |list: &[&str]| names.iter().any(|name| list.iter().any(|one| one.eq_ignore_ascii_case(name)));
-    if is_one_of(&SESSIONS) {
+    let has = |number: &u32| processes.iter().any(|process| process.id.number == *number);
+    if above.first().is_some_and(has) {
+        Some("That is this window. It closes with it.")
+    } else if is_one_of(&SESSIONS) {
         Some("Your whole session depends on it, and closes with it.")
     } else if is_one_of(&DESKTOPS) {
         Some("Your desktop runs in it. All windows close with it.")
     } else if is_one_of(&SHELLS) {
         Some("It is a part of your desktop. You may have to log in again to get it back.")
-    } else if processes.iter().any(|process| above.contains(&process.id.number)) {
+    } else if above.iter().any(has) {
         Some("Nix Manager was started by it, and can close with it.")
     } else {
         None
@@ -322,13 +325,14 @@ mod tests {
         ];
         let moment = Moment { groups, ..Moment::default() };
         let above = above(&moment, 40);
-        assert_eq!(above, [30, 20, 10]);
+        assert_eq!(above, [40, 30, 20, 10]);
         let warn = |at: usize| {
             let group: &Group = &moment.groups[at];
             warning(group, &group.processes, &above)
         };
         assert!(warn(0).unwrap().contains("All windows"));
         assert!(warn(1).unwrap().contains("Nix Manager"));
+        assert!(warn(3).unwrap().contains("this window"));
         // One that runs beside it has nothing to do with it.
         let fish = &moment.groups[2];
         assert_eq!(warning(fish, &fish.processes[1..], &above), None);
@@ -358,9 +362,14 @@ mod tests {
         let group = group("fish", vec![process(7, 1)]);
         endings.ask(&Moment::default(), "fish".into(), Subject { group: &group, process: None });
         assert_eq!(endings.shown().unwrap().title, "End fish?");
+        assert_eq!(endings.closing(), None);
         // Force is no answer to the first question.
         endings.force();
         assert_eq!(endings.stage(), Some(Stage::Asked(None)));
         assert!(endings.keep() && endings.stage().is_none());
+        // A warning is still only a question.
+        let session = self::group("systemd", vec![process(1, 0)]);
+        endings.ask(&Moment::default(), "systemd".into(), Subject { group: &session, process: None });
+        assert!(matches!(endings.stage(), Some(Stage::Asked(Some(_)))) && endings.closing().is_none());
     }
 }

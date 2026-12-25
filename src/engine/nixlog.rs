@@ -5,7 +5,7 @@ use std::{
     collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
     process::Command,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use anyhow::Result;
@@ -87,12 +87,21 @@ enum Work {
     /// Downloading or copying a path of the store.
     Path(String),
     Build(Build),
-    Transfer(u64),
+    Transfer(Transfer),
     /// A source with its revision, and what comes after this.
     Source(String, String, Doing),
     /// Waiting for something, for example until another program is done.
     Waiting,
     Other,
+}
+
+/// Something that comes through the network.
+#[derive(Default)]
+struct Transfer {
+    /// What it is for, if that is one path of the store.
+    path: Option<String>,
+    arrived: u64,
+    all: u64,
 }
 
 /// What Nix said it is going to do.
@@ -118,11 +127,9 @@ pub struct Reader {
     works: HashMap<u64, Work>,
     listing: Listing,
     pub plan: Plan,
-    /// Bytes of downloads that have ended.
+    /// Bytes of all downloads so far, and how many they have together.
     received: u64,
-    /// Files that were read while working out a system, and how many there were last time.
-    pub files: usize,
-    pub files_expected: usize,
+    expected: u64,
     pub failure: Failure,
     /// Whether the plan becomes tiles.
     shows_plan: bool,
@@ -136,8 +143,7 @@ impl Reader {
             listing: Listing::Nothing,
             plan: Plan::default(),
             received: 0,
-            files: 0,
-            files_expected: 0,
+            expected: 0,
             failure: Failure::default(),
             shows_plan: true,
         }
@@ -182,20 +188,24 @@ impl Reader {
                     let mut live = self.live.lock();
                     let item = live.item(first, ItemKind::Download);
                     if item.state == ItemState::Waiting && line.kind == number::COPY_PATH {
-                        (item.state, item.since) = (ItemState::Active, Some(Instant::now()));
+                        item.begin();
                     }
                 }
                 Work::Path(first.to_string())
             }
             number::BUILD => {
                 if self.shows_plan {
-                    let mut live = self.live.lock();
-                    let item = live.item(first, ItemKind::Build);
-                    (item.state, item.since) = (ItemState::Active, Some(Instant::now()));
+                    self.live.lock().item(first, ItemKind::Build).begin();
                 }
                 Work::Build(Build { path: first.to_string(), ..Build::default() })
             }
-            number::FILE_TRANSFER => Work::Transfer(0),
+            number::FILE_TRANSFER => {
+                let path = match self.works.get(&line.parent) {
+                    Some(Work::Path(path)) if self.shows_plan => Some(path.clone()),
+                    _ => None,
+                };
+                Work::Transfer(Transfer { path, ..Transfer::default() })
+            }
             number::FETCH_TREE | number::UNKNOWN => {
                 let Some((doing, next)) = doing(&line.text) else { return };
                 let (name, revision) = source(&line.text);
@@ -214,20 +224,28 @@ impl Reader {
             _ => return,
         };
         self.works.insert(line.id, work);
-        let _ = line.parent;
     }
 
     fn news(&mut self, line: &Line) {
         let Some(work) = self.works.get_mut(&line.id) else { return };
         match (line.kind, work) {
-            (number::PROGRESS, Work::Transfer(bytes)) => {
+            (number::PROGRESS, Work::Transfer(transfer)) => {
                 let now = line.fields.first().map_or(0, Field::number);
+                let all = line.fields.get(1).map_or(0, Field::number);
                 // A download that starts again counts from zero.
-                self.received = self.received.saturating_sub(*bytes) + now;
-                *bytes = now;
+                self.received = self.received.saturating_sub(transfer.arrived) + now;
+                self.expected = self.expected.saturating_sub(transfer.all) + all;
+                (transfer.arrived, transfer.all) = (now, all);
                 let mut live = self.live.lock();
                 live.receive(self.received);
                 live.silence.arrive();
+                if let Some(path) = &transfer.path {
+                    let item = live.item(path, ItemKind::Download);
+                    (item.arrived, item.to_arrive) = (now, all);
+                } else if self.plan.download == 0 {
+                    // Nobody says in advance how large the sources are.
+                    live.to_receive = self.expected;
+                }
             }
             (number::PROGRESS, Work::Path(path)) if self.shows_plan => {
                 let mut live = self.live.lock();
@@ -293,7 +311,7 @@ impl Reader {
         let mut live = self.live.lock();
         let item = live.item(path, kind);
         if item.state != ItemState::Failed {
-            (item.state, item.ended) = (ItemState::Done, Some(Instant::now()));
+            item.end(ItemState::Done);
         }
     }
 
@@ -324,15 +342,10 @@ impl Reader {
             return;
         }
         if text.starts_with("evaluating file") {
-            self.files += 1;
-            self.live.lock().counted = (self.files, self.files_expected);
             if let Some(path) = text.split('\'').nth(1) {
-                self.live.line(short_path(path), "");
-            }
-            if self.files_expected > 0 {
-                // The number only fits roughly, so the last bit is left open.
-                let share = self.files as f64 / self.files_expected as f64;
-                self.live.lock().fraction = Some(share.min(0.97));
+                let mut live = self.live.lock();
+                live.reading.note(path);
+                live.fraction = live.reading.share();
             }
         } else if text.ends_with("will be built:") {
             self.listing = Listing::Builds;
@@ -346,7 +359,7 @@ impl Reader {
             if self.shows_plan
                 && let Some((path, _)) = explain::broken(&text)
             {
-                self.live.lock().item(&path, ItemKind::Build).state = ItemState::Failed;
+                self.live.lock().item(&path, ItemKind::Build).end(ItemState::Failed);
             }
             self.failure.say(&text);
         } else if line.level == WARNING {
@@ -463,13 +476,6 @@ fn source(text: &str) -> (String, String) {
     (if short.concat().is_empty() { "a source".into() } else { short.join("/") }, revision)
 }
 
-/// The part of a path that people know: without the store, or without the folder of the configuration.
-fn short_path(path: &str) -> String {
-    let inside = path.strip_prefix(store::STORE).and_then(|rest| rest.split_once('/'));
-    let path = inside.or_else(|| path.split_once("»/")).map_or(path, |(_, rest)| rest);
-    path.trim_end_matches("/default.nix").to_string()
-}
-
 /// "3 min 20 s", for times that people wait for.
 pub fn duration(time: Duration) -> String {
     let seconds = time.as_secs();
@@ -531,7 +537,8 @@ mod tests {
             let state = live.lock();
             assert_eq!(state.received, 700);
             let fractions: Vec<f64> = state.items.iter().map(|item| item.fraction()).collect();
-            assert_eq!(fractions, [0.0, 0.0, 0.25]);
+            // How much of the archive has come, and not how much of it is unpacked.
+            assert_eq!(fractions, [0.0, 0.0, 0.7]);
             assert_eq!((state.items[0].name.as_str(), state.items[0].phase), ("bad", "Compiling"));
         }
         reader.line(r#"@nix {"action":"stop","id":3}"#);
@@ -539,6 +546,7 @@ mod tests {
         reader.line(r#"@nix {"action":"msg","level":0,"msg":"\u001b[31;1merror:\u001b[0m Cannot build '\u001b[35;1m/nix/store/wnkxxsbp8nimzhfvbrdswcvd1jnllnpw-bad-1.0.drv\u001b[0m'.\n       Reason: \u001b[31;1mbuilder failed with exit code 3\u001b[0m."}"#);
         assert_eq!(live.lock().items[0].state, ItemState::Failed);
         assert_eq!(live.lock().items[2].state, ItemState::Done);
+        assert!(live.lock().items.iter().all(|item| item.took.is_some() == (item.name != "good")));
         let problem = reader.failure.explain();
         assert_eq!(problem.title, "bad 1.0 could not be built");
         assert_eq!(problem.excerpt, "it broke");
@@ -576,12 +584,9 @@ mod tests {
         assert_eq!(doing(&unpacking), Some((Doing::Downloading, Doing::Unpacking)));
         assert_eq!(doing(&copying), Some((Doing::Copying, Doing::Done)));
         assert_eq!(doing("copying '«github:NixOS/nixpkgs»/pkgs/a.sh' to the store"), None);
-        let inside = "«github:NixOS/nixpkgs/23bf?narHash=sha256-Nx»/nixos/modules/misc/default.nix";
-        assert_eq!(short_path(inside), "nixos/modules/misc");
         assert_eq!([7, 412, 1204, 5_430_000].map(figure), ["7", "412", "1,204", "5,430,000"]);
         assert_eq!(linked(r#"@nix {"action":"result","fields":[4096,8],"id":1,"type":100}"#), Some(4096));
         assert_eq!(linked(r#"@nix {"action":"result","fields":[4096,8],"id":1,"type":105}"#), None);
-        assert_eq!(short_path("/nix/store/6wh9f09qafcnym5jy5r2jj7a2qp6yg1h-source/lib/default.nix"), "lib");
         assert_eq!(duration(Duration::from_secs(200)), "3 min 20 s");
         assert_eq!(phase("strangePhase"), "Finishing");
     }

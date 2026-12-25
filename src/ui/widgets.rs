@@ -8,7 +8,7 @@ use super::look;
 use crate::config::Style;
 
 /// Line drawings on a 24 by 24 grid. They take the color of the text around them.
-fn icon_path(name: &str) -> &'static str {
+pub fn icon_path(name: &str) -> &'static str {
     match name {
         "alert" => "M12 4l9 16h-18z M12 10v4 M12 17h0.1",
         "box" => "M4 8l8 -4l8 4v8l-8 4l-8 -4z M4 8l8 4l8 -4 M12 12v8",
@@ -171,6 +171,17 @@ pub fn icon_button(symbol: &str, tooltip: &str, action: impl Fn() + 'static) -> 
     button.update_property(&[gtk::accessible::Property::Label(tooltip)]);
     button.connect_clicked(move |_| action());
     button
+}
+
+/// A text in a place of its own. It has room for so many letters whatever it says, so nothing around it moves or is
+/// measured again when a number changes.
+pub fn fixed(letters: usize, classes: &[&str]) -> gtk::Inscription {
+    let text = gtk::Inscription::builder()
+        .nat_chars(letters as u32)
+        .text_overflow(gtk::InscriptionOverflow::EllipsizeEnd)
+        .build();
+    classes.iter().for_each(|class| text.add_css_class(class));
+    text
 }
 
 /// Writes a text only where it is another one, because GTK lays out everything around it again. Says whether it was.
@@ -637,26 +648,6 @@ pub fn sides(spacing: f32) -> gtk::Box {
     sides.set_homogeneous(true);
     set_narrow(sides.upcast_ref(), crate::ui::narrow());
     sides
-}
-
-/// Something narrow beside something wide, or above it where there is no room for both.
-pub fn split(narrow: &impl IsA<gtk::Widget>, wide: &impl IsA<gtk::Widget>, width: f32) -> gtk::Box {
-    let both = column(16.0);
-    wide.set_hexpand(true);
-    if !crate::ui::wide() {
-        both.append(narrow);
-        both.append(wide);
-        return both;
-    }
-    // In shares of the page. In a box, a long text would ask for more room than its part should have, and get it.
-    let grid = gtk::Grid::builder().column_homogeneous(true).column_spacing(px(20.0)).build();
-    let share = (width / 110.0).round().clamp(1.0, 10.0) as i32;
-    narrow.set_valign(Align::Start);
-    wide.set_valign(Align::Start);
-    grid.attach(narrow, 0, 0, share, 1);
-    grid.attach(wide, share, 0, 11 - share, 1);
-    both.append(&grid);
-    both
 }
 
 /// A number and what it counts.

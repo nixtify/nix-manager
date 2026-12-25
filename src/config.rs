@@ -83,6 +83,15 @@ pub enum Style {
     Open,
 }
 
+/// How much the page of a job says while it runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Detail {
+    #[default]
+    Tidy,
+    Detailed,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Ui {
@@ -180,6 +189,8 @@ impl Default for Programs {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Jobs {
+    /// How much the page of a job says while it runs.
+    pub detail: Detail,
     /// For how many days a job is remembered. 0 is forever.
     pub keep: u32,
     /// Say in a notification how a job ended if nobody looks at the window.
@@ -190,7 +201,7 @@ pub struct Jobs {
 
 impl Default for Jobs {
     fn default() -> Self {
-        Self { keep: 30, notify: true, nameless: true }
+        Self { detail: Detail::default(), keep: 30, notify: true, nameless: true }
     }
 }
 

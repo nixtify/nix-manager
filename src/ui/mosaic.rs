@@ -58,9 +58,6 @@ pub type Place = (Range<usize>, Range<usize>);
 mod imp {
     use super::*;
 
-    /// So many rows are there in any case.
-    const LEAST: usize = 3;
-
     #[derive(Default)]
     pub struct Air(pub(super) Cell<(i32, i32)>);
 
@@ -81,7 +78,11 @@ mod imp {
     }
 
     #[derive(Default)]
-    pub struct Rows;
+    pub struct Rows {
+        /// So many are there in any case.
+        pub(super) least: Cell<usize>,
+        pub(super) gap: Cell<i32>,
+    }
 
     #[glib::object_subclass]
     impl ObjectSubclass for Rows {
@@ -104,7 +105,8 @@ mod imp {
             if orientation == Orientation::Horizontal {
                 return (0, sizes.max().unwrap_or(0), -1, -1);
             }
-            let least = sizes.take(LEAST).sum();
+            let least: i32 = sizes.take(self.least.get()).map(|tall| tall + self.gap.get()).sum();
+            let least = (least - self.gap.get()).max(0);
             (least, least, -1, -1)
         }
 
@@ -117,7 +119,7 @@ mod imp {
                 if fits {
                     row.size_allocate(&gtk::Allocation::new(0, top, width, tall), -1);
                 }
-                top += tall;
+                top += tall + self.gap.get();
             }
         }
     }
@@ -223,8 +225,12 @@ glib::wrapper! {
 }
 
 impl Rows {
-    pub fn new() -> Self {
-        glib::Object::new()
+    /// `least` of them are there in any case.
+    pub fn new(least: usize, gap: i32) -> Self {
+        let rows: Self = glib::Object::new();
+        rows.imp().least.set(least);
+        rows.imp().gap.set(gap);
+        rows
     }
 
     pub fn add(&self, row: &impl IsA<gtk::Widget>) {
@@ -232,7 +238,7 @@ impl Rows {
     }
 
     fn list(&self) -> impl Iterator<Item = gtk::Widget> + use<> {
-        std::iter::successors(self.first_child(), gtk::Widget::next_sibling)
+        std::iter::successors(self.first_child(), gtk::Widget::next_sibling).filter(gtk::Widget::is_visible)
     }
 }
 

@@ -4,6 +4,8 @@ use crate::theme::Theme;
 
 /// Size of ordinary text at 100%. The interface only takes sizes at which this is a whole number of pixels.
 pub const BODY: f32 = 14.0;
+/// Size of everything that stands beside it.
+pub const CAPTION: f32 = 13.0;
 
 // Lengths at 100% for what the style sheet cannot place.
 
@@ -123,6 +125,7 @@ framed > .head > .section, framed > .head > .aside, pane.console > .section, pan
 framed > .head > .section, pane.console > .section {{ font-family: monospace; text-transform: lowercase; color: {secondary}; }}
 .card separator {{ margin: {space_s} 0; }}
 pane > .card {{ padding: 0; }}
+lanes {{ padding-top: {space_xs}; }}
 pane .content {{ padding-bottom: {space_m}; }}
 shelf {{ outline: none; }}
 shelf > * {{ outline: 2px solid transparent; outline-offset: -2px; border-radius: {r_md}; }}
@@ -170,6 +173,7 @@ button {{
 button:hover {{ background: {hover}; color: {on_hover}; border-color: transparent; }}
 button:active, button:checked {{ background: {primary}; color: {on_primary}; border-color: {primary}; }}
 button:focus-visible {{ outline: 2px solid {secondary}; outline-offset: 1px; }}
+lane.chosen {{ outline: 2px solid {secondary}; outline-offset: 4px; border-radius: {r_md}; }}
 button:disabled {{ opacity: 0.5; }}
 .card button {{ background: {surface}; }}
 .card button:hover {{ background: {hover}; color: {on_hover}; }}
@@ -268,6 +272,8 @@ flowbox, flowboxchild {{ padding: 0; margin: 0; background: transparent; }}
 .diff {{ padding: {space_xs} {space_s}; border-radius: {r_md}; }}
 .diff:hover {{ background: {surface}; }}
 .diff .sign {{ min-width: {space_m}; font-weight: 700; }}
+.diff.heads {{ color: {secondary}; font-weight: 700; }}
+.diff.heads:hover, .diff.gap:hover {{ background: transparent; }}
 .diff.added {{ background: {good_tint}; }}
 .diff.removed {{ background: {error_tint}; }}
 .added .sign, label.added, .filters .added {{ color: {tertiary}; }}
@@ -447,7 +453,7 @@ scrolledwindow undershoot, scrolledwindow overshoot {{ background: none; }}
         other_veil = p.surface.alpha(0.03),
         body = px(BODY),
         mini = px(11.0),
-        caption = px(13.0),
+        caption = px(CAPTION),
         title = px(16.0),
         header = px(20.0),
         display = px(26.0),

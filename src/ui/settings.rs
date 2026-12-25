@@ -1,6 +1,6 @@
 //! All settings on one page. Every change applies and is saved at once.
 
-mod columns;
+mod halves;
 mod rows;
 
 use std::{cell::Cell, mem::take, rc::Rc};
@@ -22,11 +22,13 @@ use super::{
 };
 use crate::{
     NAME, TITLE,
-    config::{Appearance, Corners, Emblem, Mistakes, Programs, Settings, Side, Size, Style, WindowMode},
+    config::{
+        Appearance, Corners, Detail, Emblem, Mistakes, Programs, Settings, Side, Size, Style, WindowMode,
+    },
     paths,
     theme::{self, Source},
 };
-use columns::Columns;
+use halves::Halves;
 use rows::{Field, Group, Rows, Tone, Value, Words, value};
 
 pub struct SettingsPage {
@@ -60,18 +62,19 @@ impl SettingsPage {
         let (configuration, folder, host) = configuration(&rows);
         let (updates, jobs) = (updates(&rows, &app.settings.borrow()), jobs(&rows, &app.settings.borrow()));
 
-        let panes = Columns::new();
-        panes.add(columns::Side::Left, &look.pane);
-        panes.add(columns::Side::Left, &pages(app, &rows).pane);
-        panes.add(columns::Side::Right, &window.pane);
-        panes.add(columns::Side::Right, &configuration.pane);
-        panes.add(columns::Side::Right, &updates.pane);
-        panes.add(columns::Side::Right, &jobs.pane);
+        let panes = Halves::new();
+        panes.add(halves::Side::Left, &look.pane);
+        panes.add(halves::Side::Left, &pages(app, &rows).pane);
+        panes.add(halves::Side::Right, &window.pane);
+        panes.add(halves::Side::Right, &configuration.pane);
+        panes.add(halves::Side::Right, &updates.pane);
+        panes.add(halves::Side::Right, &jobs.pane);
 
         let (widget, head) = (column(style::GAP), Head::new());
         widget.add_css_class("page");
         let trouble = paragraph("", &[]);
         trouble.set_visible(false);
+        trouble.set_yalign(0.0);
         widget.append(&head.widget);
         widget.append(&trouble);
         widget.append(&Soft::around(&panes));
@@ -136,7 +139,8 @@ impl SettingsPage {
             set_class(&self.trouble, "bad", true);
             self.trouble.set_visible(true);
         } else if self.trouble.has_css_class("bad") {
-            // The words keep their place, so that nothing moves under the hand of somebody who has just changed something.
+            // The words keep their room, so that nothing moves under the hand of somebody who has just changed something.
+            self.trouble.set_height_request(self.trouble.height());
             set_text(&self.trouble, "Saved. Next to the file is a copy of how it was before");
             set_class(&self.trouble, "bad", false);
             set_class(&self.trouble, "dim", true);
@@ -330,6 +334,9 @@ fn updates(rows: &Rc<Rows>, settings: &Settings) -> Group {
 
 fn jobs(rows: &Rc<Rows>, settings: &Settings) -> Group {
     let jobs = Group::new(rows, "Jobs");
+    let list = [("Tidy", Detail::Tidy), ("Detailed", Detail::Detailed)];
+    let words = "Detailed has more packages, their sizes and the network";
+    jobs.options("While a job runs", words, value!(jobs.detail), list);
     let days = |days: u32| if days == 0 { "Always".into() } else { count(days as usize, "day") };
     let list = with_current(&[7, 30, 0], settings.jobs.keep, days);
     let words = "With the full log. The newest ten always stay";

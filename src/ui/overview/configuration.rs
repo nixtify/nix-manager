@@ -183,7 +183,7 @@ fn write(place: &gtk::Box, story: &Story) {
 
 /// The last commits, as many as there is room for.
 fn rows(commits: &[[String; 3]]) -> Rows {
-    let rows = Rows::new();
+    let rows = Rows::new(3, 0);
     rows.set_vexpand(true);
     for [id, title, age] in commits {
         let row = line(12.0);

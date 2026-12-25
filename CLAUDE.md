@@ -11,7 +11,9 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
   - `place.rs`, `lock.rs`, `check.rs`, `commits.rs`, `pull.rs`: the configuration, its sources, and
     what is new.
   - `prepare.rs`: update and build. `ahead.rs` looks for what would go wrong before that. `nixlog.rs` reads what Nix says
-    about it into `live.rs`, with `silence.rs` for what a job waits for.
+    about it into `live.rs`, with `silence.rs` for what a job waits for, `course.rs` for how fast it went, `reading.rs`
+    for the files that Nix reads, and `past.rs` for how long everything took the last times. `parts.rs` sorts what is
+    different into the groups that people think in.
   - `explain.rs` turns errors into a `Problem` that people understand. `reasons.rs` has the texts as rules, `rules.rs`
     finds the one that fits, `known.rs` gives names to what Nix names by its path, `blame.rs` says which source brought
     it. `failures.txt` has real failures and what comes out of each.
@@ -54,17 +56,22 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
     stand among them that still write themselves anew.
   - Each page has its own file, and a folder if it has parts. The Overview is made of modules: `mosaic.rs` lays them
     out, `pulse.rs` has those with live numbers, and in `overview/` each of the others has a file, with what they have in
-    common in `module.rs`. In `programs/`, `known.rs` and `facts.rs` find out what the page says:
-    the first from the index and at once, the second in the background and for the chosen program only. A job is shown
-    by `activity.rs`: `stage.rs` while it runs, with `verses.rs` for its steps and `ticker.rs` for lines that move up.
+    common in `module.rs`. In `programs/`, `known.rs` and `facts.rs` find out what the page says: the first from the
+    index and at once, the second in the background and for the chosen program only.
+  - `activity/` is the page of a job. `stage.rs` has everything while it runs, and stays when the job is over.
+    `verses.rs` are its steps, each with its details: `sources.rs` to look up, `load.rs` to download and build, and
+    `counting.rs` for all others. `lanes.rs` has the packages in progress, `seats.rs` says who gets a row, `latest.rs` is
+    what is done. After that come `review.rs` with the list from `brings.rs`, `landing.rs` or `failure.rs`. `pen.rs`
+    writes for parts that draw themselves. Numbers change once in a second and all together (`Beat`), only drawings move
+    in between.
   - `dots/`: `known.rs` has what is known and chosen, `loading.rs` reads it, `orders.rs` asks and starts what changes
     something, and the others show one part each.
   - `performance/`: `mod.rs` is the page, `feed.rs` asks for numbers while somebody can see it, and `record.rs` keeps the
     last ones. `picture.rs` is what all drawings have in common, `columns.rs`, `cores.rs` and `blocks.rs` are the
     drawings, `device.rs` is a pane that can grow, `plans.rs` its maps. `order.rs` sorts the list, `ending.rs` asks
-    before something is ended.
+    before something is ended, and `bar.rs` is what stands in the bar.
   - `storage/`: `parts.rs` is the bar with its legend, `content.rs` what is in one part, `gains.rs` the ways to get more
-    room. `settings/`: `rows.rs` has rows that know their value in the file and say when it is wrong, `columns.rs` puts
+    room. `settings/`: `rows.rs` has rows that know their value in the file and say when it is wrong, `halves.rs` puts
     panes into two columns.
   - `jobs.rs` runs everything that takes time, `outlook.rs` finds out what the chosen update would bring.
   - Drawing: `style.rs` writes the CSS, `widgets.rs` has the building blocks, `logo.rs` draws the logo of NixOS and

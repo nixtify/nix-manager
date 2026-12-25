@@ -103,29 +103,6 @@ pub fn light_up(widget: &impl IsA<gtk::Widget>, arrived: f64) {
     }
 }
 
-/// Lets something come in from a little below, as if it was thrown there. Several of them come one after another.
-pub fn rise(widget: &impl IsA<gtk::Widget>, turn: usize) {
-    if !super::look().animations {
-        return;
-    }
-    let (spring, waited) = (Spring::default(), Cell::new(0.0));
-    let far = f64::from(super::widgets::px(56.0));
-    let margin = widget.margin_top();
-    widget.set_opacity(0.0);
-    widget.set_margin_top(margin + far as i32);
-    run(widget.upcast_ref::<gtk::Widget>(), move |widget, seconds| {
-        waited.set(waited.get() + seconds);
-        if waited.get() < turn as f64 * 0.06 {
-            return true;
-        }
-        let moves = spring.step(1.0, seconds, 170.0, 0.38);
-        light_up(widget, spring.at());
-        // A margin cannot be negative, so whoever stands at the very top does not swing over.
-        widget.set_margin_top((f64::from(margin) + far * (1.0 - spring.at())).round().max(0.0) as i32);
-        moves
-    });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
