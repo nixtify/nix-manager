@@ -270,6 +270,7 @@ fn forget_worked() {
 /// decides about what speaks against it.
 pub fn prepare(order: &Order, ask: Ask, live: &Live, cancel: &Cancel) -> Result<Prepared> {
     live.step(LOOK_UP, "Looking at the configuration");
+    name_sources(order, live);
     order.place.check_conflicts()?;
     ahead::look(order, ask)?;
     let waiting = Prepared::recall().and_then(|waiting| waiting.edit);
@@ -280,6 +281,20 @@ pub fn prepare(order: &Order, ask: Ask, live: &Live, cancel: &Cancel) -> Result<
         Some(edit) => restore(error, live, || edit.redo().map(|()| Vec::new())),
         None => Err(error),
     })
+}
+
+/// Says at once which sources will be new.
+fn name_sources(order: &Order, live: &Live) {
+    if order.updates.is_empty() {
+        return;
+    }
+    let inputs = lock::read(&order.place.lock()).unwrap_or_default();
+    for (name, revision) in &order.updates {
+        let old = inputs.iter().find(|input| input.name == *name).map(|input| input.revision.clone());
+        let short = |text: &str| text.get(..7).unwrap_or(text).to_string();
+        // The arrow stands in one column, also below a source that had no revision.
+        live.line(name, format!("{:>7} → {}", short(&old.unwrap_or_default()), short(revision)));
+    }
 }
 
 fn change_and_build(order: &Order, ask: Ask, live: &Live, cancel: &Cancel) -> Result<Prepared> {
@@ -340,13 +355,6 @@ fn build(
     let lock_before = fs::read_to_string(place.lock()).unwrap_or_default();
     if !order.updates.is_empty() {
         live.now("Getting the new sources");
-        let inputs = lock::read(&place.lock()).unwrap_or_default();
-        for (name, revision) in &order.updates {
-            let old = inputs.iter().find(|input| input.name == *name).map(|input| input.revision.clone());
-            let short = |text: &str| text.get(..7).unwrap_or(text).to_string();
-            // The arrow stands in one column, also below a source that had no revision.
-            live.line(name, format!("{:>7} → {}", short(&old.unwrap_or_default()), short(revision)));
-        }
     }
     let (worked, lock_after) = work_out(place, &order.updates, live, cancel, true)?;
     if lock_after != lock_before {

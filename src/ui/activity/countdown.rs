@@ -5,6 +5,8 @@ use std::time::{Duration, Instant};
 
 /// So far a clock may be from what is likely now, as a part of it.
 const WRONG: f64 = 0.2;
+/// What to say when hardly anything is left.
+pub const ALMOST: &str = "Almost there";
 
 #[derive(Debug, Default)]
 pub struct Countdown {
@@ -27,11 +29,12 @@ impl Countdown {
 }
 
 /// "About 4 min left". The further away the end is, the less exact are the words.
-pub fn words(left: Duration, what: &str) -> String {
+/// In the last moments it says `almost`.
+pub fn words(left: Duration, what: &str, almost: &str) -> String {
     let seconds = left.as_secs_f64().round() as u64;
     let to = |step: u64| seconds.div_ceil(step) * step;
     match seconds {
-        ..3 => "Almost there".into(),
+        ..3 => almost.into(),
         3..20 => format!("About {} {what}", said(seconds)),
         20..60 => format!("About {} {what}", said(to(5))),
         60..300 => format!("About {} {what}", said(to(10))),
@@ -79,7 +82,7 @@ mod tests {
             (3600, "About 1 h left"),
             (4000, "About 1 h 07 min left"),
         ] {
-            assert_eq!(words(Duration::from_secs(seconds), "left"), text, "{seconds}");
+            assert_eq!(words(Duration::from_secs(seconds), "left", ALMOST), text, "{seconds}");
         }
     }
 }
