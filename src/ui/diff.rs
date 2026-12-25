@@ -23,14 +23,21 @@ const VERSION: usize = 14;
 /// Ordinary versions like "26.11.0" are always whole.
 const LEAST: usize = 8;
 
-/// The sign, the word and the class for a kind of change.
-fn look(kind: Kind) -> (&'static str, &'static str, &'static str) {
-    match kind {
+/// How a kind of change is shown.
+pub struct Sign {
+    pub letter: &'static str,
+    pub word: &'static str,
+    pub class: &'static str,
+}
+
+pub fn sign(kind: Kind) -> Sign {
+    let (letter, word, class) = match kind {
         Kind::Added => ("+", "Added", "added"),
         Kind::Removed => ("−", "Removed", "removed"),
         Kind::Updated => ("~", "Changed", "changed"),
         Kind::Rebuilt => ("=", "Built again", "same"),
-    }
+    };
+    Sign { letter, word, class }
 }
 
 /// "+2 −4 ~31", for places with little room. In a table, several of them below each other line up.
@@ -38,15 +45,16 @@ pub fn counts(changes: &Changes, is_table: bool) -> gtk::Box {
     let row = line(8.0);
     row.set_valign(Align::Center);
     for kind in [Kind::Added, Kind::Removed, Kind::Updated] {
-        let (sign, name, class) = look(kind);
+        let sign = sign(kind);
         let count = changes.count(kind);
-        let number = label(&format!("{sign}{count}"), &["mono", if count > 0 { class } else { "quiet" }]);
+        let classes = ["mono", if count > 0 { sign.class } else { "quiet" }];
+        let number = label(&format!("{}{count}", sign.letter), &classes);
         if is_table {
             number.set_width_chars(4);
             number.set_xalign(1.0);
         }
         number.set_ellipsize(pango::EllipsizeMode::None);
-        number.set_tooltip_text(Some(name));
+        number.set_tooltip_text(Some(sign.word));
         row.append(&number);
     }
     row
@@ -113,17 +121,16 @@ impl List {
         let filter = self.app.choices.borrow().filter.filter(|kind| changes.count(*kind) > 0);
         let mut first: Option<gtk::ToggleButton> = None;
         for kind in [None, Some(Kind::Added), Some(Kind::Removed), Some(Kind::Updated)] {
-            let (sign, name, class, count) = match kind {
-                None => ("", "All", "all", self.all.len()),
-                Some(kind) => (look(kind).0, look(kind).1, look(kind).2, changes.count(kind)),
-            };
+            let Sign { letter, word, class } =
+                kind.map_or(Sign { letter: "", word: "All", class: "all" }, sign);
+            let count = kind.map_or(self.all.len(), |kind| changes.count(kind));
             let text = match kind {
-                Some(_) if super::narrow() => format!("{sign}{count}"),
-                _ => format!("{name} {count}"),
+                Some(_) if super::narrow() => format!("{letter}{count}"),
+                _ => format!("{word} {count}"),
             };
             let tab = gtk::ToggleButton::builder().label(text).active(filter == kind).build();
             tab.add_css_class(class);
-            tab.set_tooltip_text(Some(name));
+            tab.set_tooltip_text(Some(word));
             tab.set_sensitive(count > 0);
             tab.set_group(first.as_ref());
             let list = Rc::clone(self);
@@ -241,11 +248,11 @@ pub fn table(list: &[&Change], columns: usize) -> gtk::Box {
 }
 
 fn row(change: &Change, layout: &Layout) -> gtk::Box {
-    let (sign, word, class) = look(change.kind);
+    let Sign { letter, word, class } = sign(change.kind);
     let row = line(10.0);
     row.add_css_class("diff");
     row.add_css_class(class);
-    let sign = label(sign, &["mono", "sign"]);
+    let sign = label(letter, &["mono", "sign"]);
     sign.set_tooltip_text(Some(word));
     row.append(&sign);
     let name = label(&change.name, if change.is_chosen { &[] } else { &["dim"] });
@@ -307,7 +314,7 @@ fn aligned(change: &Change, (old, new): (usize, usize)) -> gtk::Box {
 }
 
 /// The new version, with what is new about it in color.
-fn newer(before: &str, after: &str) -> String {
+pub fn newer(before: &str, after: &str) -> String {
     let escape = |text: &str| glib::markup_escape_text(text).to_string();
     if before.is_empty() || after.is_empty() {
         return escape(after);

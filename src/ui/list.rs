@@ -497,6 +497,8 @@ mod imp {
                 let row = free.pop().unwrap_or_else(|| self.add_slot(store));
                 store.show(row, at);
                 let slot = &mut self.slots.borrow_mut()[row];
+                #[cfg(debug_assertions)]
+                slot.widget.set_widget_name(&format!("row {key}"));
                 (slot.key, slot.at) = (Some(key), at);
             }
             self.mark();

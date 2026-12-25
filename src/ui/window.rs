@@ -386,7 +386,10 @@ impl App {
             view.slide_in();
         }
         #[cfg(debug_assertions)]
-        super::film::start(view.panel.upcast_ref());
+        {
+            super::film::start(view.panel.upcast_ref());
+            super::places::watch(&view.window);
+        }
         self.view.replace(Some(view));
         self.go(self.page.get());
         self.show_messages();
