@@ -44,6 +44,12 @@ impl Head {
         Self { row, number, first, second }
     }
 
+    /// Makes room for a number that can become as long as this one.
+    pub fn expect(&self, widest: &str) {
+        let letters = widest.chars().count() as u32;
+        self.number.set_nat_chars(letters.max(self.number.nat_chars()));
+    }
+
     /// What is in the way of a job takes the place of the second line, see `State::pause`.
     pub fn show(&self, number: &str, first: &str, second: &str, pause: Option<String>) {
         self.number.set_visible(!number.is_empty());

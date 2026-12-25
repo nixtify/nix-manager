@@ -6,6 +6,9 @@ use gtk::glib;
 
 use crate::engine::{check::now, nixlog::duration};
 
+/// So many letters and digits in a row are a revision. A date or a number of a build is shorter.
+const REVISION: usize = 20;
+
 pub fn size(bytes: u64) -> String {
     glib::format_size(bytes).replace('\u{a0}', " ")
 }
@@ -164,6 +167,22 @@ pub fn short(revision: &str) -> &str {
     revision.get(..7).unwrap_or(revision)
 }
 
+/// A version as somebody reads it. Of a whole revision in it, the first letters are enough.
+pub fn version(text: &str) -> String {
+    let mut short = String::new();
+    let mut rest = text;
+    while !rest.is_empty() {
+        let is_hex = |letter: char| matches!(letter, '0'..='9' | 'a'..='f');
+        let end = rest.find(|letter| !is_hex(letter)).unwrap_or(rest.len());
+        let (run, other) = rest.split_at(end);
+        short.push_str(if run.len() >= REVISION { self::short(run) } else { run });
+        let next = other.find(is_hex).unwrap_or(other.len());
+        short.push_str(&other[..next]);
+        rest = &other[next..];
+    }
+    short
+}
+
 /// Where the second version begins to differ, at the start of a number. That part is what is new.
 pub fn first_difference(before: &str, after: &str) -> usize {
     let same = before.bytes().zip(after.bytes()).take_while(|(a, b)| a == b).count();
@@ -188,6 +207,15 @@ pub fn sentence(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_version_has_no_whole_revision() {
+        assert_eq!(version("3.0.0-rd5e2256d571b3ef66fb6d9b5b64b3c5a0a6f5d10"), "3.0.0-rd5e2256");
+        assert_eq!(version("d5e2256d571b3ef66fb6d9b5b64b3c5a0a6f5d10-b1"), "d5e2256-b1");
+        for same in ["", "0-unstable-2026-05-03", "20260216120000", "26.11.20260902.3ed67ec", "5.3p15 ä"] {
+            assert_eq!(version(same), same);
+        }
+    }
 
     #[test]
     fn numbers_have_the_right_words() {

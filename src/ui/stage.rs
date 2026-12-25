@@ -442,8 +442,9 @@ mod tests {
     #[test]
     fn every_step_says_its_time_in_the_same_way() {
         let step = |state: StepState, result: &str, took: u64| {
-            let took = Some(Duration::from_millis(took));
-            note(&Step { state, result: result.into(), took, ..Step::default() })
+            let mut step = Step::default();
+            (step.state, step.result, step.took) = (state, result.into(), Some(Duration::from_millis(took)));
+            note(&step)
         };
         assert_eq!(step(StepState::Done, "4,118 files", 7200), "4,118 files, 7 s");
         assert_eq!(step(StepState::Done, "", 300), "under 1 s");

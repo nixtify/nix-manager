@@ -63,7 +63,7 @@ fn entry(item: &Item) -> Entry {
         ItemKind::Build => item.took.map(words::took).unwrap_or_default(),
         _ => words::size(item.weight()),
     };
-    Entry::new(item.full_name(), &item.version, about)
+    Entry::new(item.full_name(), words::version(&item.version), about)
 }
 
 #[cfg(test)]

@@ -79,8 +79,18 @@ impl Load {
         if left.is_empty() && fetched == fetches && built < builds {
             left = "Time left is not known".into();
         }
-        self.head.show(&percent(part), &first, &left, state.pause());
-        self.figures.show(&figures(state, (fetched, fetches), (built, builds)));
+        // Nobody knows how far the first builds are, and a percent that stands still would look broken.
+        let is_open = fetches == 0 && builds > 0 && part == 0.0;
+        if fetches == 0 && builds > 0 {
+            self.head.expect(&format!("{0} / {0}", figure(builds)));
+        }
+        if is_open {
+            self.head.show(&format!("{built} / {}", figure(builds)), "built", &left, state.pause());
+            self.figures.show(&[Figure { number: "None".into(), widest: 4, name: "to download" }]);
+        } else {
+            self.head.show(&percent(part), &first, &left, state.pause());
+            self.figures.show(&figures(state, (fetched, fetches), (built, builds)));
+        }
         let busy = state.items.iter().filter(|item| item.state == ItemState::Active).count();
         self.lanes.expect(busy);
         set_text(&self.busy, &if busy > 0 { format!("{busy} at once") } else { String::new() });

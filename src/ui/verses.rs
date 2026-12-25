@@ -469,7 +469,8 @@ impl Verses {
             self.settle();
             if is_new && look().animations {
                 let verse = &self.verses()[own.current.get()];
-                (verse.presence.passed.set(0.0), verse.presence.is_still.set(false));
+                verse.presence.passed.set(0.0);
+                verse.presence.is_still.set(false);
                 self.wake();
             }
         } else if !own.moves.get() {

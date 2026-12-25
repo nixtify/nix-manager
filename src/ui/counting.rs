@@ -140,7 +140,7 @@ fn largest(state: &State, count: usize) -> Vec<Entry> {
         gone.truncate(count);
     }
     gone.sort_by_key(by_size);
-    let entry = |item: &Item| Entry::new(&item.name, &item.version, words::size(item.size));
+    let entry = |item: &Item| Entry::new(&item.name, words::version(&item.version), words::size(item.size));
     gone.into_iter().map(entry).collect()
 }
 

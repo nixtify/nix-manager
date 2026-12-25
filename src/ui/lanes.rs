@@ -60,7 +60,7 @@ impl Words {
         let has_failed = item.state == ItemState::Failed;
         let mut words = Self {
             name: item.full_name(),
-            version: item.version.clone(),
+            version: words::version(&item.version),
             is_over,
             has_failed,
             ..Self::default()
