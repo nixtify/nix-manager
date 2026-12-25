@@ -273,13 +273,13 @@ impl Mosaic {
             own.passed.set(own.passed.get() + seconds);
             let mut moves = false;
             let map = mosaic.map(mosaic.width());
-            let corner =
-                |part: &Part| mosaic.place(map, part.letter).map(|place| (place.1.start, place.0.start));
-            let parts = own.parts.borrow();
-            let mut corners: Vec<_> = parts.iter().map(corner).collect();
-            corners.sort();
-            for part in &*parts {
-                let turn = corners.partition_point(|other| *other < corner(part));
+            let corner = |(columns, rows): Place| (rows.start, columns.start);
+            // What is not there has no turn.
+            let mut corners = mosaic.visible(map, |_, place| corner(place));
+            corners.sort_unstable();
+            for part in &*own.parts.borrow() {
+                let own_corner = mosaic.place(map, part.letter).map(corner);
+                let turn = corners.partition_point(|other| Some(*other) < own_corner);
                 if own.passed.get() < turn as f64 * 0.05 {
                     moves = true;
                     continue;
