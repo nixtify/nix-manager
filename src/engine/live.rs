@@ -9,7 +9,7 @@ use std::{
 
 use serde::{Deserialize, Serialize, Serializer};
 
-use super::{changed::Changed, recorder::Log};
+use super::{changed::Changed, recorder::Log, silence::Silence};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StepState {
@@ -176,6 +176,9 @@ pub struct State {
     /// Files or packages that were looked at, and about how many there are.
     #[serde(skip)]
     pub counted: (usize, usize),
+    /// Why nothing seems to happen.
+    #[serde(skip)]
+    pub silence: Silence,
     /// Whether "Stop" would be a bad idea.
     #[serde(skip)]
     pub is_critical: bool,
@@ -243,6 +246,7 @@ impl Live {
         (state.received, state.rated) = (0, None);
         (state.arrived, state.arriving) = (None, Duration::ZERO);
         state.speeds.clear();
+        state.silence = Silence::default();
         drop(state);
         self.log.step(name);
     }
@@ -296,6 +300,7 @@ impl Live {
         }
         state.fraction = None;
         state.is_critical = false;
+        state.silence = Silence::default();
         state.speeds.clear();
         state.rates.push(0.0);
     }
@@ -330,6 +335,14 @@ impl State {
             step.lines.push(line);
             step.told += 1;
         }
+    }
+
+    /// What to say if the job waits for something, or if nobody has heard of it for a while.
+    pub fn pause(&self) -> Option<String> {
+        let mut active = self.items.iter().filter(|item| item.state == ItemState::Active);
+        let is_loading =
+            self.items.iter().any(|item| item.state == ItemState::Active && item.kind == ItemKind::Download);
+        self.silence.sentence(Instant::now(), active.next().is_some(), is_loading)
     }
 
     pub fn active_step(&self) -> Option<&Step> {

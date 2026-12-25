@@ -29,6 +29,7 @@ mod number {
     pub const BUILD: u32 = 105;
     pub const OPTIMISE: u32 = 106;
     pub const SUBSTITUTE: u32 = 108;
+    pub const WAITING: u32 = 111;
     pub const FETCH_TREE: u32 = 112;
     pub const FILE_LINKED: u32 = 100;
     pub const LOG_LINE: u32 = 101;
@@ -89,6 +90,8 @@ enum Work {
     Transfer(u64),
     /// A source with its revision, and what comes after this.
     Source(String, String, Doing),
+    /// Waiting for something, for example until another program is done.
+    Waiting,
     Other,
 }
 
@@ -154,6 +157,7 @@ impl Reader {
     }
 
     pub fn line(&mut self, line: &str) {
+        self.live.lock().silence.end();
         let Some(json) = line.strip_prefix("@nix ") else {
             if !line.trim().is_empty() {
                 self.failure.hear(line);
@@ -203,6 +207,10 @@ impl Reader {
                 Work::Source(name, revision, next)
             }
             number::OPTIMISE => Work::Other,
+            number::WAITING => {
+                self.live.lock().silence.read(line.id, &explain::plain(&line.text));
+                Work::Waiting
+            }
             _ => return,
         };
         self.works.insert(line.id, work);
@@ -217,13 +225,16 @@ impl Reader {
                 // A download that starts again counts from zero.
                 self.received = self.received.saturating_sub(*bytes) + now;
                 *bytes = now;
-                self.live.lock().receive(self.received);
+                let mut live = self.live.lock();
+                live.receive(self.received);
+                live.silence.arrive();
             }
             (number::PROGRESS, Work::Path(path)) if self.shows_plan => {
                 let mut live = self.live.lock();
                 let item = live.item(path, ItemKind::Download);
                 item.done = line.fields.first().map_or(0, Field::number);
                 item.size = line.fields.get(1).map_or(0, Field::number);
+                live.silence.arrive();
             }
             (number::PHASE, Work::Build(build)) => {
                 build.phase = line.fields.first().map(Field::text).unwrap_or_default().to_string();
@@ -237,8 +248,12 @@ impl Reader {
                 if let Some(phase) = text.strip_prefix("Running phase: ") {
                     build.phase = phase.trim().to_string();
                 }
-                if self.shows_plan && !text.trim().is_empty() {
-                    self.live.lock().item(&build.path, ItemKind::Build).said = text.trim().to_string();
+                if !text.trim().is_empty() {
+                    let mut live = self.live.lock();
+                    live.silence.words(builder(&build.path), text.trim());
+                    if self.shows_plan {
+                        live.item(&build.path, ItemKind::Build).said = text.trim().to_string();
+                    }
                 }
                 if build.lines.len() == TAIL {
                     build.lines.pop_front();
@@ -252,6 +267,7 @@ impl Reader {
     fn stop(&mut self, id: u64) {
         match self.works.remove(&id) {
             Some(Work::Path(path)) => self.end(&path, ItemKind::Download),
+            Some(Work::Waiting) => self.live.lock().silence.is_over(id),
             Some(Work::Source(name, revision, next)) => self.live.source(&name, &revision, next),
             // The archive of a source is here. What takes long comes now.
             Some(Work::Transfer(_)) => {
@@ -302,6 +318,11 @@ impl Reader {
             return;
         }
         self.listing = Listing::Nothing;
+        // Nix also says that on the level of errors, but only what begins with that word is one.
+        let waits = self.live.lock().silence.read(0, &explain::plain(text));
+        if waits && !text.contains("error:") {
+            return;
+        }
         if text.starts_with("evaluating file") {
             self.files += 1;
             self.live.lock().counted = (self.files, self.files_expected);

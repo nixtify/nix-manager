@@ -304,6 +304,7 @@ impl App {
         if let Some(job) = &*self.job.borrow() {
             job.cancel.cancel();
             job.live.now("Stopping");
+            job.live.lock().silence = Default::default();
         }
         self.update_status();
     }

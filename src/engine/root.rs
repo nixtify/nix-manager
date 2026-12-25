@@ -108,6 +108,7 @@ pub fn run(
     let outcome = {
         let cancel_until_ready = CancelUntil::new(cancel, &watched);
         run::follow(command, &live.log, &watched, |line| {
+            live.lock().silence.end();
             let Ok(news) = serde_json::from_str::<News>(line) else {
                 words.push(line.to_string());
                 return;

@@ -36,6 +36,7 @@ pub mod report;
 pub mod root;
 mod rules;
 pub mod run;
+mod silence;
 pub mod splash;
 pub mod status;
 pub mod storage;

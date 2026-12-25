@@ -106,6 +106,9 @@ impl Parts {
 
 /// What is being done right now, in one line.
 pub fn sentence(state: &State) -> String {
+    if let Some(pause) = state.pause() {
+        return pause;
+    }
     let is_first = state.steps.first().is_some_and(|step| step.state == StepState::Active);
     if is_first && state.items.is_empty() && state.received > 0 {
         return format!("{}  ·  {}", state.now, words::size(state.received));
