@@ -19,14 +19,15 @@ use crate::engine::usage::{self, Part};
 
 /// How wide a row has to be at 100% before there are two of them side by side, and its blocks.
 const WIDTH: f32 = 480.0;
-const BLOCKS: f32 = 108.0;
+const BLOCKS: f32 = 63.0;
+/// So many letters of a name stay in a narrow window. The versions leave first.
+const NAME: usize = 17;
 /// More letters than this say less than a number of versions.
 const VERSIONS: usize = 24;
 
 pub struct Content {
     pub pane: Pane,
     count: gtk::Label,
-    about: gtk::Label,
     list: List<Package>,
     shown: RefCell<(Part, usage::Content)>,
     quiet: Quiet,
@@ -37,19 +38,14 @@ impl Content {
         let pane = Pane::new("What is in it");
         let count = label("", &["caption"]);
         pane.set_aside(&count);
-        let about = label("", &["caption", "about"]);
-        pane.add_row(&about);
         let list = List::new(WIDTH, 2, Package::new);
         pane.set_content(&list.widget);
-        Self { pane, count, about, list, shown: RefCell::default(), quiet: Quiet::new() }
+        Self { pane, count, list, shown: RefCell::default(), quiet: Quiet::new() }
     }
 
     pub fn update(&self, app: &Rc<App>) {
         let part = app.choices.borrow().part;
-        let (name, sentence) = parts::words(part);
-        self.pane.set_title(name);
-        set_text(&self.about, sentence);
-        self.about.set_tooltip_text(Some(sentence));
+        self.pane.set_title(parts::words(part).0);
         let content = app.data.borrow().usage.contents.get(&part).cloned().unwrap_or_default();
         let count = content.count();
         set_text(&self.count, &words::count(count, "package"));
@@ -167,6 +163,7 @@ impl Row for Package {
 
     fn show(&self, shown: &Shown) {
         set_text(&self.name, &shown.name);
+        self.name.set_width_chars(shown.name.chars().count().min(NAME) as i32);
         set_text(&self.versions, &shown.versions);
         self.versions.set_tooltip_text((!shown.hint.is_empty()).then_some(&shown.hint));
         set_text(&self.size, &words::size(shown.size));

@@ -130,17 +130,17 @@ fn title(usage: &Usage) -> String {
     }
 }
 
+/// The most important first, because a small window cuts off the end.
 fn note(usage: &Usage, disk: Option<Disk>, is_busy: bool) -> String {
     let before =
         usage.before.map(|before| format!("It was {} before the clean up", words::size(before.total)));
-    let disk = disk
-        .map(|disk| format!("{} of {} are left on the disk", words::size(disk.left), words::size(disk.size)));
     let measured = match usage.time {
         _ if is_busy => Some("Measuring".to_string()),
         0 => None,
         time => Some(format!("Measured {}", words::ago(time))),
     };
-    [before, disk, measured].into_iter().flatten().collect::<Vec<_>>().join(". ")
+    let disk = disk.map(|disk| format!("{} free on the disk", words::size(disk.left)));
+    [before, measured, disk].into_iter().flatten().collect::<Vec<_>>().join(". ")
 }
 
 /// A link as people know it: "~/tool/result".
@@ -275,9 +275,8 @@ mod tests {
         let disk = Some(Disk { size: 770_000_000_000, left: 385_000_000_000 });
         let mut usage = Usage { total: 71_200_000_000, time: now() - 300, ..Usage::default() };
         assert_eq!(title(&usage), "Nix uses 71.2 GB");
-        let left = "385.0 GB of 770.0 GB are left on the disk";
-        assert_eq!(note(&usage, disk, false), format!("{left}. Measured 5 minutes ago"));
-        assert_eq!(note(&usage, disk, true), format!("{left}. Measuring"));
+        assert_eq!(note(&usage, disk, false), "Measured 5 minutes ago. 385.0 GB free on the disk");
+        assert_eq!(note(&usage, disk, true), "Measuring. 385.0 GB free on the disk");
         usage.before = Some(Before { time: now(), total: 90_000_000_000 });
         assert_eq!(note(&usage, None, true), "It was 90.0 GB before the clean up. Measuring");
         assert_eq!(

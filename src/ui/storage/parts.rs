@@ -40,7 +40,7 @@ pub fn words(part: Part) -> (&'static str, &'static str) {
         Part::Programs => {
             ("Your programs", "What you have installed for yourself, with earlier versions of it.")
         }
-        Part::Other => ("Other things in use", "Builds that a link keeps, and programs that still run."),
+        Part::Other => ("Also in use", "Builds that a link keeps, and programs that still run."),
         Part::Older => ("Older generations", "Only needed to go back to how your system was."),
         Part::Free => {
             ("Not needed", "Old versions and files from builds. Nothing on this computer uses them.")
@@ -63,7 +63,7 @@ impl Parts {
         pane.add_row(&bar.area);
         let row = gtk::FlowBox::builder()
             .selection_mode(gtk::SelectionMode::None)
-            .column_spacing(px(8.0) as u32)
+            .column_spacing(px(4.0) as u32)
             .homogeneous(true)
             .min_children_per_line(2)
             .max_children_per_line(5)
@@ -99,10 +99,10 @@ impl Parts {
 /// One part below the bar: its color, how large it is and what it is.
 fn entry(part: Part) -> (gtk::ToggleButton, gtk::Label) {
     let (name, sentence) = words(part);
-    let content = line(12.0);
+    let content = line(10.0);
     let button = gtk::ToggleButton::builder().child(&content).tooltip_text(sentence).build();
     let sample = gtk::DrawingArea::builder()
-        .content_width(px(STEP + STEP - SPACE))
+        .content_width(px(STEP * 2.0))
         .content_height(px(TALL))
         .valign(gtk::Align::Center)
         .build();

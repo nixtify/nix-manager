@@ -133,12 +133,11 @@ shelf.choosing > .chosen {{ background: {container}; box-shadow: inset {edge} 0 
 .parts button:hover {{ background: {low}; color: {on_surface}; }}
 .parts {{ padding-bottom: {space_m}; }}
 .parts button:checked {{ background: {container}; color: {on_surface}; border-color: transparent; box-shadow: inset {edge} 0 0 0 {on_surface}; }}
-.about {{ padding: 0 {space_s} {space_s} {space_s}; }}
 .package {{ padding: 0 {space_s}; min-height: {row}; }}
 .gain {{ padding: {space_xs} {space_s}; border-radius: {r_md}; }}
 .gain:hover {{ background: {low}; }}
 .gain button {{ background: transparent; }}
-.foot {{ padding: {space_s} {space_s} 0 {space_s}; }}
+.foot {{ padding: {space_s}; }}
 .tabs {{ border: 1px solid {outline}; border-radius: {r_md}; padding: {tab}; }}
 
 button {{

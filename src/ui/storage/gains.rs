@@ -13,7 +13,7 @@ use super::{
         App,
         page::Page,
         pane::Pane,
-        widgets::{column, label, leave, line, px, set_text, text_button},
+        widgets::{column, label, leave, line, paragraph, px, set_text, text_button},
         words,
     },
     Quiet, SMALL, Silence, name, package,
@@ -263,7 +263,10 @@ impl Entry {
         let words = column(0.0);
         words.set_hexpand(true);
         words.set_valign(Align::Center);
-        let (title, detail) = (label("", &[]), label("", &["caption"]));
+        let (title, detail) = (label("", &[]), paragraph("", &["caption"]));
+        // All of it is needed to decide, so it takes a second line where there is no room for it.
+        detail.set_lines(2);
+        detail.set_ellipsize(EllipsizeMode::End);
         title.set_ellipsize(EllipsizeMode::Middle);
         words.append(&title);
         words.append(&detail);
