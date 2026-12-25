@@ -11,11 +11,12 @@ use super::{
     device::{Caption, Captions, Device, Figure},
     picture::Picture,
     record::Record,
-    words::{degrees, hot, megahertz, percent, watts, whole_bytes},
+    words::{degrees, megahertz, percent, watts, whole_bytes},
 };
 use crate::{
     engine::{
         gpu::{About, Details, Fan},
+        heat::hot,
         performance::Graphics,
     },
     ui::{
@@ -59,12 +60,12 @@ impl Card {
             device.add(part, true);
         }
         whole.append(&others.widget);
-        device.pane.add_row(&whole);
+        device.fill(&whole);
         device.follow(&course, |_| {});
         Self { device, course, sides, more, about, others }
     }
 
-    pub fn show(&self, record: &Record, is_bright: bool) {
+    pub fn show(&self, record: &Record) {
         let Some(moment) = &record.moment else { return };
         let (Some(now), Some(about), Some(course)) =
             (moment.graphics.first(), moment.about.cards.first(), record.cards.first())
@@ -72,7 +73,7 @@ impl Card {
             return;
         };
         self.device.set(figure(now, about, course.busy.now()));
-        self.course.set(&course.busy, Scale::percent(), is_bright);
+        self.course.set(&course.busy, Scale::percent());
         self.course.refresh();
         let others = moment.graphics.iter().zip(&moment.about.cards).skip(1);
         self.others
@@ -95,7 +96,7 @@ impl Card {
                 is_hot,
             ),
         ];
-        let tops = [top(details.power_limit, course.power.highest(usize::MAX).max(10.0)), top(limit, 100.0)];
+        let tops = [top(details.power_limit, course.power.highest().max(10.0)), top(limit, 100.0)];
         for (((side, caption, picture), (name, value, words, course, is_hot)), top) in
             self.sides.iter().zip(sides).zip(tops)
         {
@@ -103,7 +104,7 @@ impl Card {
             let Some(value) = value else { continue };
             caption.set(name, &words(value), is_hot);
             let hot = (name != "power").then(|| hot(limit));
-            picture.set(course, Scale { top, words, hot }, is_bright);
+            picture.set(course, Scale { top, words, hot });
             picture.refresh();
         }
         self.more.set(&facts(now));
@@ -182,13 +183,13 @@ impl Video {
         let course = device.picture(Columns::new(|palette| palette.primary, true), 60.0);
         let about = paragraph("", &["quiet"]);
         let whole = memory_box(&device, &course, &cells, &about, &[]);
-        device.pane.add_row(&whole);
+        device.fill(&whole);
         device.follow(&cells, |_| {});
         Self { device, cells, course, about }
     }
 
     /// `own` is the program that the page is about, and whether somebody has chosen it.
-    pub fn show(&self, record: &Record, own: Option<(String, u64)>, is_chosen: bool, is_bright: bool) {
+    pub fn show(&self, record: &Record, own: Option<(String, u64)>, is_chosen: bool) {
         let Some(moment) = &record.moment else { return };
         let (Some(now), Some(about), Some(course)) =
             (moment.graphics.first(), moment.about.cards.first(), record.cards.first())
@@ -210,11 +211,7 @@ impl Video {
         self.cells.set(Full { all, used, cache: 0, own, is_chosen });
         self.cells.refresh();
         if self.device.is_large() {
-            self.course.set(
-                &course.memory,
-                Scale { top: all.max(1) as f64, words: whole_bytes, hot: None },
-                is_bright,
-            );
+            self.course.set(&course.memory, Scale { top: all.max(1) as f64, words: whole_bytes, hot: None });
             self.course.refresh();
             set_text(&self.about, &video(now, about, all));
         }

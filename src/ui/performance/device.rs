@@ -11,7 +11,7 @@ use gtk::prelude::*;
 use super::picture::{Drawing, Picture};
 use crate::ui::{
     pane::Pane,
-    widgets::{clear, column, describe, icon, icon_button, label, line, px, set_class, set_text},
+    widgets::{clear, column, describe, icon_button, label, line, px, set_class, set_text, small_icon},
 };
 
 /// Below this width, only the shortest words fit beside the title.
@@ -29,13 +29,35 @@ pub struct Figure {
     pub is_quiet: bool,
 }
 
+/// The sign in the title of a pane that makes it larger, or small again.
+pub struct Grow {
+    pub button: gtk::Button,
+    /// What there is to see when it is large.
+    more: String,
+}
+
+impl Grow {
+    pub fn new(more: String, turn: impl Fn() + 'static) -> Self {
+        let button = icon_button("expand", "", turn);
+        button.set_css_classes(&["icon", "small", "grow"]);
+        let grow = Self { button, more };
+        grow.set(false);
+        grow
+    }
+
+    pub fn set(&self, is_large: bool) {
+        self.button.set_child(Some(&small_icon(if is_large { "shrink" } else { "expand" })));
+        describe(&self.button, if is_large { "Make it small again (Esc)" } else { &self.more });
+    }
+}
+
 pub struct Device {
     pub pane: Pane,
     /// Everything that is only there while the pane is large, and only while it is small.
     parts: RefCell<Vec<(gtk::Widget, bool)>>,
     heat: gtk::Label,
     now: gtk::Label,
-    button: gtk::Button,
+    grow: Grow,
     shows: RefCell<Figure>,
     is_tight: Cell<bool>,
     is_large: Cell<bool>,
@@ -54,9 +76,8 @@ impl Device {
             text.set_ellipsize(gtk::pango::EllipsizeMode::None);
             aside.append(text);
         }
-        let button = icon_button("expand", &format!("Show more about {what}"), turn.clone());
-        button.set_css_classes(&["icon", "small", "grow"]);
-        aside.append(&button);
+        let grow = Grow::new(format!("Show more about {what}"), turn.clone());
+        aside.append(&grow.button);
         pane.set_aside(&aside);
         let click = gtk::GestureClick::new();
         click.connect_released(move |_, _, _, _| turn());
@@ -66,12 +87,18 @@ impl Device {
             parts: RefCell::default(),
             heat,
             now,
-            button,
+            grow,
             shows: RefCell::default(),
             is_tight: Cell::default(),
             is_large: Cell::default(),
             is_pointed: Cell::default(),
         })
+    }
+
+    /// Puts something into the pane, with as much room below it as there is above.
+    pub fn fill(&self, inside: &impl IsA<gtk::Widget>) {
+        inside.set_margin_bottom(px(8.0));
+        self.pane.add_row(inside);
     }
 
     /// Adds something that is only there while the pane is large, or only while it is not.
@@ -92,8 +119,7 @@ impl Device {
             part.set_visible(*is_for_large == is_large);
         }
         set_class(&self.pane, "large", is_large);
-        self.button.set_child(Some(&icon(if is_large { "shrink" } else { "expand" })));
-        describe(&self.button, if is_large { "Make it small again (Esc)" } else { "Show more" });
+        self.grow.set(is_large);
         self.show_figure();
     }
 
@@ -118,7 +144,7 @@ impl Device {
         let is_short = is_tight && !shows.short.is_empty();
         set_text(&self.now, if is_short { &shows.short } else { &shows.now });
         set_class(&self.now, "idle", shows.is_quiet);
-        self.button.set_visible(!is_tight);
+        self.grow.button.set_visible(!is_tight);
     }
 
     /// A picture of this device. What it says about the place under the mouse stands in the title for as long as the mouse
@@ -186,7 +212,9 @@ pub struct Captions {
 
 impl Captions {
     pub fn new() -> Self {
-        Self { widget: column(0.0), rows: RefCell::default() }
+        let widget = column(0.0);
+        widget.set_visible(false);
+        Self { widget, rows: RefCell::default() }
     }
 
     pub fn set(&self, all: &[(String, String, bool)]) {

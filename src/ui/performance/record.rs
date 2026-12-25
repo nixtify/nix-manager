@@ -9,8 +9,8 @@ use crate::engine::{groups::Group, performance::Moment, processes::Process};
 
 /// The time from one look to the next one, and so from one column to the next.
 pub const EVERY: Duration = Duration::from_secs(2);
-/// More columns than this fit on no monitor.
-const KEPT: usize = 240;
+/// So many looks are remembered. All graphs show just these, however wide they are, so that they can be compared.
+pub const LOOKS: usize = 45;
 
 /// One number over time.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -19,7 +19,7 @@ pub struct Course(VecDeque<Option<f32>>);
 impl Course {
     fn push(&mut self, value: Option<f64>) {
         self.0.push_back(value.map(|value| value as f32));
-        if self.0.len() > KEPT {
+        if self.0.len() > LOOKS {
             self.0.pop_front();
         }
     }
@@ -34,9 +34,8 @@ impl Course {
         self.back(0)
     }
 
-    /// The highest of the last ones.
-    pub fn highest(&self, looks: usize) -> f64 {
-        self.0.iter().rev().take(looks).flatten().fold(0.0, |most, value| most.max((*value).into()))
+    pub fn highest(&self) -> f64 {
+        self.0.iter().flatten().fold(0.0, |most, value| most.max((*value).into()))
     }
 }
 
@@ -79,7 +78,7 @@ pub struct Record {
 
 impl Record {
     pub fn add(&mut self, moment: Moment, now: Instant) {
-        let missed = self.last.map_or(0, |last| looks(now.duration_since(last))).min(KEPT);
+        let missed = self.last.map_or(0, |last| looks(now.duration_since(last))).min(LOOKS);
         self.last = Some(now);
         for _ in 0..missed {
             self.each(&mut |course| course.push(None));
@@ -167,7 +166,7 @@ mod tests {
         assert_eq!(all, [Some(1.0), None, None, None, Some(0.25), Some(0.5), None, None]);
         assert_eq!(record.threads[1].back(4), Some(0.25));
         assert_eq!(record.program("firefox\ndemo").unwrap().back(4), Some(0.25));
-        assert_eq!((record.processor.highest(3), record.processor.highest(10)), (1.0, 1.0));
+        assert_eq!(record.processor.highest(), 1.0);
     }
 
     #[test]
@@ -182,9 +181,9 @@ mod tests {
         record.add(moment(true, 0.5), start);
         record.add(Moment { is_exact: true, ..Moment::default() }, start + EVERY);
         assert_eq!(record.program("firefox\ndemo"), None);
-        for _ in 0..2 * KEPT {
+        for _ in 0..2 * LOOKS {
             record.add(moment(true, 0.5), start + EVERY);
         }
-        assert_eq!(record.processor.0.len(), KEPT);
+        assert_eq!(record.processor.0.len(), LOOKS);
     }
 }

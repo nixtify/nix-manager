@@ -36,13 +36,13 @@ impl Memory {
         let cells = device.picture(Cells::default(), 12.0);
         let course = device.picture(Columns::new(|palette| palette.primary, true), 60.0);
         let (more, about) = (Captions::new(), paragraph("", &["quiet"]));
-        device.pane.add_row(&memory_box(&device, &course, &cells, &about, &[more.widget.upcast_ref()]));
+        device.fill(&memory_box(&device, &course, &cells, &about, &[more.widget.upcast_ref()]));
         device.follow(&cells, |_| {});
         Self { device, cells, course, more, about }
     }
 
     /// `own` is the program that the page is about, and `is_chosen` whether somebody has chosen it.
-    pub fn show(&self, record: &Record, own: Option<(String, u64)>, is_chosen: bool, is_bright: bool) {
+    pub fn show(&self, record: &Record, own: Option<(String, u64)>, is_chosen: bool) {
         let Some(moment) = &record.moment else { return };
         let memory = moment.memory;
         let all = memory.all.max(1);
@@ -54,11 +54,7 @@ impl Memory {
         self.cells.set(Full { all, used: memory.used, cache: memory.cache, own, is_chosen });
         self.cells.refresh();
         if self.device.is_large() {
-            self.course.set(
-                &record.memory,
-                Scale { top: all as f64, words: whole_bytes, hot: None },
-                is_bright,
-            );
+            self.course.set(&record.memory, Scale { top: all as f64, words: whole_bytes, hot: None });
             self.course.refresh();
             self.more.set(&facts(moment));
             set_text(&self.about, &sentence(&moment.about.modules, &moment.module_heat));

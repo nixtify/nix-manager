@@ -7,11 +7,12 @@ use gtk::{Align, pango, prelude::*};
 
 use super::{
     blocks::{Meter, Shares},
-    columns::{Columns, Scale, round_up},
-    order::traffic,
+    columns::{Columns, Scale, round_up, span},
+    device::Caption,
+    order::{Sort, need},
     picture::Picture,
     record::{Record, key},
-    words::{percent, rate},
+    words::percent,
 };
 use crate::{
     engine::{
@@ -23,7 +24,7 @@ use crate::{
     ui::{
         pane::Pane,
         widgets::{column, label, line, paragraph, px, set_class, set_text},
-        words::{count, memory, short_span},
+        words::{count, short_span},
     },
 };
 
@@ -47,15 +48,12 @@ impl<'a> Subject<'a> {
     }
 }
 
-/// Names of the rows, and how a number becomes text and a part of the blocks.
-type Row = (&'static str, fn(&Usage) -> Option<(String, f64)>);
-
-const ROWS: [Row; 5] = [
-    ("cpu", |usage| Some((percent(usage.processor), usage.processor))),
-    ("memory", |usage| Some((memory(usage.memory), usage.memory as f64 / (10u64 << 30) as f64))),
-    ("gpu", |usage| usage.graphics.map(|part| (percent(part), part))),
-    ("vram", |usage| usage.video_memory.map(|bytes| (memory(bytes), bytes as f64 / (10u64 << 30) as f64))),
-    ("disk", |usage| traffic(usage).map(|speed| (rate(speed), (speed / 2.6e9).sqrt()))),
+const ROWS: [(&str, Sort); 5] = [
+    ("cpu", Sort::Processor),
+    ("memory", Sort::Memory),
+    ("gpu", Sort::Graphics),
+    ("vram", Sort::Video),
+    ("disk", Sort::Disk),
 ];
 
 struct Need {
@@ -68,9 +66,13 @@ pub struct Program {
     pub pane: Pane,
     name: gtk::Label,
     identity: gtk::Label,
+    since: gtk::Label,
     needs: Vec<Need>,
     note: gtk::Label,
+    /// How busy the processor was with it.
     course: Rc<Picture<Columns>>,
+    now: Caption,
+    past: gtk::Box,
     shares: Rc<Picture<Shares>>,
     processes: gtk::Label,
     command: gtk::Label,
@@ -90,21 +92,23 @@ impl Program {
             set_text(&said, text.as_deref().unwrap_or_default());
         };
         let (left, right, whole) = (column(12.0), column(14.0), column(14.0));
-        let (words, name, identity) = (column(0.0), label("", &["heading"]), label("", &["dim"]));
+        let (words, name) = (column(0.0), label("", &["heading"]));
+        let [identity, since] = [0; 2].map(|_| label("", &["dim"]));
         words.append(&name);
         words.append(&identity);
+        words.append(&since);
         left.append(&words);
         let rows = column(0.0);
-        let need = |(name, _): &Row| {
+        let need = |(name, _): &(&str, Sort)| {
             let row = line(10.0);
             row.add_css_class("captioned");
             let title = label(name, &["quiet"]);
             title.set_width_chars(6);
-            let meter = Picture::new(Meter::new(None, 11.0), 12.0, |_| {});
+            let meter = Picture::new(Meter::new(None), 12.0, |_| {});
             meter.area.set_valign(Align::Center);
             let text = label("", &["number"]);
             text.set_xalign(1.0);
-            text.set_width_chars(9);
+            text.set_width_chars(8);
             text.set_ellipsize(pango::EllipsizeMode::None);
             row.append(&title);
             row.append(&meter.area);
@@ -116,6 +120,9 @@ impl Program {
         left.append(&rows);
         let note = paragraph("", &["remark"]);
         let course = Picture::new(Columns::new(|palette| palette.primary, false), 64.0, say.clone());
+        let (now, past) = (Caption::new(""), column(4.0));
+        past.append(&now.widget);
+        past.append(&course.area);
         let shares = Picture::new(Shares::default(), 28.0, say);
         let (processes, command) = (label("", &["quiet"]), paragraph("", &["mono", "quiet"]));
         command.set_wrap_mode(pango::WrapMode::Char);
@@ -124,12 +131,9 @@ impl Program {
         let own = column(4.0);
         own.append(&shares.area);
         own.append(&processes);
-        for part in [
-            note.upcast_ref::<gtk::Widget>(),
-            course.area.upcast_ref(),
-            own.upcast_ref(),
-            command.upcast_ref(),
-        ] {
+        for part in
+            [note.upcast_ref::<gtk::Widget>(), past.upcast_ref(), own.upcast_ref(), command.upcast_ref()]
+        {
             right.append(part);
         }
         whole.append(&left);
@@ -150,7 +154,21 @@ impl Program {
                 side.set_valign(Align::Start);
             }
         }));
-        Self { pane, name, identity, needs, note, course, shares, processes, command, whole }
+        Self {
+            pane,
+            name,
+            identity,
+            since,
+            needs,
+            note,
+            course,
+            now,
+            past,
+            shares,
+            processes,
+            command,
+            whole,
+        }
     }
 
     /// `is_chosen` says whether somebody wanted to see just this one.
@@ -160,25 +178,27 @@ impl Program {
         let Some(subject) = subject else { return };
         let (group, usage) = (subject.group, subject.usage());
         set_text(&self.name, subject.name());
-        set_text(&self.identity, &identity(&subject, now()));
-        for (need, (_, read)) in self.needs.iter().zip(&ROWS) {
-            let value = read(usage);
-            let part = value.as_ref().map_or(0.0, |(_, part)| *part);
-            if need.meter.set(part, if is_chosen { 1.0 } else { 0.7 }) {
-                need.meter.refresh();
+        set_text(&self.identity, &identity(&subject));
+        set_text(&self.since, &since(&subject, now()));
+        for (row, (_, of)) in self.needs.iter().zip(&ROWS) {
+            let value = need(usage, *of);
+            set_class(&row.row, "idle", value.is_none());
+            let (text, part) = value.unwrap_or_else(|| ("–".into(), 0.0));
+            if row.meter.set(part, if is_chosen { 1.0 } else { 0.7 }) {
+                row.meter.refresh();
             }
-            set_class(&need.row, "idle", value.is_none());
-            set_text(&need.text, value.as_ref().map_or("–", |(text, _)| text));
+            set_text(&row.text, &text);
         }
         let note = note(subject.process.map_or(&group.origin, |process| &process.origin), version(&subject));
         self.note.set_visible(note.is_some());
         set_text(&self.note, note.as_deref().unwrap_or_default());
         // Only whole programs have a course. Hundreds of single processes come and go all the time.
         let course = record.program(&key(group)).filter(|_| subject.process.is_none());
-        self.course.area.set_opacity(if course.is_some() { 1.0 } else { 0.0 });
+        self.past.set_visible(course.is_some());
         if let Some(course) = course {
-            let most = course.highest(Columns::fitting(self.course.area.width())).max(0.01);
-            self.course.set(course, Scale { top: round_up(most).min(1.0), ..Scale::percent() }, is_chosen);
+            let top = round_up(course.highest().max(0.01)).min(1.0);
+            self.now.set(&format!("cpu, {}", span()), &course.now().map_or("…".into(), percent), false);
+            self.course.set(course, Scale { top, ..Scale::percent() });
             self.course.refresh();
         }
         let has_many = subject.process.is_none() && group.processes.len() > 1;
@@ -215,21 +235,26 @@ fn version<'a>(subject: &Subject<'a>) -> Option<(&'a str, &'a str)> {
     program.version()
 }
 
-/// "firefox 151.0.2, for 3 h 21 min"
-fn identity(subject: &Subject, now: i64) -> String {
+/// "firefox 151.0.2", and whose it is if it belongs to somebody else.
+fn identity(subject: &Subject) -> String {
     let (group, process) = (subject.group, subject.process);
     let origin = process.map_or(&group.origin, |process| &process.origin);
     let what = match (process, version(subject)) {
-        (Some(process), _) => Some(format!("Process {} of {}", process.id.number, group.name)),
-        (_, Some((name, version))) => Some(format!("{name} {version}").trim_end().to_string()),
-        _ if group.is_kernel => Some("Part of the kernel".into()),
-        _ if *origin == Origin::Outside => Some("Not from a package".into()),
-        _ => None,
+        (Some(process), _) => format!("Process {} of {}", process.id.number, group.name),
+        (_, Some((name, version))) => format!("{name} {version}").trim_end().to_string(),
+        _ if group.is_kernel => return "Part of the kernel".into(),
+        _ if *origin == Origin::Outside => "Not from a package".into(),
+        _ => "Not known where it is from".into(),
     };
-    let owner = (!group.is_own && !group.is_kernel).then(|| format!("of {}", group.user));
-    let started = process.map_or(group.started, |process| process.started);
-    let since = (started > 0).then(|| format!("for {}", short_span((now - started).max(0) as u64)));
-    [what, owner, since].into_iter().flatten().collect::<Vec<_>>().join(", ")
+    if group.is_own { what } else { format!("{what}, of {}", group.user) }
+}
+
+/// "Running for 3 h 21 min"
+fn since(subject: &Subject, now: i64) -> String {
+    match subject.process.map_or(subject.group.started, |process| process.started) {
+        ..=0 => "Running since the start".into(),
+        started => format!("Running for {}", short_span((now - started).max(0) as u64)),
+    }
 }
 
 /// What an update has to do with it, in words.
@@ -259,22 +284,24 @@ mod tests {
         Group { name, program: Arc::new(program), origin, started, user, is_own, ..Group::default() }
     }
 
-    fn says(group: &Group) -> String {
-        identity(&Subject { group, process: None }, 1000 + 12_060)
-    }
-
     #[test]
-    fn a_program_is_described_in_one_line() {
+    fn a_program_says_what_it_is() {
+        let says = |group: &Group| identity(&Subject { group, process: None });
         let own = group(Origin::Current, Some("firefox-151.0.2"));
-        assert_eq!(says(&own), "firefox 151.0.2, for 3 h 21 min");
-        assert_eq!(says(&group(Origin::Outside, None)), "Not from a package, for 3 h 21 min");
-        let foreign = Group { is_own: false, user: "root".into(), ..group(Origin::Unknown, None) };
-        assert_eq!(says(&foreign), "of root, for 3 h 21 min");
-        let kernel = Group { is_own: false, is_kernel: true, started: 0, ..group(Origin::Unknown, None) };
+        assert_eq!(says(&own), "firefox 151.0.2");
+        assert_eq!(says(&group(Origin::Outside, None)), "Not from a package");
+        let foreign = Group { is_own: false, user: "root".into(), ..own.clone() };
+        assert_eq!(says(&foreign), "firefox 151.0.2, of root");
+        let kernel = Group { is_kernel: true, started: 0, ..group(Origin::Unknown, None) };
         assert_eq!(says(&kernel), "Part of the kernel");
         let process = Process { title: "Web Content".into(), ..Process::default() };
         let subject = Subject { group: &own, process: Some(&process) };
-        assert_eq!((subject.name(), identity(&subject, 9)), ("Web Content", "Process 0 of firefox".into()));
+        assert_eq!((subject.name(), identity(&subject)), ("Web Content", "Process 0 of firefox".into()));
+        let whole = |group| since(&Subject { group, process: None }, 1000 + 12_060);
+        assert_eq!(
+            (whole(&own), whole(&kernel)),
+            ("Running for 3 h 21 min".into(), "Running since the start".into())
+        );
     }
 
     #[test]

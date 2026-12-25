@@ -272,6 +272,14 @@ impl Steps {
         Self { count: count as usize, start, step: (end - start + gap) / count, gap }
     }
 
+    /// Just so many, wider or thinner. Where they get too thin for a gap, there is none.
+    pub fn shared((start, end): (f64, f64), count: usize) -> Self {
+        let count = count.max(1);
+        let gap = |step: f64| (step * 0.28).floor().clamp(if step < 3.0 { 0.0 } else { 1.0 }, whole(3.0));
+        let gap = gap((end - start) / count as f64);
+        Self { count, start, step: (end - start + gap) / count as f64, gap }
+    }
+
     /// Where a part begins, and how wide it is.
     pub fn part(&self, at: usize) -> (f64, f64) {
         let edge = |at: usize| (self.start + at as f64 * self.step).round();
@@ -300,6 +308,9 @@ mod tests {
             (steps.at(9.0), steps.at(10.0), steps.at(106.0), steps.at(120.0)),
             (None, Some(0), Some(11), None)
         );
+        let steps = Steps::shared((10.0, 107.0), 12);
+        assert_eq!((steps.count, steps.gap, steps.part(11)), (12, 2.0, (101.0, 6.0)));
+        assert_eq!(Steps::shared((0.0, 90.0), 45).gap, 0.0);
         // Without any room there is still one.
         assert_eq!(Steps::fitting((0.0, 2.0), 8.0, 3.0).count, 1);
     }

@@ -1,5 +1,5 @@
 //! The panes of the disks and of the network: two rows that say nothing until something happens. Large, both directions
-//! have a course, and every single disk or network a line.
+//! have a course, and every single disk or network a line. Where there is no room, both together are one flat row.
 
 use std::rc::Rc;
 
@@ -11,7 +11,7 @@ use super::{
     device::{Caption, Captions, Device, Figure},
     picture::Picture,
     record::{Course, Record},
-    words::{degrees, percent, rate, waiting},
+    words::{degrees, percent, waiting},
 };
 use crate::{
     engine::{
@@ -19,10 +19,14 @@ use crate::{
         traffic::{AboutDisk, AboutNetwork, Disk, Network},
     },
     ui::{
-        widgets::{column, label, line, px, set_class, set_text},
-        words::{count, size},
+        style,
+        widgets::{column, describe, label, line, set_class, set_text},
+        words::{count, rate, size},
     },
 };
+
+/// How much a good disk reads in a second.
+pub const DISK: f64 = 2.6e9;
 
 type Fact = (String, String, bool);
 
@@ -44,7 +48,7 @@ const DISKS: Kind = Kind {
     what: "the disks",
     ways: ["read", "write"],
     idle: 3e6,
-    most: 2.6e9,
+    most: DISK,
     courses: |record| &record.disks,
     facts: disks,
 };
@@ -58,6 +62,19 @@ const NETWORK: Kind = Kind {
     courses: |record| &record.networks,
     facts: networks,
 };
+
+impl Kind {
+    /// Both directions together, in the line of the title.
+    fn figure(&self, record: &Record) -> Figure {
+        let [one, other] = (self.courses)(record);
+        let (now, is_quiet) = match one.now().zip(other.now()) {
+            None => ("…".into(), true),
+            Some((one, other)) if one + other < self.idle => ("idle".into(), true),
+            Some((one, other)) => (rate(one + other), false),
+        };
+        Figure { now, is_quiet, ..Figure::default() }
+    }
+}
 
 struct Way {
     row: gtk::Box,
@@ -90,14 +107,14 @@ impl Traffic {
         rows.set_valign(gtk::Align::Center);
         let ways = kind.ways.map(|name| {
             let row = line(10.0);
-            row.add_css_class("captioned");
+            row.set_css_classes(&["captioned", "low"]);
             let title = label(name, &["quiet"]);
             title.set_width_chars(5);
-            let meter = Picture::new(Meter::new(None, 11.0), 12.0, |_| {});
+            let meter = Picture::new(Meter::new(None), 12.0, |_| {});
             meter.area.set_valign(gtk::Align::Center);
             let number = label("", &["number"]);
             // Its place is always as wide as the longest number, so that the blocks stay where they are.
-            number.set_width_chars(10);
+            number.set_width_chars(8);
             number.set_xalign(1.0);
             row.append(&title);
             row.append(&meter.area);
@@ -111,36 +128,30 @@ impl Traffic {
             Way { row, meter, number, caption, course }
         });
         courses.append(&more.widget);
-        courses.set_margin_bottom(px(8.0));
-        device.pane.add_row(&rows);
-        device.pane.add_row(&courses);
+        device.fill(&rows);
+        device.fill(&courses);
         device.add(&rows, false);
         device.add(&courses, true);
         device.follow(&ways[0].meter, |_| {});
         Self { device, kind, ways, more }
     }
 
-    pub fn show(&self, record: &Record, is_bright: bool) {
+    pub fn show(&self, record: &Record) {
         let Some(moment) = &record.moment else { return };
-        let courses = (self.kind.courses)(record);
-        let now = [0, 1].map(|way| courses[way].now());
-        let is_idle = now.iter().flatten().all(|now| *now < self.kind.idle);
-        self.device.set(Figure {
-            now: if is_idle { "idle" } else { "" }.into(),
-            is_quiet: true,
-            ..Figure::default()
-        });
-        for (((way, name), course), now) in self.ways.iter().zip(self.kind.ways).zip(courses).zip(now) {
-            let now = now.unwrap_or(0.0);
+        let figure = self.kind.figure(record);
+        let is_idle = figure.is_quiet;
+        self.device.set(figure);
+        for ((way, name), course) in self.ways.iter().zip(self.kind.ways).zip((self.kind.courses)(record)) {
+            let now = course.now().unwrap_or(0.0);
             if self.device.is_large() {
                 way.caption.set(name, &rate(now), false);
-                let most = course.highest(Columns::fitting(way.course.area.width())).max(1e6);
-                way.course.set(course, Scale { top: round_up(most), words: rate, hot: None }, is_bright);
+                way.course
+                    .set(course, Scale { top: round_up(course.highest().max(1e6)), words: rate, hot: None });
                 way.course.refresh();
                 continue;
             }
             let part = if is_idle { 0.0 } else { (now / self.kind.most).sqrt() };
-            if way.meter.set(part, if is_bright { 0.9 } else { 0.6 }) {
+            if way.meter.set(part, 0.75) {
                 way.meter.refresh();
             }
             set_text(&way.number, &if is_idle { String::new() } else { rate(now) });
@@ -148,6 +159,52 @@ impl Traffic {
         }
         if self.device.is_large() {
             self.more.set(&(self.kind.facts)(moment));
+        }
+    }
+}
+
+/// Disks and network in one flat row, which leaves the room to the list of programs. A click makes one of them large.
+pub struct Strip {
+    pub widget: gtk::Box,
+    cells: [(Kind, gtk::Button, gtk::Label); 2],
+}
+
+impl Strip {
+    pub fn new(turns: [impl Fn() + 'static; 2]) -> Self {
+        let widget = line(style::GAP as f32);
+        widget.add_css_class("strip");
+        widget.set_homogeneous(true);
+        let mut turns = turns.into_iter();
+        let cells = [DISKS, NETWORK].map(|kind| {
+            let (inside, name, now) =
+                (line(8.0), label(kind.title, &["section"]), label("", &["figure-now"]));
+            name.set_hexpand(true);
+            now.set_ellipsize(gtk::pango::EllipsizeMode::None);
+            inside.append(&name);
+            inside.append(&now);
+            let button = gtk::Button::builder().child(&inside).build();
+            describe(&button, &format!("Show more about {}", kind.what));
+            if let Some(turn) = turns.next() {
+                button.connect_clicked(move |_| turn());
+            }
+            widget.append(&button);
+            (kind, button, now)
+        });
+        Self { widget, cells }
+    }
+
+    pub fn show(&self, record: &Record) {
+        for (kind, _, now) in &self.cells {
+            let figure = kind.figure(record);
+            set_text(now, &figure.now);
+            set_class(now, "idle", figure.is_quiet);
+        }
+    }
+
+    /// What is large has a pane of its own.
+    pub fn set_large(&self, is_large: [bool; 2]) {
+        for ((_, button, _), is_large) in self.cells.iter().zip(is_large) {
+            button.set_visible(!is_large);
         }
     }
 }

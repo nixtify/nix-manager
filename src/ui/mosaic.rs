@@ -21,7 +21,7 @@ use super::{
 /// At a `*` only one of all the modules that have no place of their own is seen, see `choose`.
 ///
 /// Drawings are happy with any height. A map for them has a number behind each row, as in "aab 340": its share of the
-/// whole height. A row only gets more than that if what is in it needs more.
+/// whole height. A row only gets more than that if what is in it needs more. One with a 0 takes just what it needs.
 pub struct Plan {
     /// The least width of the grid that this is for, at 100%. The first plan that fits is used, so the widest comes
     /// first and the last one starts at 0.

@@ -15,6 +15,9 @@ pub const NETWORK: char = 'n';
 pub const PROCESSES: char = 'p';
 pub const PROGRAM: char = 'i';
 
+/// Disks and network as one flat row, where there is no room for panes of theirs.
+pub const STRIP: char = 's';
+
 /// All that can be made larger, in the order of their numbers on the keyboard.
 pub const LARGE: [char; 7] = [PROCESSOR, GRAPHICS, VIDEO, MEMORY, DISKS, NETWORK, PROCESSES];
 
@@ -38,7 +41,7 @@ struct Shape {
 /// The first one that fits is used. Below the last one there is no room for two sides.
 const SHAPES: [Shape; 3] = [
     Shape { from: 1200.0, left: 16, program: 5, upper: 340.0 },
-    Shape { from: 920.0, left: 15, program: 6, upper: 290.0 },
+    Shape { from: 920.0, left: 16, program: 6, upper: 290.0 },
     Shape { from: 600.0, left: 15, program: 0, upper: 250.0 },
 ];
 const COLUMNS: usize = 22;
@@ -119,42 +122,28 @@ const GAP: f64 = style::GAP as f64;
 
 /// Everything below each other, where there is no room for two columns. What a program is doing is a tab beside the list.
 fn below(large: Option<char>, has_graphics: bool) -> Stack {
+    /// How tall a small device is.
     const ROW: f64 = 95.0;
-    let row = |letters: &[char]| -> (String, f64) {
-        (letters.iter().flat_map(|letter| std::iter::repeat_n(*letter, 6 / letters.len())).collect(), ROW)
+    let line = |letters: &[char], tall: f64| -> (String, f64) {
+        (letters.iter().flat_map(|letter| std::iter::repeat_n(*letter, 6 / letters.len())).collect(), tall)
     };
-    let upper: &[char] = if has_graphics { &[GRAPHICS, VIDEO, MEMORY] } else { &[MEMORY] };
-    let lower = [DISKS, NETWORK];
-    let mut stack = vec![(PROCESSOR.to_string().repeat(6), if large.is_none() { 200.0 } else { 130.0 })];
-    let mut others: Vec<(String, f64)> = Vec::new();
-    match large {
-        None => {
-            stack.extend([row(upper), row(&lower)]);
-            others.push(("=".repeat(6), 0.0));
-        }
-        Some(PROCESSES) => others.push(("=".repeat(6), 0.0)),
-        Some(PROCESSOR) => {
-            stack.clear();
-            others.extend([row(upper), row(&lower)]);
-        }
-        Some(large) => {
-            let without = |all: &[char]| all.iter().copied().filter(|one| *one != large).collect::<Vec<_>>();
-            others.extend(
-                [without(upper), without(&lower)].iter().filter(|all| !all.is_empty()).map(|all| row(all)),
-            );
-        }
-    }
-    let used: f64 = stack.iter().chain(&others).map(with_gap).sum();
-    let letter = large.filter(|large| *large != PROCESSES).unwrap_or('*');
-    let main = (letter.to_string().repeat(6), TALL - used);
-    // The tabs are above the list, and small devices below the large one.
-    let is_above = letter == '*';
-    if is_above {
-        stack.append(&mut others);
-    }
-    stack.push(main);
-    stack.append(&mut others);
-    stack
+    let devices: &[char] = if has_graphics { &[GRAPHICS, VIDEO, MEMORY] } else { &[MEMORY] };
+    let others: Vec<char> = devices.iter().copied().filter(|device| Some(*device) != large).collect();
+    let small = [line(&others, ROW), line(&[STRIP], 0.0)].into_iter().filter(|(row, _)| !row.is_empty());
+    // Small devices are above the list, and below a large one.
+    let is_list = large.is_none_or(|large| large == PROCESSES);
+    let (above, below): (Stack, Stack) = match large {
+        None => (
+            [line(&[PROCESSOR], 200.0)].into_iter().chain(small).chain([line(&['='], 0.0)]).collect(),
+            vec![],
+        ),
+        Some(PROCESSES) => (vec![line(&[PROCESSOR], 130.0), line(&['='], 0.0)], vec![]),
+        Some(PROCESSOR) => (vec![], small.collect()),
+        Some(_) => (vec![line(&[PROCESSOR], 130.0)], small.collect()),
+    };
+    let used: f64 = above.iter().chain(&below).map(with_gap).sum();
+    let main = if is_list { '*' } else { large.unwrap_or('*') };
+    above.into_iter().chain([line(&[main], TALL - used)]).chain(below).collect()
 }
 
 fn with_gap((_, tall): &(String, f64)) -> f64 {

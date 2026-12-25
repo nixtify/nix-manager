@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use super::{
     columns::{ground, when},
     picture::{Brush, Drawing, Side, Steps, TEXT, whole},
-    record::Course,
+    record::{Course, LOOKS},
 };
 use crate::{
     engine::processor::{Kind, Part},
@@ -55,7 +55,7 @@ pub fn names(parts: &[Part]) -> Vec<String> {
 
 /// Every thread as a column that is as tall as it is busy.
 #[derive(Default)]
-pub struct Threads(RefCell<(Vec<Set>, bool)>);
+pub struct Threads(RefCell<Vec<Set>>);
 
 /// The distances between groups, between cores, and between the threads of a core, with enough room and without.
 const APART: [(f32, f32, f32); 2] = [(20.0, 5.0, 2.5), (12.0, 2.0, 1.0)];
@@ -104,8 +104,8 @@ fn threads(sets: &[Set]) -> impl Iterator<Item = &Course> {
 }
 
 impl Threads {
-    pub fn set(&self, sets: &[Set], is_bright: bool) {
-        self.0.replace((sets.to_vec(), is_bright));
+    pub fn set(&self, sets: &[Set]) {
+        self.0.replace(sets.to_vec());
     }
 }
 
@@ -116,7 +116,7 @@ fn pointed(spots: &[Spot], x: f64) -> Option<usize> {
 
 impl Drawing for Threads {
     fn draw(&self, brush: &Brush, at: Option<(f64, f64)>) {
-        let (sets, is_bright) = &*self.0.borrow();
+        let sets = &*self.0.borrow();
         let palette = &brush.palette;
         let (spots, wide) = spots(&shape(sets), brush.width);
         let letter = whole(TEXT);
@@ -130,7 +130,7 @@ impl Drawing for Threads {
             let light = match pointed {
                 Some(pointed) if pointed == at => 1.0,
                 Some(_) => 0.3,
-                None => (0.4 + 0.6 * busy) * if *is_bright { 1.0 } else { 0.75 },
+                None => 0.4 + 0.6 * busy,
             };
             let tall = (busy * (ground - top)).round().max(whole(3.0));
             brush.block(place(tall), brush.tone(palette.primary, light));
@@ -152,7 +152,7 @@ impl Drawing for Threads {
     }
 
     fn say(&self, (width, _): (f64, f64), (x, _): (f64, f64)) -> Option<String> {
-        let (sets, _) = &*self.0.borrow();
+        let sets = &*self.0.borrow();
         let (spots, _) = spots(&shape(sets), width);
         let at = pointed(&spots, x)?;
         let busy = threads(sets).nth(at)?.now()?;
@@ -163,9 +163,6 @@ impl Drawing for Threads {
 /// Every core over time: a row of small blocks for each of its threads, and what it does now at the end.
 #[derive(Default)]
 pub struct Roll(RefCell<Vec<Set>>);
-
-/// A block with its gap, and the gap.
-const CELL: (f32, f32) = (8.0, 2.0);
 
 /// Where the rows of the roll are. All groups are below each other, each with a line for its name.
 struct Rows {
@@ -226,7 +223,7 @@ impl Drawing for Roll {
         let letter = whole(TEXT);
         let rows = Rows::new(sets, brush.height);
         let (left, right) = sides(sets);
-        let steps = Steps::fitting((left, brush.width - right), whole(CELL.0), whole(CELL.1));
+        let steps = Steps::shared((left, brush.width - right), LOOKS);
         let gap = if rows.row >= whole(8.0) { whole(2.0) } else { 1.0 };
         let pointed = at.and_then(|(x, y)| Some((steps.at(x)?, rows.at(sets, y)?)));
         let (mut number, mut thread) = (0, 0);
@@ -281,7 +278,7 @@ impl Drawing for Roll {
     fn say(&self, (width, height): (f64, f64), (x, y): (f64, f64)) -> Option<String> {
         let sets = &*self.0.borrow();
         let (left, right) = sides(sets);
-        let steps = Steps::fitting((left, width - right), whole(CELL.0), whole(CELL.1));
+        let steps = Steps::shared((left, width - right), LOOKS);
         let (thread, core) = Rows::new(sets, height).at(sets, y)?;
         let back = steps.count - 1 - steps.at(x)?;
         let busy = threads(sets).nth(thread)?.back(back)?;

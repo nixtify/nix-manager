@@ -149,16 +149,14 @@ impl Drawing for Cells {
 pub struct Meter {
     /// How much of the row is filled, from 0 to 1, and how bright.
     shows: Cell<(f64, f64)>,
-    /// How many blocks there are at most. In a list, where there are many of these, the empty ones are left out. Without
-    /// a number, there are as many as there is room for, and all of them are seen.
+    /// How many blocks there are. In a list, where there are many of these, the empty ones are left out. Without a
+    /// number, there are as many as there is room for, and all of them are seen.
     count: Option<usize>,
-    wide: f32,
 }
 
 impl Meter {
-    /// `wide` is a block with its gap.
-    pub fn new(count: Option<usize>, wide: f32) -> Self {
-        Self { shows: Cell::default(), count, wide }
+    pub fn new(count: Option<usize>) -> Self {
+        Self { shows: Cell::default(), count }
     }
 
     /// Says whether somebody would see a difference.
@@ -173,9 +171,11 @@ impl Meter {
 impl Drawing for Meter {
     fn draw(&self, brush: &Brush, _: Option<(f64, f64)>) {
         let (part, light) = self.shows.get();
-        let (step, gap) = (whole(self.wide), whole(self.wide * 0.27));
-        let width = self.count.map_or(brush.width, |count| count as f64 * step - gap).min(brush.width);
-        let steps = Steps::fitting((0.0, width), step, gap);
+        let ((wide, _), (gap, _)) = BLOCK;
+        let steps = match self.count {
+            Some(count) => Steps::shared((0.0, brush.width), count),
+            None => Steps::fitting((0.0, brush.width), whole(wide), whole(gap)),
+        };
         for at in 0..steps.count {
             let (x, wide) = steps.part(at);
             let filled = (part * steps.count as f64 - at as f64).clamp(0.0, 1.0);
@@ -262,7 +262,7 @@ mod tests {
 
     #[test]
     fn a_row_changes_only_where_somebody_can_see_it() {
-        let meter = Meter::new(Some(10), 8.0);
+        let meter = Meter::new(Some(10));
         assert!(meter.set(0.5, 1.0) && !meter.set(0.4999, 1.0));
         assert!(meter.set(0.52, 1.0) && meter.set(0.52, 0.5));
     }

@@ -14,7 +14,7 @@ use super::{
     words::{self, degrees, percent},
 };
 use crate::{
-    engine::{performance::Moment, processor::About},
+    engine::{heat, performance::Moment, processor::About},
     ui::widgets::{column, paragraph, px},
 };
 
@@ -97,7 +97,7 @@ impl Processor {
         let grid = gtk::Grid::builder().column_homogeneous(true).vexpand(true).row_spacing(px(12.0)).build();
         let halves = Rc::new(Halves { grid, left, right, is_below: Cell::default() });
         halves.stand(false);
-        device.pane.add_row(&halves.grid);
+        device.fill(&halves.grid);
         let (own, both) = (Rc::downgrade(&device), Rc::clone(&halves));
         device.follow(&course, move |width| {
             if let Some(device) = own.upgrade() {
@@ -112,18 +112,18 @@ impl Processor {
         self.halves.fit(self.device.pane.width(), is_large);
     }
 
-    pub fn show(&self, record: &Record, is_bright: bool) {
+    pub fn show(&self, record: &Record) {
         let Some(moment) = &record.moment else { return };
         let about = &moment.about.processor;
-        let hot = words::hot(about.limit);
+        let hot = heat::hot(about.limit);
         let heat = moment.heat.whole.map(|heat| (degrees(heat), heat >= hot));
         let now = record.processor.now().map_or("…".into(), percent);
         self.device.set(Figure { heat: heat.clone(), short: now.clone(), now, is_quiet: false });
-        self.course.set(&record.processor, Scale::percent(), is_bright);
+        self.course.set(&record.processor, Scale::percent());
         self.course.refresh();
         let sets = sets(moment, record, hot);
         if !self.device.is_large() {
-            self.threads.set(&sets, is_bright);
+            self.threads.set(&sets);
             self.threads.refresh();
             return;
         }
@@ -135,7 +135,7 @@ impl Processor {
         if let Some((text, is_hot)) = heat {
             self.temperature.set("temperature", &text, is_hot);
             let scale = Scale { top: about.limit.unwrap_or(100.0), words: degrees, hot: Some(hot) };
-            self.warmth.set(&record.warmth, scale, is_bright);
+            self.warmth.set(&record.warmth, scale);
             self.warmth.refresh();
         }
         let load = moment.load.map(|[one, five, fifteen]| {

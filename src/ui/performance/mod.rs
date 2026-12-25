@@ -20,7 +20,7 @@ mod traffic;
 mod words;
 
 use std::{
-    cell::{Cell, RefCell},
+    cell::RefCell,
     rc::{Rc, Weak},
 };
 
@@ -40,12 +40,13 @@ use ending::{Endings, Stage, obstacle};
 pub use feed::Feed;
 use graphics::{Card, Video};
 use memory::Memory;
-use order::{Ranking, Sort, Wish, brightest, is_old, leader};
+use order::{Ranking, Sort, Wish, is_old, leader};
+pub use plans::{DISKS, GRAPHICS, MEMORY, PROCESSOR, VIDEO};
 use processes::{Act, Processes, turns};
 use processor::Processor;
 use program::{Program, Subject};
 use record::{Record, key, process_key};
-use traffic::Traffic;
+use traffic::{Strip, Traffic};
 
 /// What somebody has chosen here. It stays while the window is closed.
 #[derive(Clone, Default)]
@@ -59,6 +60,29 @@ pub struct Choice {
     held: i64,
 }
 
+impl Choice {
+    /// Makes this pane large and all others small. The list then shows who is behind what somebody looks at.
+    fn enlarge(&mut self, large: Option<char>) {
+        self.large = large;
+        self.wish.sort = match large {
+            Some(GRAPHICS) => Sort::Graphics,
+            Some(VIDEO) => Sort::Video,
+            Some(MEMORY) => Sort::Memory,
+            Some(DISKS) => Sort::Disk,
+            Some(PROCESSOR) | None => Sort::Processor,
+            Some(_) => self.wish.sort,
+        };
+    }
+}
+
+impl App {
+    /// Opens the page with one part of the computer large, like `performance::MEMORY`.
+    pub fn open_performance(self: &Rc<Self>, part: char) {
+        self.choices.borrow_mut().performance.enlarge(Some(part));
+        self.go(Page::Performance);
+    }
+}
+
 pub struct Performance {
     app: Rc<App>,
     me: Weak<Self>,
@@ -70,12 +94,12 @@ pub struct Performance {
     memory: Memory,
     disks: Traffic,
     network: Traffic,
+    strip: Strip,
     processes: Processes,
     program: Program,
     ranking: RefCell<Ranking>,
-    /// What the page is about as long as nobody has chosen anything: a program, and a device.
+    /// The program that the page is about as long as nobody has chosen one.
     main: RefCell<Option<String>>,
-    bright: Cell<Option<char>>,
 }
 
 impl Performance {
@@ -100,17 +124,17 @@ impl Performance {
                 me: me.clone(),
                 head: Head::new(),
                 panes: Arrangement::new(app, Page::Performance, plans::plans(None, true)),
-                processor: Processor::new(turn(plans::PROCESSOR)),
-                card: Card::new(turn(plans::GRAPHICS)),
-                video: Video::new(turn(plans::VIDEO)),
-                memory: Memory::new(turn(plans::MEMORY)),
-                disks: Traffic::disks(turn(plans::DISKS)),
+                processor: Processor::new(turn(PROCESSOR)),
+                card: Card::new(turn(GRAPHICS)),
+                video: Video::new(turn(VIDEO)),
+                memory: Memory::new(turn(MEMORY)),
+                disks: Traffic::disks(turn(DISKS)),
                 network: Traffic::network(turn(plans::NETWORK)),
+                strip: Strip::new([DISKS, plans::NETWORK].map(turn)),
                 processes: Processes::new(act),
                 program: Program::new(),
                 ranking: RefCell::default(),
                 main: RefCell::default(),
-                bright: Cell::default(),
             }
         });
         page.build();
@@ -122,6 +146,7 @@ impl Performance {
         for (letter, device) in self.devices() {
             self.panes.put(letter, "", &device.pane);
         }
+        self.panes.put_row(plans::STRIP, &self.strip.widget);
         self.panes.put(plans::PROCESSES, "Processes", &self.processes.pane);
         self.panes.put(plans::PROGRAM, "Program", &self.program.pane);
         let keys = gtk::EventControllerKey::new();
@@ -145,11 +170,11 @@ impl Performance {
 
     fn devices(&self) -> [(char, &Device); 6] {
         [
-            (plans::PROCESSOR, &*self.processor.device),
-            (plans::GRAPHICS, &*self.card.device),
-            (plans::VIDEO, &*self.video.device),
-            (plans::MEMORY, &*self.memory.device),
-            (plans::DISKS, &*self.disks.device),
+            (PROCESSOR, &*self.processor.device),
+            (GRAPHICS, &*self.card.device),
+            (VIDEO, &*self.video.device),
+            (MEMORY, &*self.memory.device),
+            (DISKS, &*self.disks.device),
             (plans::NETWORK, &*self.network.device),
         ]
     }
@@ -174,18 +199,7 @@ impl Performance {
 
     /// Makes a pane large, or small again if it is.
     fn grow(&self, letter: char) {
-        self.choose(|choice| {
-            choice.large = Some(letter).filter(|_| choice.large != Some(letter));
-            // The list shows who is behind what somebody looks at.
-            choice.wish.sort = match choice.large {
-                Some(plans::GRAPHICS) => Sort::Graphics,
-                Some(plans::VIDEO) => Sort::Video,
-                Some(plans::MEMORY) => Sort::Memory,
-                Some(plans::DISKS) => Sort::Disk,
-                Some(plans::PROCESSOR) | None => Sort::Processor,
-                _ => choice.wish.sort,
-            };
-        });
+        self.choose(|choice| choice.enlarge(Some(letter).filter(|_| choice.large != Some(letter))));
     }
 
     fn act(&self, act: Act) {
@@ -273,18 +287,18 @@ impl Performance {
     /// The large pane and everything that belongs to that.
     fn arrange(&self, choice: &Choice, has_graphics: bool) {
         for (letter, device) in self.devices() {
-            let is_there = has_graphics || !matches!(letter, plans::GRAPHICS | plans::VIDEO);
+            let is_there = has_graphics || !matches!(letter, GRAPHICS | VIDEO);
             device.pane.set_visible(is_there);
             let is_large = choice.large == Some(letter);
-            if letter == plans::PROCESSOR {
+            if letter == PROCESSOR {
                 self.processor.set_large(is_large);
             } else {
                 device.set_large(is_large);
             }
         }
+        self.strip.set_large([DISKS, plans::NETWORK].map(|letter| choice.large == Some(letter)));
         self.processes.set_large(choice.large == Some(plans::PROCESSES));
-        let large =
-            choice.large.filter(|large| has_graphics || !matches!(*large, plans::GRAPHICS | plans::VIDEO));
+        let large = choice.large.filter(|large| has_graphics || !matches!(*large, GRAPHICS | VIDEO));
         self.panes.rearrange(plans::plans(large, has_graphics));
     }
 
@@ -300,22 +314,19 @@ impl Performance {
             self.show_rows(&choice, &record);
             return;
         };
-        let bright = choice.large.or_else(|| brightest(&busy(moment), self.bright.get()));
-        self.bright.set(bright);
-        let is_bright = |letter: char| bright == Some(letter);
-
         let chosen = choice.chosen.as_deref().and_then(|key| find(moment, key));
         let is_chosen = chosen.is_some();
         let subject = chosen.or_else(|| find(moment, &main?));
         let own = |bytes: Option<u64>| subject.map(|subject| subject.name().to_string()).zip(bytes);
-        self.processor.show(&record, is_bright(plans::PROCESSOR));
-        self.card.show(&record, is_bright(plans::GRAPHICS));
+        self.processor.show(&record);
+        self.card.show(&record);
         let video = own(subject.and_then(|subject| subject.usage().video_memory));
-        self.video.show(&record, video, is_chosen, is_bright(plans::VIDEO));
+        self.video.show(&record, video, is_chosen);
         let memory = own(subject.map(|subject| subject.usage().memory));
-        self.memory.show(&record, memory, is_chosen, is_bright(plans::MEMORY));
-        self.disks.show(&record, is_bright(plans::DISKS));
-        self.network.show(&record, is_bright(plans::NETWORK));
+        self.memory.show(&record, memory, is_chosen);
+        self.disks.show(&record);
+        self.network.show(&record);
+        self.strip.show(&record);
         self.program.show(&record, subject, is_chosen);
         self.show_rows(&choice, &record);
     }
@@ -372,23 +383,23 @@ impl Living for Performance {
         let old: Vec<&str> =
             now.groups.iter().filter(|group| is_old(&group.origin)).map(|group| &*group.name).collect();
         let is_only_old = choice.wish.is_only_old;
-        if old.is_empty() && !is_only_old {
-            return Bar::new("Every program is current", "All of them run the version that the system has")
-                .action(hold);
-        }
         let detail = format!("{}. Open them again to get the new one.", old.join(", "));
-        let title = match old.len() {
-            1 => "1 program runs an old version".into(),
-            all => format!("{} run an old version", count(all, "program")),
+        let bar = match old.len() {
+            0 => Bar::new("Every program is current", "All of them run the version that the system has"),
+            1 => Bar::new("1 program runs an old version", detail),
+            all => Bar::new(format!("{} run an old version", count(all, "program")), detail),
         };
+        if old.is_empty() && !is_only_old {
+            return bar.action(hold);
+        }
         let me = self.me.clone();
-        let show = Action::new("", if is_only_old { "Show all" } else { "Show" }, move || {
+        let show = Action::new("", if is_only_old { "Show all" } else { "Show old ones" }, move || {
             if let Some(page) = me.upgrade() {
                 page.choose(|choice| choice.wish.is_only_old = !is_only_old);
                 page.processes.start();
             }
         });
-        Bar::new(title, detail).action(hold).action(show)
+        bar.action(hold).action(show)
     }
 
     fn shown(&self, is_shown: bool) {
@@ -426,7 +437,7 @@ impl Living for Performance {
             self.choose(|choice| choice.chosen = None);
             true
         } else if choice.large.is_some() {
-            self.choose(|choice| choice.large = None);
+            self.choose(|choice| choice.enlarge(None));
             true
         } else {
             false
@@ -487,16 +498,16 @@ impl Performance {
                     page.endings().keep();
                     back(page);
                 });
-                bar.action(Action::new("stop", "End", end).danger())
-                    .action(Action::new("", "Keep", keep).hint("Leave it as it is (Esc)"))
+                bar.action(Action::new("stop", "End", end))
+                    .action(Action::new("", "Keep", keep).hint("Leave it as it is (Esc)").best())
             }
             Stage::Closing => bar,
             Stage::Stuck => bar
+                .action(Action::new("stop", "Force", self.run(|page| page.endings().force())).hint("K"))
                 .action(
-                    Action::new("stop", "Force", self.run(|page| page.endings().force())).danger().hint("K"),
-                )
-                .action(
-                    Action::new("", "Wait", self.run(|page| page.endings().wait())).hint("Give it more time"),
+                    Action::new("", "Wait", self.run(|page| page.endings().wait()))
+                        .hint("Give it more time")
+                        .best(),
                 ),
         }
     }
@@ -511,19 +522,6 @@ fn find<'a>(moment: &'a Moment, wanted: &str) -> Option<Subject<'a>> {
         let process = group.processes.iter().find(|process| process_key(process) == wanted)?;
         Some(Subject { group, process: Some(process) })
     })
-}
-
-/// How busy every device is, to find the one that matters.
-fn busy(moment: &Moment) -> Vec<(char, f64)> {
-    let mut all = vec![(plans::PROCESSOR, moment.processor)];
-    if let Some(load) = moment.graphics.first().and_then(|card| card.load) {
-        all.push((plans::GRAPHICS, load.busy));
-    }
-    let disks: f64 = moment.disks.iter().map(|disk| disk.read + disk.written).sum();
-    let network: f64 = moment.networks.iter().map(|one| one.received + one.sent).sum();
-    // At these speeds, most of the time is spent waiting for them.
-    all.extend([(plans::DISKS, disks / 2.6e9), (plans::NETWORK, network / 3.1e8)]);
-    all
 }
 
 /// "Ryzen 9, Radeon RX", and what a laptop needs without its cable.

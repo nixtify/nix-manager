@@ -3,18 +3,27 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use super::record::{Record, key, process_key};
-use crate::engine::{
-    groups::Group,
-    origin::Origin,
-    performance::Moment,
-    processes::{Process, Usage},
+use super::{
+    record::{Record, key, process_key},
+    traffic::DISK,
+    words::percent,
+};
+use crate::{
+    engine::{
+        groups::Group,
+        origin::Origin,
+        performance::Moment,
+        processes::{Process, Usage},
+    },
+    ui::words::{memory, rate},
 };
 
 /// The order can change after this many looks, which is every six seconds.
 const SELDOM: u32 = 3;
 /// How far ahead a row has to be: by this factor, and this part of everything on top.
 const AHEAD: (f64, f64) = (1.3, 0.005);
+/// All blocks of a row are so much memory.
+const FULL: u64 = 10 << 30;
 /// So many looks say how busy a program is, so that one short moment does not count.
 const RECENT: usize = 3;
 
@@ -86,8 +95,26 @@ pub fn is_old(origin: &Origin) -> bool {
 }
 
 /// Bytes in a second, both ways.
-pub fn traffic(usage: &Usage) -> Option<f64> {
+fn traffic(usage: &Usage) -> Option<f64> {
     usage.read.zip(usage.written).map(|(read, written)| read + written)
+}
+
+/// What a program needs of one part of the computer, in words, and how much of a row of blocks that fills. Nothing if
+/// it needs nothing, so that the eye finds those that do.
+pub fn need(usage: &Usage, of: Sort) -> Option<(String, f64)> {
+    let part = |part: f64| (part >= 0.0005).then(|| (percent(part), part));
+    let bytes = |bytes: u64| (bytes > 0).then(|| (memory(bytes), bytes as f64 / FULL as f64));
+    match of {
+        Sort::Name => None,
+        Sort::Processor => part(usage.processor),
+        Sort::Memory => bytes(usage.memory),
+        Sort::Graphics => usage.graphics.and_then(part),
+        Sort::Video => usage.video_memory.and_then(bytes),
+        Sort::Disk => {
+            let speed = traffic(usage).filter(|speed| *speed >= 1e3)?;
+            Some((rate(speed), (speed / DISK).sqrt()))
+        }
+    }
 }
 
 /// The order of all programs, which goes on from what it was.
@@ -203,13 +230,6 @@ pub fn leader(record: &Record, before: Option<&str>) -> Option<String> {
     Some(kept.filter(|kept| !is_ahead(first.1, kept.1)).unwrap_or(first).0.clone())
 }
 
-/// The device that matters most right now, with the same patience. Each comes with how busy it is, from 0 to 1.
-pub fn brightest(devices: &[(char, f64)], before: Option<char>) -> Option<char> {
-    let first = devices.iter().max_by(|one, other| one.1.total_cmp(&other.1))?;
-    let kept = devices.iter().find(|(letter, _)| Some(*letter) == before);
-    Some(kept.filter(|kept| first.1 <= kept.1 * 1.25 + 0.08).unwrap_or(first).0)
-}
-
 #[cfg(test)]
 mod tests {
     use std::time::Instant;
@@ -287,7 +307,17 @@ mod tests {
         assert_eq!(leader(&record, Some("a\ndemo")).unwrap(), "b\ndemo");
         assert_eq!(leader(&record, Some("gone")).unwrap(), "b\ndemo");
         assert_eq!(leader(&Record::default(), None), None);
-        assert_eq!(brightest(&[('c', 0.3), ('g', 0.35)], Some('c')), Some('c'));
-        assert_eq!(brightest(&[('c', 0.3), ('g', 0.9)], Some('c')), Some('g'));
+    }
+
+    #[test]
+    fn what_needs_nothing_says_nothing() {
+        let usage = Usage { processor: 0.0004, memory: 410 << 20, graphics: Some(0.0), ..Usage::default() };
+        assert_eq!(
+            [Sort::Processor, Sort::Graphics, Sort::Disk].map(|of| need(&usage, of)),
+            [None, None, None]
+        );
+        assert_eq!(need(&usage, Sort::Memory), Some(("410 MiB".into(), 410.0 / 10_240.0)));
+        let busy = Usage { read: Some(DISK), written: Some(0.0), ..usage };
+        assert_eq!(need(&busy, Sort::Disk), Some(("2.6 GB/s".into(), 1.0)));
     }
 }

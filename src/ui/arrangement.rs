@@ -84,6 +84,11 @@ impl Arrangement {
         }
         self.tabs.add(letter, name, pane);
     }
+
+    /// Something flat without a frame, which is never a tab.
+    pub fn put_row(&self, letter: char, row: &impl IsA<gtk::Widget>) {
+        self.mosaic.put(letter, row);
+    }
 }
 
 impl Tabs {

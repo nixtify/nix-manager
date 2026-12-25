@@ -9,19 +9,15 @@ use gtk::{Align, gdk, pango, prelude::*};
 
 use super::{
     blocks::Meter,
-    order::{Line, Sort, traffic},
+    device::Grow,
+    order::{Line, Sort, need},
     picture::Picture,
-    words::{percent, rate},
 };
-use crate::{
-    engine::processes::Usage,
-    ui::{
-        list::{List, Row},
-        pane::Pane,
-        seek::Seek,
-        widgets::{badge, describe, icon, icon_button, label, line, paragraph, px, set_class, set_text},
-        words::memory,
-    },
+use crate::ui::{
+    list::{List, Row},
+    pane::Pane,
+    seek::Seek,
+    widgets::{badge, describe, icon, label, line, paragraph, px, set_class, set_text},
 };
 
 /// Something that somebody does in the list.
@@ -36,13 +32,15 @@ pub enum Act {
     Grow,
 }
 
-/// A block with its gap, and all ten of them.
-const BLOCK: f32 = 6.0;
-const BLOCKS: f32 = 60.0;
-/// Between two columns.
-const APART: f32 = 14.0;
-/// In a list with less width than this there are no blocks, and with more than the second one there are more columns.
-const ROOM: (f32, f32) = (600.0, 900.0);
+/// Between two columns, and between a number and its blocks.
+const APART: (f32, f32) = (14.0, 8.0);
+/// So many blocks show how large a number is.
+const BLOCKS: usize = 10;
+/// The least and the most that a block takes with its gap.
+const BLOCK: (f32, f32) = (4.0, 6.0);
+/// Names are what people look for, so they get so much room before there is any for blocks. Most fit into it, with how
+/// many processes they have.
+const NAME: f32 = 190.0;
 
 /// One number of every program.
 struct Column {
@@ -53,81 +51,81 @@ struct Column {
     hint: &'static str,
     /// Only in a list with a lot of room.
     is_more: bool,
-    text: fn(&Usage) -> Option<String>,
-    /// Which part of the blocks is filled.
-    part: fn(&Usage) -> f64,
 }
 
 const COLUMNS: [Column; 5] = [
     Column {
         sort: Sort::Processor,
         title: "CPU",
-        wide: 54.0,
+        wide: 50.0,
         hint: "Part of the whole processor",
         is_more: false,
-        text: |usage| Some(percent(usage.processor)),
-        part: |usage| usage.processor,
     },
-    Column {
-        sort: Sort::Memory,
-        title: "Memory",
-        wide: 70.0,
-        hint: "Every block is 1 GiB",
-        is_more: false,
-        text: |usage| Some(memory(usage.memory)),
-        part: |usage| gibibytes(usage.memory) / 10.0,
-    },
+    Column { sort: Sort::Memory, title: "Memory", wide: 70.0, hint: "Every block is 1 GiB", is_more: false },
     Column {
         sort: Sort::Graphics,
         title: "GPU",
-        wide: 54.0,
-        hint: "Part of the graphics card",
+        wide: 50.0,
+        hint: "Part of the graphics card. Only your own programs tell it",
         is_more: false,
-        text: |usage| usage.graphics.map(percent),
-        part: |usage| usage.graphics.unwrap_or(0.0),
     },
     Column {
         sort: Sort::Video,
         title: "VRAM",
-        wide: 70.0,
-        hint: "Memory of the graphics card. Every block is 1 GiB",
+        wide: 66.0,
+        hint: "Memory of the graphics card. Only your own programs tell it",
         is_more: true,
-        text: |usage| usage.video_memory.map(memory),
-        part: |usage| gibibytes(usage.video_memory.unwrap_or(0)) / 10.0,
     },
     Column {
         sort: Sort::Disk,
         title: "Disk",
-        wide: 78.0,
-        hint: "Read and written in a second",
+        wide: 72.0,
+        hint: "Read and written in a second. Only your own programs tell it",
         is_more: true,
-        text: |usage| traffic(usage).map(rate),
-        part: |usage| (traffic(usage).unwrap_or(0.0) / 2.6e9).sqrt(),
     },
 ];
 
-fn gibibytes(bytes: u64) -> f64 {
-    bytes as f64 / (1u64 << 30) as f64
-}
-
-/// How much room there is for the columns. All rows and the head share it.
-#[derive(Clone, Copy, Default, PartialEq)]
+/// What there is room for. All rows and the head share it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Shape {
-    has_blocks: bool,
+    /// How wide a block is with its gap. Nothing if there are no blocks.
+    block: i32,
     has_more: bool,
+    /// Whether a name says how many processes it has.
+    has_count: bool,
     has_graphics: bool,
 }
 
 impl Shape {
+    /// Names come first and then the numbers. More numbers are only there if all of them have blocks.
+    fn fitting(width: i32, has_graphics: bool) -> Self {
+        let with = |has_more| {
+            let shape = Self { has_more, has_graphics, ..Self::default() };
+            let columns = COLUMNS.iter().filter(|column| shape.has(column));
+            let numbers: i32 = columns.clone().map(|column| px(column.wide) + px(APART.0)).sum();
+            let left = width - numbers - px(NAME);
+            let block = (left / columns.count() as i32 - px(APART.1)) / BLOCKS as i32;
+            let block = if block < px(BLOCK.0) { 0 } else { block.min(px(BLOCK.1)) };
+            Self { block, has_count: left >= 0, ..shape }
+        };
+        Some(with(true)).filter(|shape| shape.block > 0).unwrap_or_else(|| with(false))
+    }
+
     fn has(self, column: &Column) -> bool {
         (self.has_more || !column.is_more)
             && (self.has_graphics || !matches!(column.sort, Sort::Graphics | Sort::Video))
+    }
+
+    /// How wide all blocks of a number are.
+    fn blocks(self) -> i32 {
+        self.block * BLOCKS as i32
     }
 }
 
 /// What the rows need to know beside their own line.
 #[derive(Default)]
 struct Common {
+    width: Cell<i32>,
     shape: Cell<Shape>,
     /// The program that the page is about.
     main: RefCell<Option<String>>,
@@ -154,13 +152,12 @@ struct Field {
 
 impl Field {
     fn new(column: &Column) -> Self {
-        let (widget, text) = (line(8.0), label("", &["number"]));
+        let (widget, text) = (line(APART.1), label("", &["number"]));
         text.set_xalign(1.0);
         text.set_width_request(px(column.wide));
         text.set_ellipsize(pango::EllipsizeMode::None);
-        let meter = Picture::new(Meter::new(Some(10), BLOCK), 12.0, |_| {});
+        let meter = Picture::new(Meter::new(Some(BLOCKS)), 12.0, |_| {});
         meter.area.set_hexpand(false);
-        meter.area.set_width_request(px(BLOCKS));
         meter.area.set_valign(Align::Center);
         meter.area.set_can_target(false);
         widget.append(&text);
@@ -171,7 +168,7 @@ impl Field {
 
 impl Program {
     fn new(common: &Rc<Common>, act: &Rc<dyn Fn(Act)>) -> Self {
-        let widget = line(APART);
+        let widget = line(APART.0);
         widget.add_css_class("program");
         let (names, turn, name) = (line(8.0), line(0.0), label("", &["name"]));
         turn.add_css_class("chevron");
@@ -233,19 +230,21 @@ impl Row for Program {
             None if line.count > 1 => format!("×{}", line.count),
             None => String::new(),
         };
-        set_text(&self.count, &count);
         let shape = self.common.shape.get();
+        set_text(&self.count, &count);
+        self.count.set_visible(shape.has_count && !count.is_empty());
         for (field, column) in self.fields.iter().zip(&COLUMNS) {
             field.widget.set_visible(shape.has(column));
             if !shape.has(column) {
                 continue;
             }
-            let text = (column.text)(&line.usage);
-            set_class(&field.text, "none", text.is_none());
-            set_text(&field.text, text.as_deref().unwrap_or("–"));
-            field.meter.area.set_visible(shape.has_blocks);
-            let light = if is_main { 0.95 } else { 0.55 };
-            if shape.has_blocks && field.meter.set((column.part)(&line.usage), light) {
+            let need = need(&line.usage, column.sort);
+            set_class(&field.text, "none", need.is_none());
+            let (text, part) = need.unwrap_or_else(|| ("–".into(), 0.0));
+            set_text(&field.text, &text);
+            field.meter.area.set_visible(shape.block > 0);
+            field.meter.area.set_width_request(shape.blocks());
+            if field.meter.set(part, if is_main { 0.95 } else { 0.55 }) {
                 field.meter.refresh();
             }
         }
@@ -269,7 +268,7 @@ struct Title {
 
 impl Head {
     fn new(act: &Rc<dyn Fn(Act)>) -> Self {
-        let widget = line(APART);
+        let widget = line(APART.0);
         widget.add_css_class("heads");
         let button = |text: &gtk::Label, hint: &str, sort: Sort| {
             let button = gtk::Button::builder().child(text).css_classes(["head"]).build();
@@ -284,12 +283,12 @@ impl Head {
         rest.append(&name);
         widget.append(&rest);
         let title = |column: &Column| {
-            let (place, text) = (line(8.0), label(column.title, &[]));
+            let (place, text) = (line(APART.1), label(column.title, &[]));
             text.set_xalign(1.0);
             text.set_ellipsize(pango::EllipsizeMode::None);
             let button = button(&text, &format!("Sort by {}. {}", column.title, column.hint), column.sort);
             button.set_width_request(px(column.wide));
-            let space = gtk::Box::builder().width_request(px(BLOCKS)).build();
+            let space = line(0.0);
             place.append(&button);
             place.append(&space);
             widget.append(&place);
@@ -303,7 +302,8 @@ impl Head {
         set_class(&self.name, "sorted", sort == Sort::Name);
         for (title, column) in self.columns.iter().zip(&COLUMNS) {
             title.place.set_visible(shape.has(column));
-            title.space.set_visible(shape.has_blocks);
+            title.space.set_visible(shape.block > 0);
+            title.space.set_width_request(shape.blocks());
             let is_sorted = column.sort == sort;
             set_class(&title.button, "sorted", is_sorted);
             let mark = if is_sorted { "▾ " } else { "" };
@@ -320,7 +320,7 @@ pub struct Processes {
     head: Head,
     seek: Seek,
     count: gtk::Label,
-    button: gtk::Button,
+    grow: Grow,
     /// Why there are no rows.
     nothing: gtk::Label,
     common: Rc<Common>,
@@ -334,10 +334,9 @@ impl Processes {
         let common = Rc::<Common>::default();
         let (aside, count) = (line(10.0), label("", &["figure-now", "idle"]));
         aside.append(&count);
-        let grow = Rc::clone(&act);
-        let button = icon_button("expand", "Show more columns", move || grow(Act::Grow));
-        button.set_css_classes(&["icon", "small", "grow"]);
-        aside.append(&button);
+        let turned = Rc::clone(&act);
+        let grow = Grow::new("Show more columns".into(), move || turned(Act::Grow));
+        aside.append(&grow.button);
         pane.set_aside(&aside);
         let typed = Rc::clone(&act);
         let seek = Seek::new("Find a program", move |text| typed(Act::Seek(text.into())));
@@ -357,7 +356,7 @@ impl Processes {
         list.when_chosen(move |line| chosen(Act::Choose(line.map(|line| line.key.clone()))));
         let nothing = paragraph("", &["dim"]);
         nothing.set_halign(Align::Center);
-        let this = Self { pane, list, head, seek, count, button, nothing, common, again: Rc::default() };
+        let this = Self { pane, list, head, seek, count, grow, nothing, common, again: Rc::default() };
         this.follow();
         this
     }
@@ -365,13 +364,12 @@ impl Processes {
     /// Takes notice of how much room there is.
     fn follow(&self) {
         // A picture of nothing that is as wide as the list, because the list itself does not tell.
-        let ruler = Picture::new(Meter::new(Some(1), 1.0), 0.0, |_| {});
+        let ruler = Picture::new(Meter::new(Some(1)), 0.0, |_| {});
         self.pane.add_row(&ruler.area);
         let (common, again) = (Rc::clone(&self.common), Rc::clone(&self.again));
         ruler.when_resized(move |width| {
-            let has_graphics = common.shape.get().has_graphics;
-            let shape =
-                Shape { has_blocks: width >= px(ROOM.0), has_more: width >= px(ROOM.1), has_graphics };
+            common.width.set(width);
+            let shape = Shape::fitting(width, common.shape.get().has_graphics);
             if common.shape.replace(shape) != shape
                 && let Some(again) = &*again.borrow()
             {
@@ -387,8 +385,7 @@ impl Processes {
 
     pub fn set_large(&self, is_large: bool) {
         set_class(&self.pane, "large", is_large);
-        self.button.set_child(Some(&icon(if is_large { "shrink" } else { "expand" })));
-        describe(&self.button, if is_large { "Make it small again (Esc)" } else { "Show more columns" });
+        self.grow.set(is_large);
     }
 
     /// Whether the keyboard is in the list, so that nothing may move.
@@ -409,7 +406,7 @@ impl Processes {
         main: Option<&str>,
         closing: Option<&str>,
     ) {
-        self.common.shape.set(Shape { has_graphics, ..self.common.shape.get() });
+        self.common.shape.set(Shape::fitting(self.common.width.get(), has_graphics));
         self.common.main.replace(main.map(String::from));
         self.common.closing.replace(closing.map(String::from));
         self.head.show(self.common.shape.get(), sort);

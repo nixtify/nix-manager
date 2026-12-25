@@ -1,16 +1,14 @@
-//! A number over the last minutes: one column for each look, the newest at the right, with quiet lines that say how tall
-//! a column is.
+//! A number over time: one column for each look, the newest at the right, with quiet lines that say how tall a column is.
+//! A column is as bright as it is new, in all graphs alike.
 
 use std::cell::RefCell;
 
 use super::{
     picture::{Brush, Drawing, Paint, Side, Steps, TEXT, whole},
-    record::{Course, EVERY},
+    record::{Course, EVERY, LOOKS},
 };
 use crate::ui::words;
 
-/// A column with its gap, and the gap.
-const COLUMN: (f32, f32) = (8.0, 2.5);
 /// With less room than this, numbers beside the lines would take it all. Then there are only the lines.
 const LABELED: (f32, f32) = (200.0, 56.0);
 /// In less height than this, there is only the upper line.
@@ -36,7 +34,6 @@ impl Scale {
 struct Shown {
     course: Course,
     scale: Scale,
-    is_bright: bool,
 }
 
 pub struct Columns {
@@ -48,26 +45,16 @@ pub struct Columns {
 
 impl Columns {
     pub fn new(color: Paint, has_foot: bool) -> Self {
-        let shown = Shown { course: Course::default(), scale: Scale::percent(), is_bright: true };
+        let shown = Shown { course: Course::default(), scale: Scale::percent() };
         Self { shown: RefCell::new(shown), color, has_foot }
     }
 
-    /// The one that matters most right now is bright, and all others step back.
-    pub fn set(&self, course: &Course, scale: Scale, is_bright: bool) {
-        self.shown.replace(Shown { course: course.clone(), scale, is_bright });
-    }
-
-    /// How many looks fit into this width, for a scale that depends on what can be seen.
-    pub fn fitting(width: i32) -> usize {
-        steps(f64::from(width), 0.0).count
+    pub fn set(&self, course: &Course, scale: Scale) {
+        self.shown.replace(Shown { course: course.clone(), scale });
     }
 }
 
-/// Where the columns are, right of the numbers.
-fn steps(width: f64, left: f64) -> Steps {
-    Steps::fitting((left, width), whole(COLUMN.0), whole(COLUMN.1))
-}
-
+/// Where the columns begin, right of the numbers.
 fn left(width: f64) -> f64 {
     if width < whole(LABELED.0) { 0.0 } else { whole(LABELED.1) }
 }
@@ -80,7 +67,7 @@ pub fn ground(brush: &Brush) -> f64 {
 impl Drawing for Columns {
     fn draw(&self, brush: &Brush, at: Option<(f64, f64)>) {
         let shown = self.shown.borrow();
-        let Shown { course, scale, is_bright } = &*shown;
+        let Shown { course, scale } = &*shown;
         let palette = &brush.palette;
         let left = left(brush.width);
         let letter = whole(TEXT);
@@ -98,7 +85,7 @@ impl Drawing for Columns {
                 brush.text(&text, Side::Before, (left - whole(8.0), y), quiet);
             }
         }
-        let steps = steps(brush.width, left);
+        let steps = Steps::shared((left, brush.width), LOOKS);
         let pointed = at.and_then(|(x, _)| steps.at(x));
         let least = whole(3.0);
         for column in 0..steps.count {
@@ -114,39 +101,32 @@ impl Drawing for Columns {
             };
             let is_hot = scale.hot.is_some_and(|hot| value >= hot);
             let color = if is_hot { palette.error } else { (self.color)(palette) };
-            let age = column as f64 / steps.count as f64;
+            let age = (column + 1) as f64 / steps.count as f64;
             let light = match pointed {
                 Some(pointed) if pointed == column => 1.0,
                 Some(_) => 0.3,
-                None => (0.3 + 0.7 * age) * if *is_bright { 1.0 } else { 0.6 },
+                None => 0.3 + 0.7 * age,
             };
             brush.block(place, brush.tone(color, light));
         }
         if self.has_foot {
-            let span = span(steps.count);
             let y = brush.height - letter / 2.0;
-            brush.text(&span, Side::After, (left, y), quiet);
+            brush.text(&span(), Side::After, (left, y), quiet);
         }
     }
 
     fn say(&self, (width, _): (f64, f64), (x, _): (f64, f64)) -> Option<String> {
         let shown = self.shown.borrow();
-        let steps = steps(width, left(width));
+        let steps = Steps::shared((left(width), width), LOOKS);
         let back = steps.count - 1 - steps.at(x)?;
         let value = shown.course.back(back)?;
         Some(format!("{}, {}", (shown.scale.words)(value), when(back)))
     }
 }
 
-/// How much time so many looks are, in words that are easy to read: nobody has to know it to the second.
-fn span(looks: usize) -> String {
-    match looks as u64 * EVERY.as_secs() {
-        seconds @ ..105 => match (seconds + 5) / 10 * 10 {
-            60 => "last minute".into(),
-            seconds => format!("last {seconds} s"),
-        },
-        seconds => format!("last {} min", (seconds + 30) / 60),
-    }
+/// How far back all graphs go.
+pub fn span() -> String {
+    format!("last {} s", LOOKS as u64 * EVERY.as_secs())
 }
 
 /// How long ago it was, by the number of looks since then.
@@ -179,7 +159,6 @@ mod tests {
     #[test]
     fn time_is_said_in_a_few_letters() {
         assert_eq!([0, 12, 30, 75].map(when), ["now", "24 s ago", "1 min ago", "2 min 30 s ago"]);
-        let spans = ["last 40 s", "last minute", "last 90 s", "last 2 min", "last 3 min"];
-        assert_eq!([21, 29, 46, 55, 80].map(span), spans);
+        assert_eq!(span(), "last 90 s");
     }
 }

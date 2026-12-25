@@ -36,16 +36,6 @@ pub fn whole_bytes(bytes: f64) -> String {
     memory(bytes as u64).replace(".0 ", " ")
 }
 
-pub fn rate(bytes: f64) -> String {
-    crate::ui::words::rate(bytes)
-}
-
-/// From how many degrees on something is too hot. It slows itself down at its limit, and close to that it is worth to
-/// know. Without a known limit, it is the one that most have.
-pub fn hot(limit: Option<f64>) -> f64 {
-    limit.unwrap_or(95.0) - 5.0
-}
-
 /// How much of the time programs had to wait for something in the last ten seconds, for a row in a large pane.
 pub fn waiting(part: Option<f64>) -> Option<(String, String, bool)> {
     part.map(|part| ("programs had to wait".into(), percent(part), false))
@@ -63,6 +53,5 @@ mod tests {
         );
         assert_eq!((gigahertz(5.08e9), megahertz(2.3864e9)), ("5.1 GHz".into(), "2,386 MHz".into()));
         assert_eq!((whole_bytes(8.0 * 1024f64.powi(3)), degrees(52.6)), ("8 GiB".into(), "53 °C".into()));
-        assert_eq!((hot(None), hot(Some(110.0))), (90.0, 105.0));
     }
 }

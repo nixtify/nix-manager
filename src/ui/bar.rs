@@ -44,7 +44,6 @@ enum Kind {
     Plain,
     Quiet,
     Best,
-    Danger,
 }
 
 impl Bar {
@@ -101,11 +100,6 @@ impl Action {
     /// Something that is good to have and should not ask for attention.
     pub fn quiet(self) -> Self {
         Self { kind: Kind::Quiet, ..self }
-    }
-
-    /// Something that cannot be undone, after somebody was asked.
-    pub fn danger(self) -> Self {
-        Self { kind: Kind::Danger, ..self }
     }
 
     /// Whether it can be used right now.
@@ -173,7 +167,6 @@ impl Button {
         self.widget.set_tooltip_text((!action.hint.is_empty()).then_some(&action.hint));
         set_class(&self.widget, "primary", action.kind == Kind::Best);
         set_class(&self.widget, "ghost", action.kind == Kind::Quiet);
-        set_class(&self.widget, "danger", action.kind == Kind::Danger);
         self.widget.set_sensitive(action.is_ready);
         self.widget.set_visible(true);
     }
