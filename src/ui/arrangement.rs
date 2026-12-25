@@ -99,4 +99,12 @@ impl Arrangement {
         self.tabs.append(&button);
         buttons.push((letter, button));
     }
+    /// Opens the tab that `Choices::tabs` names, for pages that open one themselves.
+    pub fn follow(&self) {
+        let chosen = self.app.choices.borrow().tabs.get(&self.page).copied();
+        let buttons = self.buttons.borrow();
+        if let Some((_, button)) = buttons.iter().find(|(letter, _)| Some(*letter) == chosen) {
+            button.set_active(true);
+        }
+    }
 }

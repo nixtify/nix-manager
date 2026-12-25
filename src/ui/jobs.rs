@@ -830,6 +830,9 @@ impl App {
             },
             move |result| {
                 app.busy.weighing.set(false);
+                if app.busy.is_outdated.take() {
+                    return app.weigh_again();
+                }
                 match result {
                     Ok((store, usage)) => {
                         app.slow.borrow_mut().store = Some(store);
@@ -845,6 +848,7 @@ impl App {
     /// The store has changed, so what was known about it is old.
     pub(super) fn weigh_again(self: &Rc<Self>) {
         self.slow.borrow_mut().store = None;
+        self.busy.is_outdated.set(self.busy.weighing.get());
         self.weigh();
     }
 

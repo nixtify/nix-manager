@@ -70,6 +70,12 @@ pub struct Content {
     pub others: (usize, u64),
 }
 
+impl Content {
+    pub fn count(&self) -> usize {
+        self.largest.len() + self.others.0
+    }
+}
+
 /// Builds that somebody has a link to.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Holder {
@@ -242,24 +248,25 @@ impl Store {
         let below = |path: &str| graph.below([path]);
         let generations: Vec<(Generation, Set)> =
             list.iter().map(|one| (one.clone(), below(&one.path))).collect();
-        let (mut system, mut programs, mut running) = (graph.nothing(), graph.nothing(), graph.nothing());
-        for (_, set) in generations.iter().filter(|(one, _)| one.is_protected()) {
-            system.join(set);
-        }
+        let (mut system, mut programs, mut running) =
+            (Vec::<&str>::new(), Vec::<&str>::new(), Vec::<&str>::new());
+        system.extend(list.iter().filter(|one| one.is_protected()).map(|one| one.path.as_str()));
         let (mut linked, mut numbers) = (BTreeMap::<&str, Vec<&str>>::new(), BTreeSet::new());
         for (root, path) in roots.iter().filter(|(_, path)| graph.has(path)) {
             match Owner::of(root) {
                 Owner::Generation if list.iter().any(|one| one.path == *path) => {}
                 // The list does not know one that is so new, but it is there and stays.
-                Owner::Generation | Owner::System => system.join(&below(path)),
-                Owner::Programs => programs.join(&below(path)),
+                Owner::Generation | Owner::System => system.push(path),
+                Owner::Programs => programs.push(path),
                 Owner::Running => {
-                    running.join(&below(path));
+                    running.push(path);
                     numbers.extend(process(root));
                 }
                 Owner::Link => linked.entry(path).or_default().push(root),
             }
         }
+        // All of a kind at once. One after the other would go through the same packages hundreds of times.
+        let [system, programs, running] = [system, programs, running].map(|paths| graph.below(paths));
         let links =
             linked.iter().map(|(target, places)| (links::read(target, places), below(target))).collect();
         let running = Running { names: Vec::new(), set: running };
@@ -277,9 +284,16 @@ impl Store {
         if only.is_empty() {
             return Vec::new();
         }
-        let needs = |package: &str| !self.graph.below([package]).both(&only).is_empty();
+        // Many processes are of the same few packages.
+        let packages: BTreeSet<&str> =
+            processes.iter().filter_map(|process| process.program.package.as_deref()).collect();
+        let needed: BTreeSet<String> = packages
+            .into_iter()
+            .filter(|package| !self.graph.below([*package]).both(&only).is_empty())
+            .map(String::from)
+            .collect();
         let is_holding = |process: &Process| match &process.program.package {
-            Some(package) => needs(package),
+            Some(package) => needed.contains(package.as_str()),
             None => numbers.contains(&process.id.number),
         };
         let groups = groups(processes).into_iter();

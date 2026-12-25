@@ -127,6 +127,16 @@ shelf.choosing > .chosen {{ background: {container}; box-shadow: inset {edge} 0 
 .turning widget {{ animation: turn {turn} linear infinite; }}
 .after {{ color: {variant}; }}
 .removed .after {{ color: {error}; }}
+.parts button {{ background: transparent; border-color: transparent; font-weight: 400; padding: {space_xs} {space_s}; }}
+.parts button:hover {{ background: {low}; color: {on_surface}; }}
+.parts {{ padding-bottom: {space_m}; }}
+.parts button:checked {{ background: {container}; color: {on_surface}; border-color: transparent; box-shadow: inset {edge} 0 0 0 {on_surface}; }}
+.about {{ padding: 0 {space_s} {space_s} {space_s}; }}
+.package {{ padding: 0 {space_s}; min-height: {row}; }}
+.gain {{ padding: {space_xs} {space_s}; border-radius: {r_md}; }}
+.gain:hover {{ background: {low}; }}
+.gain button {{ background: transparent; }}
+.foot {{ padding: {space_s} {space_s} 0 {space_s}; }}
 .tabs {{ border: 1px solid {outline}; border-radius: {r_md}; padding: {tab}; }}
 
 button {{
@@ -212,8 +222,6 @@ tooltip label {{ padding: {space_xs}; }}
 
 progressbar > trough {{ background: {highest}; border: none; border-radius: {bar_radius}; min-height: {bar}; min-width: 0; }}
 progressbar > trough > progress {{ margin: 0; background: {primary}; border: none; border-radius: {bar_radius}; min-height: {bar}; min-width: 0; }}
-progressbar.usage > trough > progress {{ background: {secondary}; }}
-progressbar.full > trough > progress {{ background: {error}; }}
 
 list {{ background: transparent; color: inherit; }}
 list > row {{ background: transparent; color: inherit; border-radius: {r_lg}; padding: 0; outline: none; }}

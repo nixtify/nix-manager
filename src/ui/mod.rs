@@ -147,6 +147,8 @@ struct Choices {
 struct Busy {
     checking: Cell<bool>,
     weighing: Cell<bool>,
+    /// Whether the store has changed while somebody was looking into it.
+    is_outdated: Cell<bool>,
     /// Why nobody could look into the store the last time.
     unreadable: RefCell<Option<Problem>>,
     loading: Cell<bool>,

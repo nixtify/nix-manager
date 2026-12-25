@@ -28,7 +28,7 @@ pub fn count(number: usize, one: &str) -> String {
     let (start, end) = one.strip_suffix('y').filter(is_short).map_or((one, "s"), |start| (start, "ies"));
     match number {
         1 => format!("1 {one}"),
-        _ => format!("{number} {start}{end}"),
+        _ => format!("{} {start}{end}", thousands(number)),
     }
 }
 

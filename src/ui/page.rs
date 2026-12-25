@@ -9,8 +9,8 @@ use std::{
 use gtk::prelude::*;
 
 use super::{
-    App, activity, bar::Bar, filled::Filled, generations, overview, programs, settings, spot, storage,
-    system, updates::Updates,
+    App, activity, bar::Bar, filled::Filled, generations, overview, programs, settings, spot,
+    storage::Storage, system, updates::Updates,
 };
 use crate::config::WindowMode;
 
@@ -88,7 +88,7 @@ impl Page {
             Self::Updates => return Rc::new(Updates::new(app)),
             Self::Overview => overview::fill,
             Self::Generations => generations::fill,
-            Self::Storage => storage::fill,
+            Self::Storage => return Rc::new(Storage::new(app)),
             Self::Programs => programs::fill,
             Self::System => system::fill,
             Self::Settings => settings::fill,
