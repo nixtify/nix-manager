@@ -41,8 +41,13 @@ in
     xdg.configFile."nix-manager/config.toml" = lib.mkIf (cfg.settings != { }) {
       source = toml.generate "nix-manager.toml" cfg.settings;
     };
-    xdg.dataFile."noctalia/plugins/nix-manager" = lib.mkIf cfg.noctalia.enable {
-      source = "${cfg.package}/share/noctalia/plugins/nix-manager";
+    xdg.dataFile = {
+      # Without this, a notification only leads back to the program while that still runs.
+      "dbus-1/services/io.github.nixtify.nix_manager.service".source =
+        "${cfg.package}/share/dbus-1/services/io.github.nixtify.nix_manager.service";
+      "noctalia/plugins/nix-manager" = lib.mkIf cfg.noctalia.enable {
+        source = "${cfg.package}/share/noctalia/plugins/nix-manager";
+      };
     };
   };
 }

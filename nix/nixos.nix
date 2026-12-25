@@ -33,6 +33,8 @@ in
         # Brings the rules for Polkit along, which asks for the password.
         environment.systemPackages = [ cfg.package ];
         security.polkit.enable = true;
+        # Without this, a notification only leads back to the program while that still runs.
+        services.dbus.packages = [ cfg.package ];
         environment.etc."nix-manager/after-update" = lib.mkIf (cfg.afterUpdate != "") {
           text = cfg.afterUpdate;
         };

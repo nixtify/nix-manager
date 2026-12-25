@@ -1,0 +1,4 @@
+# Lets the desktop start the program again when somebody clicks on a notification of it.
+[D-BUS Service]
+Name=io.github.nixtify.nix_manager
+Exec=@program@ --gapplication-service
