@@ -177,11 +177,15 @@ impl App {
         // Uptime goes on while somebody looks at it.
         repeat(&scene.identity.list, Duration::from_secs(30), move |_| app.scene().identity.fill(&app));
         let app = Rc::clone(self);
-        background(Facts::read, move |facts| {
-            let scene = app.scene();
-            let _ = scene.identity.facts.set(facts);
-            scene.identity.fill(&app);
-        });
+        background(
+            || Ok(Facts::read()),
+            move |facts| {
+                let scene = app.scene();
+                // Without them, the page has empty places.
+                let _ = scene.identity.facts.set(facts.unwrap_or_default());
+                scene.identity.fill(&app);
+            },
+        );
         scene
     }
 

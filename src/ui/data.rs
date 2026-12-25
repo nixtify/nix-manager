@@ -143,5 +143,6 @@ impl Data {
 pub struct Slow {
     pub installed: Option<Arc<Packages>>,
     pub store: Option<Arc<storage::Store>>,
-    pub index: Option<Arc<Index>>,
+    /// The list of packages that was searched last, and its channel.
+    pub index: Option<(String, Arc<Index>)>,
 }

@@ -207,6 +207,8 @@ struct Busy {
     checking: Cell<bool>,
     weighing: Cell<bool>,
     loading: Cell<bool>,
+    /// Something has changed since the reading began.
+    load_again: Cell<bool>,
     comparing: Cell<bool>,
     /// The search for the exact list of packages.
     ahead: RefCell<Option<Cancel>>,

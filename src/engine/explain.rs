@@ -4,7 +4,10 @@
 use std::{
     collections::{BTreeSet, VecDeque},
     fmt,
+    panic::{AssertUnwindSafe, catch_unwind},
 };
+
+use anyhow::Result;
 
 use serde::{Deserialize, Serialize};
 
@@ -121,6 +124,20 @@ impl Problem {
             .collect::<Vec<_>>()
             .join(" ")
     }
+}
+
+/// Runs something and makes an error of it if it has a bug, so that nobody waits for it forever.
+pub fn guarded<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
+    catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|panic| {
+        let words = panic.downcast_ref::<String>().map(String::as_str);
+        let words = words.or_else(|| panic.downcast_ref::<&str>().copied()).unwrap_or_default();
+        let advice =
+            "Try again. If it happens every time, copy the report and send it to the makers of this program.";
+        Err(Problem::new("This should not have happened", advice)
+            .because("Nix Manager has a mistake here. It is not your configuration.")
+            .showing(words)
+            .into())
+    })
 }
 
 /// The advice for everything that nobody can explain.
@@ -630,6 +647,14 @@ mod tests {
         failure.warn("warning: unable to download 'https://cache.example.org/nix-cache-info': HTTP error 500; retrying in 300 ms");
         assert_eq!(failure.silent_servers().into_iter().collect::<Vec<_>>(), ["cache.example.org"]);
         assert_eq!(failure.notes(), ["a.b is called a.c now. It is in host.nix", "Something is old."]);
+    }
+
+    #[test]
+    fn a_bug_is_an_error_like_any_other() {
+        assert_eq!(guarded(|| Ok(5)).unwrap(), 5);
+        assert_eq!(guarded::<()>(|| anyhow::bail!("no")).unwrap_err().to_string(), "no");
+        let problem = Problem::of(&guarded::<()>(|| panic!("index {}", 7)).unwrap_err());
+        assert_eq!((&problem.title[..], &problem.excerpt[..]), ("This should not have happened", "index 7"));
     }
 
     #[test]

@@ -9,6 +9,7 @@ use std::{
 use anyhow::Result;
 
 use super::{
+    explain::Problem,
     generations,
     index::{self, Index},
     live::Live,
@@ -25,6 +26,8 @@ pub struct Preview {
     pub updates: BTreeMap<String, String>,
     pub changes: Changes,
     pub exact: Option<Exact>,
+    /// Why there is nothing to guess from.
+    pub trouble: Option<Problem>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -88,6 +91,7 @@ pub fn exact(
         updates: updates.clone(),
         changes: changes(installed, &worked),
         exact: Some(summary(&worked)),
+        trouble: None,
     })
 }
 

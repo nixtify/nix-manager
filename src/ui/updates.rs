@@ -18,6 +18,7 @@ use super::{
 use crate::engine::{
     check::{self, State},
     commits,
+    explain::Problem,
     lock::Input,
     preview::{Exact, Preview},
     switches::Values,
@@ -704,6 +705,7 @@ fn packages(app: &Rc<App>, content: &gtk::Box) {
     let preview = app.preview.borrow();
     let Some(preview) = &*preview else { return };
     if preview.changes.list.is_empty() {
+        let trouble = preview.trouble.as_ref().map(Problem::text);
         let (title, text) = if preview.exact.is_some() {
             (
                 "No package gets a new version",
@@ -712,7 +714,7 @@ fn packages(app: &Rc<App>, content: &gtk::Box) {
         } else {
             (
                 "The packages are not known yet",
-                "There is no list of packages for these sources to guess from.",
+                trouble.as_deref().unwrap_or("There is no list of packages for these sources to guess from."),
             )
         };
         content.append(&empty("box", title, text));

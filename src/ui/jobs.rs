@@ -3,7 +3,6 @@
 use std::{
     cell::RefCell,
     collections::BTreeMap,
-    panic::{AssertUnwindSafe, catch_unwind},
     rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
@@ -25,7 +24,7 @@ use crate::{
         ahead::Doubt,
         changed::Changed,
         check::Check,
-        explain::{ASK_FOR_HELP, Problem},
+        explain::{ASK_FOR_HELP, Problem, guarded},
         generations,
         history::{self, End, History, Record, Subject, Task},
         index::Index,
@@ -151,10 +150,7 @@ impl App {
         {
             let live = live.clone();
             std::thread::spawn(move || {
-                // A bug in a job must not leave the window waiting forever.
-                let result = catch_unwind(AssertUnwindSafe(|| work(&live, &cancel))).unwrap_or_else(|_| {
-                    Err(anyhow::anyhow!("This should not have happened. Please report it"))
-                });
+                let result = guarded(|| work(&live, &cancel));
                 live.finish(result.is_ok());
                 let _ = sender.send_blocking(result);
             });
@@ -325,9 +321,15 @@ impl App {
                     let _ = history.see(record.number);
                 }
                 let last = missed.into_iter().next().filter(|record| !record.is_failure());
-                (last, failure.map(|record| (history.picture(&record), record)))
+                Ok((last, failure.map(|record| (history.picture(&record), record))))
             },
-            move |(last, failure)| {
+            move |result| {
+                let (last, failure) = match result {
+                    Ok(found) => found,
+                    Err(error) => {
+                        return app.tell(format!("The last job cannot be shown: {error}"), true);
+                    }
+                };
                 if let Some(record) = last {
                     app.tell(record.text, record.is_bad);
                 }
@@ -377,15 +379,15 @@ impl App {
         background(
             move || {
                 let history = History::open();
-                let record = history.read(number)?;
+                let Some(record) = history.read(number) else { return Ok(None) };
                 let live = record.is_failure().then(|| history.picture(&record));
                 if live.is_none() {
                     let _ = history.see(number);
                 }
-                Some((record, live, Prepared::recall().is_some()))
+                Ok(Some((record, live, Prepared::recall().is_some())))
             },
             move |found| {
-                match found {
+                match found.unwrap_or_default() {
                     Some((record, Some(live), _)) => {
                         app.show_again(record, live);
                         app.show_page(Page::Activity);
@@ -430,7 +432,7 @@ impl App {
     fn see(&self, record: Ticket) {
         let hold = self.gtk.hold();
         background(
-            move || record.number().map(|number| History::open().see(number)),
+            move || Ok(record.number().map(|number| History::open().see(number))),
             // Not before it is written down.
             move |_| drop(hold),
         );
@@ -451,14 +453,17 @@ impl App {
         background(
             move || {
                 let (history, person) = (History::open(), Person::here());
-                match record.number().and_then(|number| history.read(number)) {
+                Ok(match record.number().and_then(|number| history.read(number)) {
                     Some(record) => report::write(&history, &record, &person),
                     None => redact::private(&short, &person),
-                }
+                })
             },
-            move |text| {
-                copy_text(&text);
-                app.tell("Copied. Names, addresses and passwords are left out", false);
+            move |text: Result<String>| match text {
+                Ok(text) => {
+                    copy_text(&text);
+                    app.tell("Copied. Names, addresses and passwords are left out", false);
+                }
+                Err(error) => app.tell(format!("The report cannot be written: {error}"), true),
             },
         );
     }
@@ -504,6 +509,8 @@ impl App {
     /// Reads everything that can be read quickly. At the start, it may also look for updates.
     pub(super) fn load(self: &Rc<Self>, may_check: bool) {
         if self.busy.loading.replace(true) {
+            // What is being read now can be from before the change that somebody asks for.
+            self.busy.load_again.set(true);
             return;
         }
         let settings = self.settings.borrow().clone();
@@ -512,11 +519,21 @@ impl App {
         background(
             move || {
                 let left = engine::pick_up();
-                (Data::load(&settings), left.filter(|_| is_start))
+                Ok((Data::load(&settings), left.filter(|_| is_start)))
             },
-            move |(data, left)| {
+            move |result| {
                 app.busy.loading.set(false);
+                let (data, left) = match result {
+                    Ok(found) => found,
+                    Err(error) => {
+                        return app.tell(format!("The state of the system cannot be read: {error}"), true);
+                    }
+                };
                 app.put(data);
+                if app.busy.load_again.take() {
+                    app.load(may_check);
+                    return;
+                }
                 if let Some(left) = left {
                     app.tell(left, true);
                 }
@@ -571,11 +588,27 @@ impl App {
                     let commits = scope.spawn(|| place.as_ref().map_or(Ok(()), pull::fetch));
                     // The lists take the longest, and everything else can be shown without them.
                     let check = Check::run(&origins);
-                    let _ = commits.join();
-                    (check, channels)
+                    let commits = commits.join().unwrap_or(Ok(()));
+                    Ok((check, channels, commits))
                 })
             },
-            move |(check, channels)| {
+            move |result| {
+                let (check, channels, commits) = match result {
+                    Ok(found) => found,
+                    Err(error) => {
+                        app.busy.checking.set(false);
+                        app.tell(format!("Nobody could be asked: {error}"), true);
+                        app.refresh();
+                        return;
+                    }
+                };
+                if let Err(error) = commits {
+                    let title = Problem::of(&error).title;
+                    app.tell(
+                        format!("Whether your configuration has new commits is not known. {title}"),
+                        false,
+                    );
+                }
                 if !check.has_answers() && !check.failed.is_empty() {
                     app.busy.checking.set(false);
                     app.tell("No answer from any source. Is there a connection to the internet?", true);
@@ -593,10 +626,20 @@ impl App {
         let app = Rc::clone(self);
         background(
             move || {
-                channels.iter().map(|channel| Index::update(channel).map(drop)).collect::<Result<Vec<()>>>()
+                // One that does not work does not keep the others from it.
+                let results: Vec<Result<()>> =
+                    channels.iter().map(|channel| Index::update(channel).map(drop)).collect();
+                results.into_iter().collect::<Result<()>>()
             },
             // What is new for the programs depends on these lists.
-            move |_| app.load(false),
+            move |result| {
+                app.slow.borrow_mut().index = None;
+                if let Err(error) = result {
+                    let title = Problem::of(&error).title;
+                    app.tell(format!("The list of packages is an old one. {title}"), false);
+                }
+                app.load(false);
+            },
         );
     }
 
@@ -619,6 +662,11 @@ impl App {
             self.refresh_if(&[Page::Overview, Page::Updates]);
             return;
         }
+        let nothing = |updates: &BTreeMap<String, String>, error: &anyhow::Error| Preview {
+            updates: updates.clone(),
+            trouble: Some(Problem::of(error)),
+            ..Preview::default()
+        };
         let inputs = self.data.borrow().inputs.clone();
         let installed = self.slow.borrow().installed.clone();
         let app = Rc::clone(self);
@@ -630,12 +678,13 @@ impl App {
                     None => Arc::new(preview::installed()?),
                 };
                 let guess = preview::guess(&installed, &inputs, &updates);
-                let nothing = || Preview { updates: updates.clone(), ..Preview::default() };
-                anyhow::Ok((installed, guess.unwrap_or_else(|_| nothing())))
+                let guess = guess.unwrap_or_else(|error| nothing(&updates, &error));
+                Ok((Some(installed), guess))
             },
             move |result| {
-                let Ok((installed, guess)) = result else { return };
-                app.slow.borrow_mut().installed = Some(installed);
+                // Nix can work it out, even if there is nothing to guess from.
+                let (installed, guess) = result.unwrap_or_else(|error| (None, nothing(&wanted, &error)));
+                app.slow.borrow_mut().installed = installed;
                 if app.chosen_updates() != wanted {
                     app.look_ahead();
                     return;
@@ -660,11 +709,8 @@ impl App {
     /// Lets Nix work out the exact list.
     pub(super) fn look_closer(self: &Rc<Self>) {
         let updates = self.chosen_updates();
-        let (Some(place), Some(installed)) =
-            (self.data.borrow().place.clone(), self.slow.borrow().installed.clone())
-        else {
-            return;
-        };
+        let Some(place) = self.data.borrow().place.clone() else { return };
+        let installed = self.slow.borrow().installed.clone();
         let is_known = self.preview.borrow().as_ref().is_some_and(|preview| preview.exact.is_some());
         if is_known || updates.is_empty() || self.is_working() || self.busy.ahead.borrow().is_some() {
             return;
@@ -677,9 +723,10 @@ impl App {
         let guess = self.preview.borrow().clone().unwrap_or_default();
         background(
             move || {
+                let installed = installed.map_or_else(|| preview::installed().map(Arc::new), Ok)?;
                 let mut exact = preview::exact(&place, &installed, &updates, &Live::default(), &cancel)?;
                 exact.add_what_is_here(&guess);
-                anyhow::Ok(exact)
+                Ok(exact)
             },
             move |result| {
                 if stopped.is_cancelled() {
@@ -724,7 +771,7 @@ impl App {
             move || {
                 let (store, usage) = Store::read(&list)?;
                 let _ = place::remember(&place::cache("usage.json"), &usage);
-                anyhow::Ok((Arc::new(store), usage))
+                Ok((Arc::new(store), usage))
             },
             move |result| {
                 app.busy.weighing.set(false);
@@ -1028,26 +1075,16 @@ impl App {
 
     pub(super) fn update_programs(self: &Rc<Self>, names: Vec<String>) {
         let count = names.len();
-        // They were allowed when they were installed, and Nix has forgotten that.
-        let allows_unfree = {
-            let index = self.slow.borrow().index.clone();
-            let data = self.data.borrow();
-            let is_unfree = |name: &String| {
-                let entry = data.programs.iter().find(|one| one.name == *name);
-                entry
-                    .zip(index.as_ref())
-                    .and_then(|(one, index)| index.get(one.short()))
-                    .is_some_and(|one| !one.is_free)
-            };
-            names.iter().any(is_unfree)
-        };
         let task = Task::UpdatePrograms { names: names.clone() };
         self.start(
             Subject::new(format!("Updating {}", words::count(count, "program")), task),
             &profiles::STEPS,
             false,
-            move |live, cancel| profiles::upgrade(&names, allows_unfree, live, cancel),
-            |_, ()| "Your programs are up to date".into(),
+            move |live, cancel| {
+                let updated = profiles::upgrade(&names, live, cancel)?;
+                Ok(profiles::outcome(&names, &updated))
+            },
+            |_, outcome| outcome.into(),
         );
     }
 
