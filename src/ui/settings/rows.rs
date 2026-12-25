@@ -15,12 +15,17 @@ use super::super::{
 };
 use crate::config::Settings;
 
+type Get<T> = Rc<dyn Fn(&Settings) -> T>;
+type Set<T> = Rc<dyn Fn(&mut Settings, T)>;
+/// Brings a row in line with the settings.
+type Update = Box<dyn Fn(&App)>;
+
 /// Where a value is in the settings, and what it is called in the file.
 #[derive(Clone)]
 pub struct Value<T> {
     pub key: &'static str,
-    pub get: Rc<dyn Fn(&Settings) -> T>,
-    pub set: Rc<dyn Fn(&mut Settings, T)>,
+    pub get: Get<T>,
+    pub set: Set<T>,
 }
 
 /// The value with this name. That way the name in the file is always the one of what is changed.
@@ -113,7 +118,7 @@ impl Words {
 /// All rows of the page.
 pub struct Rows {
     app: Rc<App>,
-    updates: RefCell<Vec<Box<dyn Fn(&App)>>>,
+    updates: RefCell<Vec<Update>>,
 }
 
 impl Rows {

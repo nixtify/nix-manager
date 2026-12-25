@@ -51,7 +51,7 @@ impl Page {
     pub fn optional(self) -> Option<&'static str> {
         match self {
             Self::Programs => Some("Search, install and remove programs"),
-            Self::System => Some("Parts of the system, the desktop and the start"),
+            Self::System => Some("Switches, desktop and start"),
             _ => None,
         }
     }
@@ -95,11 +95,11 @@ impl Page {
     }
 
     /// The Overview and the settings never have anything to do, and use the room. In the side panel the bar is also the
-    /// place for the job, but the Overview has a module for that.
-    fn has_bar(self, is_panel: bool) -> bool {
+    /// place for a job, but the Overview has a module for that.
+    fn has_bar(self, has_job: bool) -> bool {
         match self {
             Self::Overview => false,
-            Self::Settings => is_panel,
+            Self::Settings => has_job,
             _ => true,
         }
     }
@@ -324,7 +324,7 @@ impl App {
             _ => living.bar(),
         };
         if let Some(view) = &*self.view.borrow() {
-            view.dock.widget.set_visible(self.page.get().has_bar(is_panel));
+            view.dock.widget.set_visible(self.page.get().has_bar(is_panel && self.is_working()));
             view.dock.show(bar);
         }
     }
