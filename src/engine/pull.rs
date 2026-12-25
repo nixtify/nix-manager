@@ -49,13 +49,13 @@ impl Remote {
         let changed = ask(&["status", "--porcelain"])?.lines().count();
         let format = "--format=%h%x1f%s%x1f%an%x1f%ct";
         let log = ask(&["log", &format!("--max-count={RECENT}"), format]).unwrap_or_default();
-        let recent = log.lines().filter_map(commit).collect();
+        let recent = log.lines().filter_map(Commit::read).collect();
         if branch.is_empty() || ask(&["rev-parse", "--verify", "--quiet", &upstream]).is_none() {
             return Some(Self { branch, changed, recent, ..Self::default() });
         }
         let ahead = ask(&["rev-list", "--count", &format!("{upstream}..HEAD")])?.trim().parse().unwrap_or(0);
         let log = ask(&["log", "--max-count=100", format, &format!("HEAD..{upstream}")])?;
-        Some(Self { branch, ahead, waiting: log.lines().filter_map(commit).collect(), changed, recent })
+        Some(Self { branch, ahead, waiting: log.lines().filter_map(Commit::read).collect(), changed, recent })
     }
 
     pub fn is_split(&self) -> bool {
@@ -63,10 +63,13 @@ impl Remote {
     }
 }
 
-fn commit(line: &str) -> Option<Commit> {
-    let mut parts = line.split('\x1f').map(str::to_string);
-    let (id, title, author) = (parts.next()?, parts.next()?, parts.next()?);
-    Some(Commit { id, title, author, time: parts.next()?.parse().ok()? })
+impl Commit {
+    /// Reads a line in the format `%h%x1f%s%x1f%an%x1f%ct`.
+    pub fn read(line: &str) -> Option<Self> {
+        let mut parts = line.split('\x1f').map(str::to_string);
+        let (id, title, author) = (parts.next()?, parts.next()?, parts.next()?);
+        Some(Self { id, title, author, time: parts.next()?.parse().ok()? })
+    }
 }
 
 /// Asks the server. This only updates what Git knows about it, not the files.
