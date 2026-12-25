@@ -191,7 +191,8 @@ impl Store {
 }
 
 pub const CLEAN_STEPS: [(&str, &str); 2] = [("Look around", "search"), ("Delete", "delete")];
-pub const REMOVE_STEPS: [(&str, &str); 2] = [(super::prepare::PASSWORD, "lock"), ("Remove", "delete")];
+pub const REMOVE: &str = "Remove";
+pub const REMOVE_STEPS: [(&str, &str); 2] = [(super::prepare::PASSWORD, "lock"), (REMOVE, "delete")];
 pub const OPTIMISE_STEPS: [(&str, &str); 1] = [("Link the same files", "link")];
 
 /// Deletes everything that nothing needs. The answer is how many bytes that gave back.
@@ -211,7 +212,7 @@ pub fn collect(expected: u64, live: &Live, cancel: &Cancel) -> Result<u64> {
     let mut reader = Reader::new(live).without_tiles();
     let mut freed = None;
     let shown = live;
-    let outcome = run::follow(command, cancel, |line| {
+    let outcome = run::follow(command, &live.log, cancel, |line| {
         if let Some((_, rest)) = line.split_once("\"msg\":\"deleting '")
             && let Some((path, _)) = rest.split_once('\'')
         {
@@ -273,7 +274,7 @@ pub fn optimise(live: &Live, cancel: &Cancel) -> Result<u64> {
     let mut command = run::nix(&["store", "optimise", "--verbose", "--log-format", "internal-json"]);
     run::clean(&mut command);
     let mut reader = Reader::new(live).without_tiles();
-    let outcome = run::follow(command, cancel, |line| {
+    let outcome = run::follow(command, &live.log, cancel, |line| {
         if let Some((done, all)) = optimised(line) {
             let mut live = live.lock();
             live.fraction = (all > 0).then(|| done as f64 / all as f64);
@@ -314,7 +315,7 @@ pub fn delete(numbers: &[u32], live: &Live, cancel: &Cancel, on_ready: impl Fn()
     let mut arguments = vec!["clean"];
     arguments.extend(numbers.iter().map(String::as_str));
     let ready = || {
-        live.step("Remove", "Removing generations");
+        live.step(REMOVE, "Removing generations");
         on_ready();
     };
     super::root::run(&arguments, live, cancel, ready, || Ok(())).map(drop)

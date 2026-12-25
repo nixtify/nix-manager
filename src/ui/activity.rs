@@ -202,7 +202,7 @@ fn failed(app: &Rc<App>, content: &gtk::Box, finished: &Finished) {
             step.state = StepState::Failed;
         }
         stage.show(&state);
-        (failed, state.steps.get(failed).map_or("", |step| step.name), !state.items.is_empty())
+        (failed, state.steps.get(failed).map(|step| step.name.clone()).unwrap_or_default(), !state.items.is_empty())
     };
     if !has_items {
         stage.without_picture();

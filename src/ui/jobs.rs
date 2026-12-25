@@ -655,7 +655,7 @@ impl App {
             false,
             move |live, _| {
                 live.step("Get", "Getting the new commits");
-                pull::pull(&place)
+                pull::pull(&place, live)
             },
             |app, count| {
                 app.preview.replace(None);
