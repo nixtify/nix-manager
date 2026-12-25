@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     check::now,
+    explain::Problem,
     lock::{Origin, is_revision},
     place,
     pull::Commit,
@@ -63,10 +64,10 @@ impl Way {
     /// The way between two revisions never changes, so one that was found before is as good as a new one.
     pub fn find(origin: &Origin, old: &str, new: &str) -> Result<Self> {
         let Some((owner, repo)) = origin.github() else {
-            bail!("Only sources on GitHub tell what is new");
+            bail!(Problem::new("Only sources on GitHub tell what is new", ""));
         };
         if !is_revision(old) || !is_revision(new) {
-            bail!("It is not known which revision is in use");
+            bail!(Problem::new("It is not known which revision is in use", ""));
         }
         let file = place::cache("commits.json");
         let mut known: BTreeMap<String, Self> = place::recall(&file).unwrap_or_default();
@@ -102,13 +103,12 @@ fn ask(url: &str) -> Result<Answer> {
         let words = error.to_string();
         let is = |code: &str| words.contains(&format!("error: {code}"));
         if is("403") || is("429") {
-            anyhow::anyhow!(
-                "GitHub answers sixty questions in an hour, and these are used up. Try it again later"
-            )
+            Problem::new("GitHub tells no more for now", "Open this again later.")
+                .because("It answers sixty questions in an hour.")
         } else if is("404") {
-            anyhow::anyhow!("GitHub does not show this source to everybody")
+            Problem::new("GitHub does not show this source to everybody", "")
         } else {
-            anyhow::anyhow!("GitHub does not answer right now")
+            Problem::new("GitHub does not answer right now", "Open this again later.")
         }
     })?;
     serde_json::from_str(&text).context("GitHub answered in a way that is not known yet")

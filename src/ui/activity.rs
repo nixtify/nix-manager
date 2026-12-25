@@ -237,7 +237,8 @@ fn failed(app: &Rc<App>, content: &gtk::Box, finished: &Finished) {
     let bar = Bar::new(title, where_it_broke)
         .action(Action::new("", "Close", move || dismiss(&closing, page)).quiet());
     let copying = Rc::clone(app);
-    let copy = Action::new("copy", "Copy", move || copying.copy_report());
+    let copy = Action::new("copy", "Copy", move || copying.copy_report())
+        .hint("Everything about this job. Names, addresses and passwords are left out");
     if *task == Task::Unknown {
         app.dock(bar.action(copy.best()));
         return;

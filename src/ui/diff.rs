@@ -60,6 +60,15 @@ pub fn counts(changes: &Changes, is_table: bool) -> gtk::Box {
     row
 }
 
+/// What somebody has chosen for one list.
+#[derive(Clone, Default)]
+pub struct Choice {
+    /// The only kind of change that is shown.
+    filter: Option<Kind>,
+    sought: String,
+    shows_all: bool,
+}
+
 /// A list that changes while somebody types, without the page around it.
 struct List {
     app: Rc<App>,
@@ -71,20 +80,21 @@ struct List {
 }
 
 impl List {
-    fn sought(&self) -> String {
-        let choices = self.app.choices.borrow();
-        let (title, text) = &choices.sought;
-        if *title == self.title { text.clone() } else { String::new() }
+    fn choice(&self) -> Choice {
+        self.app.choices.borrow().changes.get(&self.title).cloned().unwrap_or_default()
+    }
+
+    fn choose(self: &Rc<Self>, change: impl FnOnce(&mut Choice)) {
+        change(self.app.choices.borrow_mut().changes.entry(self.title.clone()).or_default());
+        self.show();
     }
 
     fn show(self: &Rc<Self>) {
         let Some(place) = self.place.upgrade() else { return };
         clear(&place);
-        let (filter, shows_all) = {
-            let choices = self.app.choices.borrow();
-            (choices.filter.filter(|kind| self.all.iter().any(|one| one.kind == *kind)), choices.shows_all)
-        };
-        let sought = self.sought().trim().to_lowercase();
+        let Choice { filter, sought, shows_all } = self.choice();
+        let filter = filter.filter(|kind| self.all.iter().any(|one| one.kind == *kind));
+        let sought = sought.trim().to_lowercase();
         let is_wanted = |change: &&Change| {
             filter.is_none_or(|kind| change.kind == kind) && change.name.to_lowercase().contains(&sought)
         };
@@ -102,10 +112,9 @@ impl List {
         if hidden > 0 && !shows_all {
             let list = Rc::clone(self);
             let more = button("chevron", &format!("Show {hidden} more"), &["ghost"], move || {
-                list.app.choices.borrow_mut().shows_all = true;
                 let list = Rc::clone(&list);
                 // Later, because the button is a part of what goes away.
-                glib::idle_add_local_once(move || list.show());
+                glib::idle_add_local_once(move || list.choose(|choice| choice.shows_all = true));
             });
             more.set_halign(Align::Center);
             place.append(&more);
@@ -118,7 +127,7 @@ impl List {
     fn filters(self: &Rc<Self>, changes: &Changes) -> gtk::Box {
         let tabs = line(2.0);
         tabs.add_css_class("filters");
-        let filter = self.app.choices.borrow().filter.filter(|kind| changes.count(*kind) > 0);
+        let filter = self.choice().filter.filter(|kind| changes.count(*kind) > 0);
         let mut first: Option<gtk::ToggleButton> = None;
         for kind in [None, Some(Kind::Added), Some(Kind::Removed), Some(Kind::Updated)] {
             let Sign { letter, word, class } =
@@ -136,8 +145,7 @@ impl List {
             let list = Rc::clone(self);
             tab.connect_toggled(move |tab| {
                 if tab.is_active() {
-                    list.app.choices.borrow_mut().filter = kind;
-                    list.show();
+                    list.choose(|choice| choice.filter = kind);
                 }
             });
             first.get_or_insert_with(|| tab.clone());
@@ -149,10 +157,9 @@ impl List {
     fn seek(self: &Rc<Self>) -> gtk::Box {
         let list = Rc::clone(self);
         let seek = Seek::new("Find a package", move |text| {
-            list.app.choices.borrow_mut().sought = (list.title.clone(), text.into());
-            list.show();
+            list.choose(|choice| choice.sought = text.into());
         });
-        seek.set(&self.sought());
+        seek.set(&self.choice().sought);
         seek.widget
     }
 }
@@ -219,7 +226,7 @@ struct Layout {
     has_growth: bool,
 }
 
-/// The changes in one or more columns.
+/// The changes in one or more columns. They are read from left to right, so more of them only come in below.
 pub fn table(list: &[&Change], columns: usize) -> gtk::Box {
     // Wide enough for nearly all of them. A few long ones would take the room of every name.
     let usual = |version: fn(&Change) -> &str| {
@@ -236,10 +243,10 @@ pub fn table(list: &[&Change], columns: usize) -> gtk::Box {
     };
     let whole = sides(24.0);
     let count = if list.len() < 6 { 1 } else { columns };
-    for part in list.chunks(list.len().div_ceil(count).max(1)) {
+    for start in 0..count {
         let side = column(2.0);
         side.set_valign(Align::Start);
-        for change in part {
+        for change in list.iter().skip(start).step_by(count) {
             side.append(&row(change, &layout));
         }
         whole.append(&side);

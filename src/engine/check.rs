@@ -130,6 +130,11 @@ impl Check {
         self.newest.keys().any(|key| !self.failed.contains_key(key))
     }
 
+    /// Whether this source did not answer the last time, although something can be known from before.
+    pub fn is_silent(&self, origin: &Origin) -> bool {
+        origin.remote().is_some_and(|(url, branch)| self.failed.contains_key(&key(&url, branch)))
+    }
+
     pub fn state(&self, origin: &Origin, revision: &str) -> State {
         let Some((url, branch)) = origin.remote() else { return State::Fixed };
         let key = key(&url, branch);

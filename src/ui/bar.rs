@@ -1,14 +1,21 @@
 //! The bar below the pages. It has the same height everywhere and stays the same widget, while each page says with a
 //! `Bar` what stands in it.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::{Rc, Weak},
+    time::Duration,
+};
 
-use gtk::{Align, prelude::*};
+use gtk::{Align, glib, prelude::*};
 
 use super::{
-    style,
+    App, style,
     widgets::{clear, column, icon, label, leave, line, px, set_class, set_text},
 };
+
+/// How long a button says what it has done.
+const ANSWER: Duration = Duration::from_millis(1400);
 
 /// What stands in the bar: on the left what it is about, on the right what can be done.
 #[derive(Clone, Default)]
@@ -126,21 +133,27 @@ struct Button {
     symbol: gtk::Box,
     text: gtk::Label,
     shows: RefCell<Action>,
+    is_short: Cell<bool>,
+    /// The end of what it says about itself right now.
+    answer: RefCell<Option<glib::SourceId>>,
 }
 
 impl Button {
-    fn new() -> Rc<Self> {
+    /// Remembers in `pressed` which button was used last.
+    fn new(pressed: &Rc<RefCell<Weak<Self>>>) -> Rc<Self> {
         let (content, symbol, text) = (line(8.0), line(0.0), gtk::Label::new(None));
         content.set_halign(Align::Center);
         content.append(&symbol);
         content.append(&text);
         let widget = gtk::Button::builder().child(&content).valign(Align::Center).build();
         let shows = RefCell::new(Action::new("", "", || {}));
-        let button = Rc::new(Self { widget, symbol, text, shows });
-        let pressed = Rc::downgrade(&button);
+        let (is_short, answer) = (Cell::default(), RefCell::default());
+        let button = Rc::new(Self { widget, symbol, text, shows, is_short, answer });
+        let (own, pressed) = (Rc::downgrade(&button), Rc::clone(pressed));
         button.widget.connect_clicked(move |_| {
+            pressed.replace(Weak::clone(&own));
             // Taken out first, because an action may lead to another bar.
-            let run = pressed.upgrade().map(|button| Rc::clone(&button.shows.borrow().run));
+            let run = own.upgrade().map(|button| Rc::clone(&button.shows.borrow().run));
             if let Some(run) = run {
                 run();
             }
@@ -150,6 +163,9 @@ impl Button {
 
     fn show(&self, action: &Action) {
         let before = self.shows.replace(action.clone());
+        if before.text != action.text {
+            self.end_answer();
+        }
         if before.symbol != action.symbol {
             clear(&self.symbol);
             self.symbol.append(&icon(action.symbol));
@@ -163,10 +179,38 @@ impl Button {
     }
 
     fn set_short(&self, is_short: bool) {
+        self.is_short.set(is_short);
+        if self.answer.borrow().is_some() {
+            return;
+        }
         let shows = self.shows.borrow();
         set_text(&self.text, if is_short { &shows.short } else { &shows.text });
         self.symbol.set_visible(!shows.symbol.is_empty() && !is_short);
         set_class(&self.widget, "tight", is_short);
+    }
+
+    /// Says something in place of its own words for a moment. It keeps its width, so nothing beside it moves.
+    fn answer(self: &Rc<Self>, text: &str) {
+        self.end_answer();
+        self.widget.set_size_request(self.widget.width(), -1);
+        self.symbol.set_visible(false);
+        set_text(&self.text, text);
+        let button = Rc::downgrade(self);
+        let end = glib::timeout_add_local_once(ANSWER, move || {
+            if let Some(button) = button.upgrade() {
+                button.answer.take();
+                button.widget.set_size_request(-1, -1);
+                button.set_short(button.is_short.get());
+            }
+        });
+        self.answer.replace(Some(end));
+    }
+
+    fn end_answer(&self) {
+        if let Some(end) = self.answer.take() {
+            end.remove();
+            self.widget.set_size_request(-1, -1);
+        }
     }
 }
 
@@ -183,6 +227,8 @@ pub struct Dock {
     place: gtk::Box,
     /// The last one of a page comes first, so that the best stays the same button.
     buttons: RefCell<Vec<Rc<Button>>>,
+    /// The one that was used last.
+    pressed: Rc<RefCell<Weak<Button>>>,
     shows: RefCell<Bar>,
 }
 
@@ -207,8 +253,19 @@ impl Dock {
             gtk::ProgressBar::builder().css_classes(["edge"]).valign(Align::Start).visible(false).build();
         let widget = gtk::Overlay::builder().child(&row).build();
         widget.add_overlay(&part);
-        let (buttons, shows) = (RefCell::default(), RefCell::default());
-        Self { widget, row, front, part, title, detail, between, place, buttons, shows }
+        Self {
+            widget,
+            row,
+            front,
+            part,
+            title,
+            detail,
+            between,
+            place,
+            buttons: RefCell::default(),
+            pressed: Rc::default(),
+            shows: RefCell::default(),
+        }
     }
 
     /// Changes only what is different.
@@ -236,7 +293,7 @@ impl Dock {
         }
         let mut buttons = self.buttons.borrow_mut();
         while buttons.len() < bar.actions.len() {
-            let button = Button::new();
+            let button = Button::new(&self.pressed);
             self.place.prepend(&button.widget);
             buttons.push(button);
         }
@@ -271,6 +328,17 @@ impl Dock {
         let width = self.row.width();
         if width > 0 && others + words.min(px(style::WORDS)) > width {
             buttons().for_each(|button| button.set_short(true));
+        }
+    }
+}
+
+impl App {
+    /// Says that something has worked on the button that somebody has just used for it, such as "Copied".
+    pub(super) fn answer(&self, text: &str) {
+        if let Some(view) = &*self.view.borrow()
+            && let Some(button) = view.dock.pressed.borrow().upgrade()
+        {
+            button.answer(text);
         }
     }
 }
