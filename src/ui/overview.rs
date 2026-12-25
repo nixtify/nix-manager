@@ -930,7 +930,7 @@ fn shortcuts(app: &Rc<App>, first: Need) -> gtk::Widget {
     let grid = if is_console() { Mosaic::new(&KEYS, 4.0) } else { Mosaic::new(&BAR, 8.0) };
     let has_place = app.data.borrow().place.is_some();
     let is_free = !app.is_working() && !app.busy.checking.get();
-    let number = |page: Page| Page::ALL.iter().position(|one| *one == page).unwrap_or_default() + 1;
+    let number = |page: Page| app.pages_here().position(|one| one == page).unwrap_or_default() + 1;
     let add = |letter: char, symbol: &str, name: &str, keys: &str, action: fn(&Rc<App>)| {
         let inside = line(10.0);
         inside.append(&icon(symbol));

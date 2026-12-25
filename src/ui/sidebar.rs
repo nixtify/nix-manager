@@ -48,7 +48,7 @@ impl Sidebar {
 
         let spot = Rc::new(Spot::new(app));
         let mut buttons: Vec<(Page, gtk::ToggleButton)> = Vec::new();
-        for page in Page::ALL {
+        for page in app.pages_here() {
             if page == Page::Activity {
                 widget.append(&gtk::Box::builder().vexpand(true).build());
                 spot.widget.set_group(buttons.first().map(|(_, first)| first));
@@ -73,7 +73,7 @@ impl Sidebar {
         widget.add_css_class("strip");
         widget.set_widget_name("sidebar");
         let mut buttons: Vec<(Page, gtk::ToggleButton)> = Vec::new();
-        for page in Page::ALL {
+        for page in app.pages_here() {
             if page == Page::Activity {
                 widget.append(&gtk::Box::builder().hexpand(true).build());
                 continue;

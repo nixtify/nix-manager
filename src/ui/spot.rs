@@ -19,7 +19,10 @@ use super::{
     widgets::{Slot, icon, label, line, set_class, set_text},
     words,
 };
-use crate::{config::WindowMode, engine::history::Task};
+use crate::{
+    config::WindowMode,
+    engine::{dots::Order, history::Task},
+};
 
 /// How long it says that a job is done.
 const LINGERS: Duration = Duration::from_secs(8);
@@ -58,6 +61,9 @@ impl Name {
             Task::AddProgram { .. } => ("download", "Installing", "Installed", "Install failed"),
             Task::RestorePrograms { .. } => ("restore", "Restoring", "Restored", "Restore failed"),
             Task::SetSplash { .. } => ("monitor", "Changing", "Changed", "Change failed"),
+            Task::Dots(Order::Sync(_)) => ("link", "Syncing", "Synced", "Sync failed"),
+            Task::Dots(_) => ("link", "Changing", "Changed", "Change failed"),
+            Task::SignIn => ("link", "Signing in", "Signed in", "Sign in failed"),
             Task::Unknown => ("flake", "Working", "Done", "Job failed"),
         };
         Self { symbol, running, done, failed }

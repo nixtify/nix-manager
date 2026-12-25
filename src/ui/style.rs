@@ -23,6 +23,12 @@ pub const ROW: f32 = 26.0;
 pub const INSIDE: (f32, f32) = (16.0, 12.0);
 /// A pane that scrolls keeps at least this much for it.
 pub const LEAST: f32 = 96.0;
+/// How strong the colors are behind lines that came and lines that went.
+pub const TINTS: (f32, f32) = (0.1, 0.14);
+/// The sign in front of a line of a file.
+pub const SIGN: f32 = 16.0;
+/// Between two files in one text.
+pub const BESIDE: f32 = 12.0;
 /// Where more is hidden, this much fades out.
 pub const SOFT: f32 = 22.0;
 
@@ -61,6 +67,7 @@ window.tool.plain {{ background: {surface}; }}
 .dock button.tight {{ padding: 0 {space_m}; }}
 .dock button.primary.tight {{ min-width: 0; padding: 0 {card}; }}
 .dock button.icon {{ min-width: {control}; min-height: {control}; padding: 0; }}
+.dock button.bare {{ min-width: {control_l}; padding: 0; }}
 progressbar.edge > trough, progressbar.edge > trough > progress {{ min-height: {thin}; border-radius: 0; }}
 .message {{
   background: {highest}; border: 1px solid {outline}; border-radius: {r_lg}; padding: {space_s} {card};
@@ -111,7 +118,8 @@ pane .content {{ padding-bottom: {space_m}; }}
 shelf {{ outline: none; }}
 shelf > * {{ outline: 2px solid transparent; outline-offset: -2px; border-radius: {r_md}; }}
 shelf:focus-visible > .chosen {{ outline-color: {secondary}; }}
-shelf.choosing > :hover {{ background: {low}; }}
+shelf.choosing > :hover:not(.part) {{ background: {low}; }}
+shelf > .part {{ font-size: {caption}; color: {variant}; }}
 /* The edge is a shadow, so that it takes no room from the text. */
 shelf.choosing > .chosen {{ background: {container}; box-shadow: inset {edge} 0 0 0 {on_surface}; }}
 .tabs button {{ background: transparent; border-color: transparent; color: {variant}; min-height: {row}; }}
@@ -312,6 +320,12 @@ button.shortcut {{ background: {container}; border-color: transparent; }}
 .keys {{ font-family: monospace; font-size: {caption}; opacity: 0.6; }}
 .head.wrong > .section {{ color: {error}; }}
 .card.wrong {{ color: {error}; border-color: {error}; background: {error_tint}; }}
+/* Dots */
+.folder {{ padding: 0 {space_s}; min-height: {control}; }}
+.folder.faint {{ color: {variant}; }}
+.offer {{ padding: 0 0 {space_m}; margin-bottom: {space_s}; border-bottom: 1px solid {outline}; }}
+.questions {{ padding: 0 0 {space_m}; margin-bottom: {space_s}; border-bottom: 1px solid {outline}; }}
+.paper, .paper text {{ background: transparent; }}
 verses {{ color: {on_surface}; }}
 
 .card button.open, button.open {{ background: transparent; border-color: transparent; padding: 0; font-weight: 400; outline-offset: {space_xs}; }}
@@ -346,8 +360,8 @@ scrolledwindow undershoot, scrolledwindow overshoot {{ background: none; }}
         hover = p.hover,
         on_hover = p.on_hover,
         frame = p.outline.mix(p.on_surface_variant, 0.25),
-        error_tint = p.error.alpha(0.14),
-        good_tint = p.tertiary.alpha(0.1),
+        error_tint = p.error.alpha(TINTS.1),
+        good_tint = p.tertiary.alpha(TINTS.0),
         body = px(BODY),
         mini = px(11.0),
         caption = px(13.0),

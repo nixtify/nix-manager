@@ -1,0 +1,223 @@
+//! What has changed in files, as one text with colors. It can be selected and copied, and goes on in the next line where
+//! it is too long.
+
+use std::{cell::RefCell, path::Path};
+
+use gtk::{glib::translate::IntoGlib, pango, prelude::*};
+
+use super::{
+    super::{look, style, widgets::px, words},
+    footer::source,
+    known::{Sheet, Way},
+};
+use crate::engine::dots::{Kind, Piece, Side};
+
+/// Lines of one file. What comes after them is only counted.
+const MOST_LINES: usize = 200;
+/// Letters in one line. Some programs write everything into a single one, and GTK would need seconds for that.
+const MOST_LETTERS: usize = 400;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ink {
+    /// The name of a file, at the start of what has changed in it.
+    Name,
+    Note,
+    Same,
+    Added,
+    Removed,
+}
+
+impl Ink {
+    const ALL: [Self; 5] = [Self::Name, Self::Note, Self::Same, Self::Added, Self::Removed];
+
+    fn tag(self) -> &'static str {
+        match self {
+            Self::Name => "name",
+            Self::Note => "note",
+            Self::Same => "same",
+            Self::Added => "added",
+            Self::Removed => "removed",
+        }
+    }
+}
+
+type Text = Vec<(Ink, String)>;
+
+pub struct Paper {
+    pub view: gtk::TextView,
+    shows: RefCell<Text>,
+}
+
+impl Paper {
+    pub fn new() -> Self {
+        let view = gtk::TextView::builder()
+            .editable(false)
+            .cursor_visible(false)
+            .wrap_mode(gtk::WrapMode::WordChar)
+            .css_classes(["paper", "mono"])
+            .build();
+        view.update_property(&[gtk::accessible::Property::Label("What has changed")]);
+        let paper = Self { view, shows: RefCell::default() };
+        let table = paper.view.buffer().tag_table();
+        Ink::ALL.map(|ink| table.add(&gtk::TextTag::new(Some(ink.tag()))));
+        paper.dye();
+        paper
+    }
+
+    /// Takes the colors of the theme, which text has to be told.
+    pub fn dye(&self) {
+        let table = self.view.buffer().tag_table();
+        let palette = &look().palette;
+        for ink in Ink::ALL {
+            let Some(tag) = table.lookup(ink.tag()) else { continue };
+            let color = match ink {
+                Ink::Name => palette.on_surface,
+                Ink::Note | Ink::Same => palette.on_surface_variant,
+                Ink::Added => palette.tertiary,
+                Ink::Removed => palette.error,
+            };
+            tag.set_foreground_rgba(Some(&color.rgba(1.0)));
+            match ink {
+                Ink::Name => {
+                    tag.set_weight(pango::Weight::Semibold.into_glib());
+                    tag.set_pixels_above_lines(px(style::BESIDE));
+                    tag.set_pixels_below_lines(px(style::BESIDE / 2.0));
+                }
+                Ink::Added => tag.set_paragraph_background_rgba(Some(&color.rgba(style::TINTS.0))),
+                Ink::Removed => tag.set_paragraph_background_rgba(Some(&color.rgba(style::TINTS.1))),
+                Ink::Note | Ink::Same => {}
+            }
+            if matches!(ink, Ink::Added | Ink::Removed | Ink::Same) {
+                // A line that goes on begins below its text and not below its sign.
+                tag.set_indent(-px(style::SIGN));
+            }
+        }
+    }
+
+    /// Writes only what is different, so that the position and what is selected stay.
+    pub fn show(&self, sheets: &[Sheet], rest: usize) {
+        let text = write(sheets, rest);
+        if *self.shows.borrow() == text {
+            return;
+        }
+        let buffer = self.view.buffer();
+        buffer.set_text("");
+        let mut end = buffer.end_iter();
+        for (ink, words) in &text {
+            buffer.insert_with_tags_by_name(&mut end, words, &[ink.tag()]);
+        }
+        self.shows.replace(text);
+    }
+}
+
+fn write(sheets: &[Sheet], rest: usize) -> Text {
+    let mut text = Text::new();
+    for sheet in sheets {
+        text.push((Ink::Name, inside(&sheet.change.path)));
+        text.push((Ink::Note, format!("  {}\n", about(sheet))));
+        write_lines(&mut text, sheet);
+    }
+    if rest > 0 {
+        text.push((Ink::Name, format!("and {} more\n", words::count(rest, "file"))));
+    }
+    // Without the last end of a line, there is no empty one below the text.
+    if let Some((_, last)) = text.last_mut() {
+        last.pop();
+    }
+    text
+}
+
+/// A path without the folder that it is about.
+fn inside(path: &Path) -> String {
+    let inside: std::path::PathBuf = path.iter().skip(1).collect();
+    if inside.as_os_str().is_empty() { path } else { &*inside }.display().to_string()
+}
+
+/// What happened with a file, where, when and how much of it.
+fn about(sheet: &Sheet) -> String {
+    let change = &sheet.change;
+    let place = match sheet.way {
+        Way::Here => "here".to_string(),
+        Way::There => match source(std::slice::from_ref(change)).strip_prefix("from ") {
+            Some("others") | None => "on another computer".into(),
+            Some(name) => format!("on {name}"),
+        },
+        Way::Back => String::new(),
+    };
+    let what = match (sheet.way, change.kind()) {
+        (Way::Back, Kind::Added) => "comes back",
+        (Way::Back, Kind::Changed) => "changes back",
+        (Way::Back, Kind::Removed) => "goes away",
+        (_, Kind::Added) => "new",
+        (_, Kind::Changed) => "changed",
+        (_, Kind::Removed) => "deleted",
+    };
+    let mut parts = vec![format!("{what} {place}").trim_end().to_string()];
+    if let Some(time) = change.time.filter(|_| sheet.way != Way::Back) {
+        parts.push(words::ago(time));
+    }
+    let (before, after) = change.sizes;
+    parts.push(match (change.lines, change.kind()) {
+        (Some((came, went)), _) => signs(came, went),
+        (None, Kind::Added) => words::size(after),
+        (None, Kind::Removed) => words::size(before),
+        (None, Kind::Changed) => format!("{} before, {} now", words::size(before), words::size(after)),
+    });
+    if change.is_too_large {
+        parts.push("too large to be sent".into());
+    }
+    parts.retain(|part| !part.is_empty());
+    parts.join(", ")
+}
+
+/// "+3 −1"
+fn signs(came: usize, went: usize) -> String {
+    let part = |sign: &str, count: usize| (count > 0).then(|| format!("{sign}{count}"));
+    part("+", came).into_iter().chain(part("−", went)).collect::<Vec<_>>().join(" ")
+}
+
+fn write_lines(text: &mut Text, sheet: &Sheet) {
+    let pieces: &[Piece] = sheet.pieces.as_deref().unwrap_or_default();
+    let mut left = MOST_LINES;
+    for piece in pieces {
+        if left == 0 {
+            break;
+        }
+        let start = piece.starts.1.max(piece.starts.0);
+        if start > 1 {
+            text.push((Ink::Note, format!("  line {start}\n")));
+        }
+        for (side, line) in piece.lines.iter().take(left) {
+            let (ink, sign) = match side {
+                Side::Both => (Ink::Same, ' '),
+                Side::Added => (Ink::Added, '+'),
+                Side::Removed => (Ink::Removed, '−'),
+            };
+            text.push((ink, format!("{sign} {}\n", short(line))));
+        }
+        left = left.saturating_sub(piece.lines.len());
+    }
+    let hidden = hidden(sheet, pieces);
+    if hidden > 0 {
+        text.push((Ink::Note, format!("  and {} more\n", words::count(hidden, "line"))));
+    }
+}
+
+/// How many lines there are after those that are shown. The engine stops reading at some point as well, but knows how
+/// many lines have changed.
+fn hidden(sheet: &Sheet, pieces: &[Piece]) -> usize {
+    let lines = || pieces.iter().flat_map(|piece| &piece.lines);
+    let known = lines().count().saturating_sub(MOST_LINES);
+    let shown = lines().take(MOST_LINES).filter(|(side, _)| *side != Side::Both).count();
+    let changed = sheet.change.lines.map_or(0, |(came, went)| came + went);
+    known.max(changed.saturating_sub(shown))
+}
+
+/// A line that fits, with spaces that are as wide everywhere.
+fn short(line: &str) -> String {
+    let mut short: String = line.chars().take(MOST_LETTERS).collect();
+    if short.len() < line.len() {
+        short.push('…');
+    }
+    short.replace('\t', "    ")
+}

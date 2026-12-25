@@ -34,9 +34,9 @@ impl App {
                 gdk::Key::b if control => app.build_again(),
                 gdk::Key::o if control => app.open_configuration(),
                 _ if control => {
-                    let page = number.and_then(|number| Page::ALL.get(number.checked_sub(1)?));
+                    let page = number.and_then(|number| app.pages_here().nth(number.checked_sub(1)?));
                     match page.filter(|page| !page.is_last()) {
-                        Some(page) => app.go(*page),
+                        Some(page) => app.go(page),
                         None => return glib::Propagation::Proceed,
                     }
                 }

@@ -252,6 +252,7 @@ impl App {
                 },
             ])
             .build();
+        self.find_dots();
         let is_panel = form == WindowMode::Panel;
         let sidebar = if is_panel { Sidebar::strip(self) } else { Sidebar::list(self, form) };
         // The pages are written right away, and should fit without being written twice.

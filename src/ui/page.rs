@@ -9,8 +9,8 @@ use std::{
 use gtk::prelude::*;
 
 use super::{
-    App, activity, bar::Bar, filled::Filled, generations, overview, programs, settings, spot, storage,
-    system, updates::Updates,
+    App, activity, bar::Bar, dots::DotsPage, filled::Filled, generations, overview, programs, settings, spot,
+    storage, system, updates::Updates,
 };
 use crate::config::WindowMode;
 
@@ -24,6 +24,8 @@ pub enum Page {
     Generations,
     Storage,
     Programs,
+    /// Only on a computer with `dots`.
+    Dots,
     System,
     /// The job. Its button is the place for the job in the sidebar.
     Activity,
@@ -31,12 +33,13 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Overview,
         Self::Updates,
         Self::Generations,
         Self::Storage,
         Self::Programs,
+        Self::Dots,
         Self::System,
         Self::Activity,
         Self::Settings,
@@ -58,6 +61,7 @@ impl Page {
             Self::Generations => "Generations",
             Self::Storage => "Storage",
             Self::Programs => "Programs",
+            Self::Dots => "Dots",
             Self::System => "System",
             Self::Settings => "Settings",
             Self::Activity => "Activity",
@@ -71,6 +75,7 @@ impl Page {
             Self::Generations => "layers",
             Self::Storage => "drive",
             Self::Programs => "box",
+            Self::Dots => "link",
             Self::System => "switches",
             Self::Settings => "settings",
             Self::Activity => "flake",
@@ -86,6 +91,7 @@ impl Page {
     fn build(self, app: &Rc<App>) -> Rc<dyn Living> {
         let fill = match self {
             Self::Updates => return Rc::new(Updates::new(app)),
+            Self::Dots => return Rc::new(DotsPage::new(app)),
             Self::Overview => overview::fill,
             Self::Generations => generations::fill,
             Self::Storage => storage::fill,
@@ -245,8 +251,15 @@ impl App {
         self.view.borrow().as_ref().map(|view| Rc::clone(&view.pages))
     }
 
+    /// The pages that make sense on this computer.
+    pub(super) fn pages_here(&self) -> impl Iterator<Item = Page> {
+        let has_dots = self.dots.borrow().place.is_some();
+        Page::ALL.into_iter().filter(move |page| has_dots || *page != Page::Dots)
+    }
+
     /// Shows a page.
     pub(super) fn go(self: &Rc<Self>, page: Page) {
+        let page = self.pages_here().find(|one| *one == page).unwrap_or(Page::Overview);
         self.page.set(page);
         let Some(pages) = self.pages() else { return };
         let living = pages.get(self, page);
@@ -299,7 +312,13 @@ impl App {
         let Some(living) = self.pages().and_then(|pages| pages.find(self.page.get())) else { return };
         let is_panel = self.view.borrow().as_ref().is_some_and(|view| view.form == WindowMode::Panel);
         let bar = match &*self.job.borrow() {
-            Some(job) if is_panel && self.page.get() != Page::Activity => spot::in_bar(self, job),
+            Some(job)
+                if is_panel
+                    && self.page.get() != Page::Activity
+                    && !(job.is_in_place() && self.page.get() == Page::Dots) =>
+            {
+                spot::in_bar(self, job)
+            }
             _ => living.bar(),
         };
         if let Some(view) = &*self.view.borrow() {
