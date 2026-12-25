@@ -25,8 +25,9 @@ use super::{
     choice_changed,
 };
 use crate::engine::{
-    check::State,
+    check::{self, State},
     commits,
+    explain::Problem,
     lock::Input,
     pull::{Commit, Remote},
     switches::Values,
@@ -42,7 +43,7 @@ const OWN_COMMITS: usize = 5;
 pub enum Way {
     Asking,
     Known(commits::Way),
-    Gone(String),
+    Gone(Problem),
 }
 
 /// Sources that stand together, in this order.
@@ -460,7 +461,7 @@ fn ask(app: &Rc<App>, input: &Input, newest: &str) {
         move |result| {
             let way = match result {
                 Ok(way) => Way::Known(way),
-                Err(error) => Way::Gone(error.to_string()),
+                Err(error) => Way::Gone(Problem::of(&error)),
             };
             app.ways.borrow_mut().insert(key, way);
             app.changed_on(&[Page::Updates], What::DATA);
@@ -527,9 +528,9 @@ fn story(shown: &Details) -> String {
         (State::New(_), Some(Way::Known(way))) => {
             format!("{} since yours", words::count(way.count, "commit"))
         }
-        (State::New(_), Some(Way::Gone(text))) => text.clone(),
+        (State::New(_), Some(Way::Gone(problem))) => said(problem),
         (State::New(_), _) => "Asking GitHub what is new".into(),
-        (State::Failed(error), _) => error.clone(),
+        (State::Failed(answer), _) => said(&check::reason(&shown.input.name, answer)),
         (State::Current, _) if shown.input.modified > 0 => {
             format!("Nothing is newer. This revision is from {}", words::date(shown.input.modified))
         }
@@ -537,6 +538,10 @@ fn story(shown: &Details) -> String {
         (State::Fixed, _) => "The configuration names one revision, so there is nothing to look for".into(),
         (State::Unknown, _) => "Nobody has asked for something newer yet".into(),
     }
+}
+
+fn said(problem: &Problem) -> String {
+    format!("{}. {}", problem.title, problem.text())
 }
 
 /// From now on, or not any more. Only this program knows about it, the configuration stays as it is.
@@ -687,7 +692,8 @@ mod tests {
         assert_eq!(Group::of(&failed), Group::Silent);
         assert_eq!(Group::of(&State::Unknown), Group::Unasked);
         assert!(sign(&failed).2.contains("did not answer"));
-        let shown = Details { input: Input::default(), state: failed, way: None, is_working: false };
-        assert_eq!(story(&shown), "No route");
+        let input = Input { name: "stylix".into(), ..Input::default() };
+        let shown = Details { input, state: failed, way: None, is_working: false };
+        assert!(story(&shown).starts_with("stylix did not answer. No route."), "{}", story(&shown));
     }
 }

@@ -6,6 +6,7 @@ use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 
 use super::{
+    changed::Changed,
     explain::Problem,
     live::Live,
     nixlog::{self, Reader},
@@ -49,13 +50,13 @@ impl Remote {
         let changed = ask(&["status", "--porcelain"])?.lines().count();
         let format = "--format=%h%x1f%s%x1f%an%x1f%ct";
         let log = ask(&["log", &format!("--max-count={RECENT}"), format]).unwrap_or_default();
-        let recent = log.lines().filter_map(commit).collect();
+        let recent = log.lines().filter_map(Commit::read).collect();
         if branch.is_empty() || ask(&["rev-parse", "--verify", "--quiet", &upstream]).is_none() {
             return Some(Self { branch, changed, recent, ..Self::default() });
         }
         let ahead = ask(&["rev-list", "--count", &format!("{upstream}..HEAD")])?.trim().parse().unwrap_or(0);
         let log = ask(&["log", "--max-count=100", format, &format!("HEAD..{upstream}")])?;
-        Some(Self { branch, ahead, waiting: log.lines().filter_map(commit).collect(), changed, recent })
+        Some(Self { branch, ahead, waiting: log.lines().filter_map(Commit::read).collect(), changed, recent })
     }
 
     pub fn is_split(&self) -> bool {
@@ -63,10 +64,13 @@ impl Remote {
     }
 }
 
-fn commit(line: &str) -> Option<Commit> {
-    let mut parts = line.split('\x1f').map(str::to_string);
-    let (id, title, author) = (parts.next()?, parts.next()?, parts.next()?);
-    Some(Commit { id, title, author, time: parts.next()?.parse().ok()? })
+impl Commit {
+    /// Reads a line in the format `%h%x1f%s%x1f%an%x1f%ct`.
+    pub fn read(line: &str) -> Option<Self> {
+        let mut parts = line.split('\x1f').map(str::to_string);
+        let (id, title, author) = (parts.next()?, parts.next()?, parts.next()?);
+        Some(Self { id, title, author, time: parts.next()?.parse().ok()? })
+    }
 }
 
 /// Asks the server. This only updates what Git knows about it, not the files.
@@ -87,8 +91,10 @@ pub fn pull(place: &Place, live: &Live) -> Result<usize> {
     if remote.is_split() {
         return Err(Problem::new(
             "Both sides have new commits",
-            format!("Bring them together in {} first. Nothing was changed.", crate::paths::display(folder)),
+            format!("Bring them together in {} first.", crate::paths::display(folder)),
         )
+        .because("Some are only here and some only on the server.")
+        .after_change()
         .into());
     }
     if remote.waiting.is_empty() {
@@ -108,11 +114,15 @@ pub fn pull(place: &Place, live: &Live) -> Result<usize> {
     if let Some(text) = &local {
         crate::util::write_atomic(&lock, text, 0o644)?;
     }
+    if merged.is_ok() {
+        live.has_changed(Changed::Configuration);
+    }
     place.check_conflicts()?;
-    merged.map_err(|error| Problem {
-        title: "The new commits do not fit".into(),
-        advice: "Your files are as they were before.".into(),
-        excerpt: error.to_string(),
+    merged.map_err(|error| {
+        Problem::new("The new commits do not fit", "Put your own changes into a commit, or take them back.")
+            .because("They change files that are changed here as well.")
+            .showing(error.to_string())
+            .after_change()
     })?;
     if local.is_some() {
         // The files are new already, so stopping here would leave them without what belongs to them.

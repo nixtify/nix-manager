@@ -254,12 +254,10 @@ fn tell_git(place: &Place, file: &Path) -> Result<()> {
     command.arg(file);
     run::read(command).map(drop).map_err(|error| {
         let title = format!("Git does not take {}", paths::display(file));
-        Problem {
-            title,
-            advice: "Nix would not see it, so it was not made.".into(),
-            excerpt: error.to_string(),
-        }
-        .into()
+        Problem::new(title, "Look at the state of the folder with “git status”, then try again.")
+            .because("Nix would not see it, so it was not made.")
+            .showing(error.to_string())
+            .into()
     })
 }
 

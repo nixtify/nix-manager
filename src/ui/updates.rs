@@ -19,7 +19,7 @@ use super::{
     widgets::{button, column, empty},
     words,
 };
-use crate::engine::{check::State, nixlog::duration, preview::Preview, switches::Values};
+use crate::engine::{nixlog::duration, preview::Preview, switches::Values};
 use cost::Cost;
 pub use packages::Choice;
 use packages::Packages;
@@ -58,21 +58,18 @@ impl Updates {
     }
 
     fn show_head(&self) {
-        let (data, busy) = (self.app.data.borrow(), &self.app.busy);
-        let failed = data.watched().filter(|input| matches!(data.state(input), State::Failed(_))).count();
-        let asked = match () {
-            () if !data.is_loaded => Asked::Loading,
-            () if busy.silent.get() => Asked::Nobody,
-            () if data.check.time == 0 && busy.checking.get() => Asked::Loading,
-            () if data.check.time == 0 => Asked::Never,
-            () => Asked::Answered { failed },
+        let (data, is_checking) = (self.app.data.borrow(), self.app.busy.checking.get());
+        let title = match data.check.time {
+            _ if !data.is_loaded => "Updates".into(),
+            0 if is_checking => "Updates".into(),
+            _ => data.about_sources(),
         };
         let checked = match data.check.time {
             0 => String::new(),
             time => format!("Checked {}", words::ago(time)),
         };
-        self.head.show(&title(data.news().len(), &asked), &checked);
-        self.head.set_busy(busy.checking.get());
+        self.head.show(&title, &checked);
+        self.head.set_busy(is_checking);
     }
 }
 
@@ -131,30 +128,6 @@ impl Living for Updates {
             bar.action(build).action(review.best())
         } else {
             bar.action(if chosen.is_empty() { build } else { build.best() })
-        }
-    }
-}
-
-/// How the last question to the sources went.
-enum Asked {
-    Loading,
-    Never,
-    /// Most likely there is no network.
-    Nobody,
-    Answered {
-        failed: usize,
-    },
-}
-
-fn title(news: usize, asked: &Asked) -> String {
-    match (news, asked) {
-        (1.., _) => words::count(news, "update"),
-        (_, Asked::Loading) => "Updates".into(),
-        (_, Asked::Never) => "Not checked yet".into(),
-        (_, Asked::Nobody) => "No source has answered".into(),
-        (_, Asked::Answered { failed: 0 }) => "Everything is up to date".into(),
-        (_, Asked::Answered { failed }) => {
-            format!("{} did not answer", words::count(*failed, "source"))
         }
     }
 }
@@ -243,17 +216,6 @@ mod tests {
         preview::Exact,
         store::{Change, Changes, Kind},
     };
-
-    #[test]
-    fn nothing_is_up_to_date_without_an_answer() {
-        let answered = |failed| Asked::Answered { failed };
-        assert_eq!(title(7, &answered(1)), "7 updates");
-        assert_eq!(title(1, &Asked::Nobody), "1 update");
-        assert_eq!(title(0, &answered(0)), "Everything is up to date");
-        assert_eq!(title(0, &answered(1)), "1 source did not answer");
-        assert_eq!(title(0, &Asked::Nobody), "No source has answered");
-        assert_eq!(title(0, &Asked::Never), "Not checked yet");
-    }
 
     #[test]
     fn the_bar_says_what_is_known() {

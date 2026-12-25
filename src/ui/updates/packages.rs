@@ -131,9 +131,12 @@ enum Reason {
     Working(Option<u64>),
     /// The same, but only after the job that runs now.
     Later,
-    /// Only Nix can say more, if somebody wants that.
-    Unknown,
+    /// Only Nix can say more, if somebody wants that. With the reason why nobody else can.
+    Unknown(String),
     NothingChanges,
+    /// The file with the sources cannot be read.
+    NoSources(Problem),
+    /// The chosen update would not work.
     Broken(Problem),
     /// Nothing to update, and nothing known about the last time.
     Quiet,
@@ -260,9 +263,10 @@ impl Packages {
             Reason::NotFound(sought) => {
                 quiet("Nothing found", &format!("No package here is called “{sought}”."))
             }
+            Reason::NoSources(problem) => empty("alert", &problem.title, &problem.text()).upcast(),
             Reason::Broken(problem) => {
                 let title = format!("This update would not work: {}", problem.title);
-                let whole = empty("alert", &title, &problem.advice);
+                let whole = empty("alert", &title, &problem.text());
                 if !problem.excerpt.is_empty() {
                     let lines = paragraph(&problem.excerpt, &["excerpt"]);
                     lines.set_lines(EXCERPT);
@@ -290,10 +294,7 @@ impl Packages {
                 }
                 self.with_button(&whole, Act::Stop)
             }
-            Reason::Unknown => {
-                let text = "Only Nix can tell which packages this changes.";
-                self.with_button(&empty("box", "Not worked out", text), Act::Look)
-            }
+            Reason::Unknown(why) => self.with_button(&empty("box", "Not worked out", why), Act::Look),
         }
     }
 
@@ -312,6 +313,9 @@ fn content(app: &Rc<App>) -> Result<Content, Reason> {
     let data = app.data.borrow();
     if !data.is_loaded {
         return Err(Reason::Waiting("Reading your system"));
+    }
+    if let Some(problem) = &data.lock_problem {
+        return Err(Reason::NoSources(problem.clone()));
     }
     if data.news().is_empty() {
         return latest(app).ok_or(Reason::Quiet);
@@ -334,7 +338,11 @@ fn content(app: &Rc<App>) -> Result<Content, Reason> {
         Outlook::Working => Reason::Working(data.exact_took),
         Outlook::Later => Reason::Later,
         Outlook::Exact => Reason::NothingChanges,
-        _ => Reason::Unknown,
+        _ => {
+            let preview = app.preview.borrow();
+            let why = preview.as_ref().and_then(|preview| preview.trouble.as_ref()).map(Problem::text);
+            Reason::Unknown(why.unwrap_or_else(|| "Only Nix can tell which packages this changes.".into()))
+        }
     })
 }
 

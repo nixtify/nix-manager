@@ -1,9 +1,10 @@
 //! Starts other programs. Arguments are always a list, never a line for a shell.
 
 use std::{
+    fmt,
     io::{BufRead, BufReader, Read, Write},
-    os::unix::process::CommandExt,
-    process::{Child, Command, Stdio},
+    os::unix::process::{CommandExt, ExitStatusExt},
+    process::{Child, Command, Output, Stdio},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -42,38 +43,49 @@ pub fn clean(command: &mut Command) {
         .stdin(Stdio::null());
 }
 
-/// Runs a short command and returns what it prints. If it fails, the error is what it had to say about that.
-pub fn read(mut command: Command) -> Result<String> {
-    let name = command.get_program().to_string_lossy().into_owned();
-    let output = command.output().with_context(|| format!("Cannot start {name}"))?;
-    if !output.status.success() {
-        bail!("{}", last_words(&String::from_utf8_lossy(&output.stderr), &name));
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-}
-
-/// Like `read`, with something to read for the program as well.
-pub fn read_with(mut command: Command, input: &str) -> Result<String> {
+/// Runs a short command to its end, with something to read for it.
+pub fn output(mut command: Command, input: &[u8]) -> Result<Output> {
+    let failed = format!("Cannot start {}", command.get_program().to_string_lossy());
     if input.is_empty() {
-        return read(command);
+        return command.output().context(failed);
     }
-    let name = command.get_program().to_string_lossy().into_owned();
     command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = command.spawn().with_context(|| format!("Cannot start {name}"))?;
+    let mut child = command.spawn().context(failed)?;
     let mut pipe = child.stdin.take();
     let output = thread::scope(|scope| {
         // On a thread of its own, because both sides would wait for each other with a lot of text.
-        scope.spawn(move || pipe.as_mut().map(|pipe| pipe.write_all(input.as_bytes())));
+        scope.spawn(move || pipe.as_mut().map(|pipe| pipe.write_all(input)));
         child.wait_with_output()
-    })?;
+    });
+    Ok(output?)
+}
+
+/// Runs a short command and returns what it prints. If it fails, the error is what it had to say about that.
+pub fn read(command: Command) -> Result<String> {
+    read_with(command, "")
+}
+
+/// Like `read`, with something to read for the program as well.
+pub fn read_with(command: Command, input: &str) -> Result<String> {
+    let name = command.get_program().to_string_lossy().into_owned();
+    text(&output(command, input.as_bytes())?, &name)
+}
+
+fn text(output: &Output, name: &str) -> Result<String> {
     if !output.status.success() {
-        bail!("{}", last_words(&String::from_utf8_lossy(&output.stderr), &name));
+        return Err(Said::new(&String::from_utf8_lossy(&output.stderr), name).into());
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 /// Like `read`, but gives up after a while. For everything that talks to the network.
-pub fn read_within(mut command: Command, limit: Duration) -> Result<String> {
+pub fn read_within(command: Command, limit: Duration) -> Result<String> {
+    let name = command.get_program().to_string_lossy().into_owned();
+    text(&output_within(command, limit)?, &name)
+}
+
+/// Like `output`, but gives up after a while.
+pub fn output_within(mut command: Command, limit: Duration) -> Result<Output> {
     let name = command.get_program().to_string_lossy().into_owned();
     let mut child = command
         .stdout(Stdio::piped())
@@ -87,7 +99,7 @@ pub fn read_within(mut command: Command, limit: Duration) -> Result<String> {
             if let Some(mut pipe) = pipe {
                 let _ = pipe.read_to_end(&mut bytes);
             }
-            String::from_utf8_lossy(&bytes).into_owned()
+            bytes
         })
     };
     let out = collect(child.stdout.take().map(|pipe| Box::new(pipe) as _));
@@ -104,16 +116,15 @@ pub fn read_within(mut command: Command, limit: Duration) -> Result<String> {
         }
         thread::sleep(Duration::from_millis(15));
     };
-    let (out, err) = (out.join().unwrap_or_default(), err.join().unwrap_or_default());
-    if !status.success() {
-        bail!("{}", last_words(&err, &name));
-    }
-    Ok(out)
+    let (stdout, stderr) = (out.join().unwrap_or_default(), err.join().unwrap_or_default());
+    Ok(Output { status, stdout, stderr })
 }
 
 /// What a long command left behind.
 pub struct Outcome {
+    /// Nothing if it did not end by itself. Then there is the signal that ended it.
     pub code: Option<i32>,
+    pub signal: Option<i32>,
     pub stdout: String,
 }
 
@@ -188,11 +199,14 @@ pub fn follow(
     let stdout = printed.join().unwrap_or_default();
     stdout.lines().for_each(|text| log.line(text));
     cancel.check()?;
-    let code = status?.code();
-    if code != Some(0) {
-        log.line(&code.map_or("(it was killed)".into(), |code| format!("(it ended with {code})")));
+    let status = status?;
+    let (code, signal) = (status.code(), status.signal());
+    match (code, signal) {
+        (Some(0), _) => {}
+        (Some(code), _) => log.line(&format!("(it ended with {code})")),
+        (None, signal) => log.line(&format!("(it was ended by signal {})", signal.unwrap_or_default())),
     }
-    Ok(Outcome { code, stdout })
+    Ok(Outcome { code, signal, stdout })
 }
 
 fn signal(child: &Child, number: i32) {
@@ -207,17 +221,38 @@ fn send(pid: i32, number: i32) {
     }
 }
 
-/// The line that says what went wrong, which is usually one of the last ones.
-fn last_words(text: &str, name: &str) -> String {
-    let lines: Vec<&str> = text.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
-    lines
-        .iter()
-        .rev()
-        .find(|line| line.starts_with("error:") || line.starts_with("fatal:"))
-        .or(lines.last())
-        .map(|line| line.trim_start_matches("error:").trim_start_matches("fatal:").trim().to_string())
-        .filter(|line| !line.is_empty())
-        .unwrap_or_else(|| format!("{name} did not work"))
+/// What a short command said before it failed.
+#[derive(Debug)]
+pub struct Said {
+    /// The line that says what went wrong, which is usually one of the last ones.
+    line: String,
+    /// All of it. Git often has the reason of its last line in the one before.
+    pub all: String,
+}
+
+impl Said {
+    fn new(text: &str, name: &str) -> Self {
+        let lines: Vec<&str> = text.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
+        let is_error = |line: &&&str| line.starts_with("error:") || line.starts_with("fatal:");
+        let line = lines.iter().rev().find(is_error).or(lines.last()).copied().unwrap_or_default();
+        let line = line.trim_start_matches("error:").trim_start_matches("fatal:").trim();
+        let line = if line.is_empty() { format!("{name} did not work") } else { line.to_string() };
+        Self { all: if lines.is_empty() { line.clone() } else { lines.join("\n") }, line }
+    }
+}
+
+impl fmt::Display for Said {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str(&self.line)
+    }
+}
+
+impl std::error::Error for Said {}
+
+/// Everything that an error knows, for those who look for its reason.
+pub fn said(error: &anyhow::Error) -> String {
+    let all = error.chain().find_map(|cause| cause.downcast_ref::<Said>()).map(|said| said.all.clone());
+    all.map_or_else(|| format!("{error:#}"), |all| format!("{error:#}\n{all}"))
 }
 
 #[cfg(test)]

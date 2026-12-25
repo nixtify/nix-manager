@@ -97,8 +97,8 @@ impl App {
         }
         let inputs = self.data.borrow().inputs.clone();
         let installed = self.slow.borrow().installed.clone();
-        let nothing = Preview { updates: updates.clone(), ..Preview::default() };
         let app = Rc::clone(self);
+        let wanted = updates.clone();
         background(
             move || {
                 let installed = match installed {
@@ -106,24 +106,24 @@ impl App {
                     None => Arc::new(preview::installed()?),
                 };
                 let guess = preview::guess(&installed, &inputs, &updates);
-                anyhow::Ok((installed, guess.ok()))
+                Ok((installed, guess))
             },
             move |result| {
-                if app.chosen_updates() != nothing.updates {
+                let guess = result.and_then(|(installed, guess)| {
+                    app.slow.borrow_mut().installed = Some(installed);
+                    guess
+                });
+                if app.chosen_updates() != wanted {
                     // Whoever chose something else has asked for that as well.
                     return;
                 }
-                match result {
-                    Ok((installed, guess)) => {
-                        app.slow.borrow_mut().installed = Some(installed);
-                        app.show_preview(guess.unwrap_or(nothing));
-                        app.look_closer_if_needed();
-                    }
-                    Err(error) => {
-                        app.show_preview(nothing);
-                        app.busy.ahead.replace(Ahead::Failed(Problem::of(&error)));
-                    }
-                }
+                // Nix can work it out, even if there is nothing to guess from.
+                app.show_preview(guess.unwrap_or_else(|error| Preview {
+                    updates: wanted,
+                    trouble: Some(Problem::of(&error)),
+                    ..Preview::default()
+                }));
+                app.look_closer_if_needed();
                 app.preview_changed();
             },
         );
@@ -173,7 +173,7 @@ impl App {
         let place = self.data.borrow().place.clone();
         let installed = self.slow.borrow().installed.clone();
         let guess = self.fitting_preview().map(|preview| preview.clone());
-        let (Some(place), Some(installed), Some(guess)) = (place, installed, guess) else { return };
+        let (Some(place), Some(guess)) = (place, guess) else { return };
         if guess.exact.is_some() || self.is_working() {
             return;
         }
@@ -184,10 +184,11 @@ impl App {
             move || {
                 std::thread::sleep(pause);
                 cancel.check()?;
+                let installed = installed.map_or_else(|| preview::installed().map(Arc::new), Ok)?;
                 let mut exact =
                     preview::exact(&place, &installed, &guess.updates, &Live::default(), &cancel)?;
                 exact.add_what_is_here(&guess);
-                anyhow::Ok(exact)
+                Ok(exact)
             },
             move |result| {
                 // Something else is chosen, or somebody has stopped it.

@@ -1,41 +1,81 @@
 //! Everything that the program knows about NixOS. Nothing in here knows about windows.
 
+use std::sync::OnceLock;
+
+pub mod ahead;
+pub mod battery;
+mod blame;
+pub mod changed;
 pub mod check;
+pub mod clients;
 pub mod commits;
 #[allow(dead_code, reason = "The page for it comes next")]
 pub mod details;
+#[allow(dead_code, unused_imports, reason = "The page for it comes next")]
+pub mod dots;
 pub mod edit;
+#[allow(dead_code, reason = "The page for it comes next")]
+pub mod ending;
 pub mod explain;
 pub mod facts;
 pub mod generations;
 pub mod gpu;
+pub mod groups;
 pub mod history;
 pub mod index;
+pub mod kernel;
+pub mod known;
 pub mod listfile;
 #[allow(dead_code, unused_imports, reason = "The page for it comes next")]
 pub mod lists;
 pub mod live;
 pub mod lock;
+#[allow(dead_code, reason = "The page for it comes next")]
+pub mod login;
+pub mod memory;
 mod modules;
 pub mod nixlog;
+pub mod nvml;
+pub mod origin;
+#[allow(dead_code, reason = "The page for it comes next")]
+pub mod performance;
 pub mod place;
 pub mod prepare;
 pub mod preview;
+pub mod processes;
+pub mod processor;
 pub mod profiles;
+pub mod program;
 pub mod pull;
+mod reasons;
 pub mod recorder;
 pub mod redact;
 pub mod report;
 pub mod root;
+mod rules;
 pub mod run;
+mod silence;
 pub mod splash;
 pub mod status;
 pub mod storage;
 pub mod store;
 pub mod switches;
+pub mod traffic;
 pub mod vitals;
 #[allow(dead_code, reason = "The page for it comes next")]
 pub mod weight;
+
+/// Puts in order what was in the middle of something when the program or the computer stopped. That happens once and
+/// before a job can begin, and everybody who asks waits for it. The answer is what could not be put in order.
+pub fn pick_up() -> Option<&'static str> {
+    static LEFT: OnceLock<Option<String>> = OnceLock::new();
+    let left = LEFT.get_or_init(|| {
+        let result = prepare::clean_up();
+        history::History::open().settle();
+        result.err().map(|error| format!("Files of the configuration could not be put back: {error:#}"))
+    });
+    left.as_deref()
+}
 
 /// Runs against a real Nix. Set `NIX_MANAGER_DEMO` to the folder of a configuration whose host is `demo`, and run
 /// `cargo test -- --ignored`.
@@ -93,7 +133,7 @@ mod real {
         let (live, cancel) = (live::Live::new(&prepare::STEPS), Cancel::default());
         let order = prepare::Order { place: place.clone(), updates: updates.clone(), ..Default::default() };
         let start = Instant::now();
-        let prepared = prepare::prepare(&order, &live, &cancel).unwrap();
+        let prepared = prepare::prepare(&order, &|_| true, &live, &cancel).unwrap();
         for step in &live.lock().steps {
             eprintln!("{} {:?} {:?}", step.name, step.state, step.time());
         }
@@ -109,6 +149,37 @@ mod real {
         eprintln!("exact {:?} {:?} {}", start.elapsed(), exact.exact, exact.changes.list.len());
         prepared.discard().unwrap();
         assert!(prepare::Prepared::recall().is_none());
+    }
+
+    #[test]
+    #[ignore = "needs Nix and a configuration with a switch for virtualisation"]
+    fn a_system_that_waits() {
+        let place = place();
+        let virtualisation = |value| switches::Values::from([("virtualisation".to_string(), value)]);
+        let prepare = |switches| {
+            let mut order = prepare::Order { place: place.clone(), switches, ..Default::default() };
+            if let Some(waiting) = prepare::Prepared::recall() {
+                order.include(&waiting);
+            }
+            prepare::prepare(&order, &|_| true, &live::Live::new(&prepare::STEPS), &Cancel::default())
+        };
+        let read = || switches::read(&place).unwrap()["virtualisation"].clone();
+        let before = read();
+        let switches::Value::Switch(is_on) = before else { panic!("{before:?}") };
+        let changed = switches::Value::Switch(!is_on);
+        let waiting = prepare(virtualisation(changed.clone())).unwrap();
+        assert_eq!(read(), changed);
+
+        // A new one that does not work leaves it alone.
+        prepare(switches::Values::from([("nothing".into(), changed.clone())])).unwrap_err();
+        assert_eq!((prepare::Prepared::recall().as_ref(), read()), (Some(&waiting), changed.clone()));
+        assert!(waiting.is_current());
+
+        // One that works takes its place, with what it had changed.
+        let next = prepare(switches::Values::new()).unwrap();
+        assert_eq!((&next.switches, read()), (&virtualisation(changed.clone()), changed));
+        next.discard().unwrap();
+        assert_eq!((prepare::Prepared::recall(), read()), (None, before));
     }
 
     #[test]

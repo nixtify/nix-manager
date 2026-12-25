@@ -1,5 +1,6 @@
 --!nonstrict
--- The number of updates. A click opens the side panel, a right click opens it on the page Updates.
+-- The number of updates, and "!" if a job did not work. A click opens the side panel, a right click opens it on the page
+-- Updates.
 
 local MOST_NAMES = 5
 local LOGO_SIZE = 16
@@ -26,8 +27,15 @@ local function rows()
   local function add(key: string, value: string)
     table.insert(list, { key = noctalia.tr("bar." .. key), value = value })
   end
-  if status.updates == 0 then
-    add("updates", noctalia.tr("bar.none"))
+  -- An older nix-manager does not tell this.
+  if status.failed ~= nil then
+    add("failed", status.failed.title)
+  end
+  local silent = status.silent or {}
+  if status.problem ~= nil then
+    add("updates", status.problem)
+  elseif status.updates == 0 then
+    add("updates", noctalia.tr(#silent > 0 and "bar.unknown" or "bar.none"))
   end
   -- One row for each name, because a tooltip cuts long rows.
   for index, name in ipairs(status.sources) do
@@ -39,6 +47,9 @@ local function rows()
       table.insert(list, { key = "", value = noctalia.trp("bar.more", #status.sources - MOST_NAMES) })
       break
     end
+  end
+  if #silent > 0 then
+    add("silent", #silent == 1 and silent[1] or tostring(#silent))
   end
   if status.updates > 0 and status.packages ~= nil then
     add("packages", tostring(status.packages))
@@ -65,7 +76,7 @@ local function half(letter: string, color: string?)
 end
 
 -- Without a color, the logo has the one that icons and text have in this bar.
-local function draw(isLit: boolean, text: string?)
+local function draw(isLit: boolean, text: string?, hasFailed: boolean?)
   local logo = font == nil and ui.glyph({ name = "package", color = isLit and "primary" or nil })
     or ui.row({ gap = 0, align = "center" }, {
       half("a", isLit and "primary" or nil),
@@ -74,6 +85,9 @@ local function draw(isLit: boolean, text: string?)
   local parts = { logo }
   if text ~= nil then
     table.insert(parts, ui.label({ text = text }))
+  end
+  if hasFailed then
+    table.insert(parts, ui.label({ text = "!", color = "error" }))
   end
   local isVertical = barWidget.isVertical()
   barWidget.render((isVertical and ui.column or ui.row)({ gap = isVertical and 2 or 6, align = "center" }, parts))
@@ -86,8 +100,9 @@ local function render()
     barWidget.setVisible(true)
     return
   end
-  local needsYou = status.updates > 0 or status.waiting or status.restart
-  draw(needsYou, status.updates > 0 and tostring(status.updates) or nil)
+  local hasFailed = status.failed ~= nil
+  local needsYou = status.updates > 0 or status.waiting or status.restart or hasFailed
+  draw(needsYou, status.updates > 0 and tostring(status.updates) or nil, hasFailed)
   barWidget.setTooltip(rows())
   barWidget.setVisible(needsYou or noctalia.getConfig("hide_when_current") ~= true)
 end

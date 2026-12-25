@@ -10,8 +10,12 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
 - `src/engine/`: everything about Nix, without GTK.
   - `place.rs`, `lock.rs`, `check.rs`, `commits.rs`, `pull.rs`: the configuration, its sources, and
     what is new.
-  - `prepare.rs`: update and build. `nixlog.rs` reads what Nix says about it into `live.rs`, `explain.rs` turns errors
-    into something that people understand.
+  - `prepare.rs`: update and build. `ahead.rs` looks for what would go wrong before that. `nixlog.rs` reads what Nix says
+    about it into `live.rs`, with `silence.rs` for what a job waits for.
+  - `explain.rs` turns errors into a `Problem` that people understand. `reasons.rs` has the texts as rules, `rules.rs`
+    finds the one that fits, `known.rs` gives names to what Nix names by its path, `blame.rs` says which source brought
+    it. `failures.txt` has real failures and what comes out of each.
+  - `changed.rs`: what a job has changed, by comparing before and after.
   - `store.rs`: the graph of the store, and the difference between two systems. `preview.rs` guesses the difference
     before anything is downloaded, with the list of packages from `index.rs`.
   - `generations.rs`, `storage.rs`, `profiles.rs`, `switches.rs`, `splash.rs`: one page each.
@@ -22,6 +26,12 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
     back, also after a crash.
   - `details.rs`: what there is to know about one package, and what to know before it goes into a list. `modules.rs` finds
     the module of NixOS for it, `weight.rs` asks Nix what it would download.
+  - `dots/`: folders of `~/.config` that the command `dots` keeps in the repository of the configuration. `mod.rs` has the
+    state and the orders. `git.rs` is the only one that knows Git, `folders.rs` says where each folder stands and
+    `caution.rs` why it is better left out, `changes.rs` and `lines.rs` what is different, `sync.rs` brings both sides
+    together, `moves.rs` takes folders in and out, `versions.rs` takes back earlier ones, `copies.rs` keeps what is
+    replaced, `trouble.rs` explains what Git says.
+  - `login.rs`: whether the server of a repository lets somebody in, and signing in to GitHub.
   - `status.rs`: what `nix-manager status` and `check` print for bars and scripts.
   - `facts.rs` says what computer this is and what is wrong with it, `vitals.rs` how busy it is right now, `gpu.rs`
     the same for the graphics card. A card that sleeps is never woken up.
@@ -50,11 +60,19 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
 - Text is drawn without hinting (`whole_letters`). Without that, GTK cuts letters off at the top.
 - Slow work runs through `App::start` or `background`, never in the thread of the window. One job at a time.
 - The first answer has to be there in a moment. Show what is cached or guessed, say so, and make it exact later.
-- No terminal, no log. Progress is a drawing with words, an error is a title, a reason and advice.
-- `flake.lock` changes only after a build that worked. Nothing is ever committed or pushed.
+- No terminal and no log while a job runs. Progress is a drawing with words. An error is a title, a reason and one advice,
+  and behind it are the last lines and a report to copy.
+- "Nothing was changed" is only said by `changed.rs`, never by a text of an error. If it is not certain, say that.
+- What was found before a job is a question (`Ask`). A check that does not work finds nothing and stops nobody.
+- No answer is not "up to date". Say who did not answer, and keep what was known.
+- No error is lost: `background` gives a `Result`, also after a panic, and whoever calls it says what went wrong.
+- `flake.lock` changes only after a build that worked. Nothing is ever committed or pushed, except for the dots after
+  somebody has asked for it.
 - Two things in the configuration are written: `features.nix`, one value at a time and only values that the catalog of
   nxctl knows, and the lists of programs that the running system names, one line at a time. No other `.nix` file is.
   Everything that is written goes through `Edit`. A new list is made known with `git add`, never with `-N`.
+- The repository of the dots also has other things in it: what lies outside of `config/` is never touched, and never sent
+  without a yes. No commit is ever rewritten, and what is replaced goes into the copies.
 - The helper trusts nothing it is given, and does as little as possible. Think twice before you add a command.
 - Things put into a `FlowBox` go through `insert`, or the keyboard gets stuck on them.
 - What can be done with a page stands in the bar below it (`App::dock`), the best action last. Titled cards go through
@@ -72,6 +90,12 @@ says what the script has to print. Everything else is real: "Clean up" deletes a
 
 `NIX_MANAGER_FILM=/some/folder` saves the first pictures of the window in debug builds, and a report that shows what
 flickers. Look at it after every change to an animation.
+
+## When Nix says something new
+
+Add what it said to `src/engine/failures.txt`, short and without private names, and a rule to `reasons.rs`. Then write
+the answers with `NIX_MANAGER_BLESS=1 cargo test`, and read every line that has changed. To try whole logs:
+`NIX_MANAGER_LOGS=/some/folder cargo test -- --ignored logs --nocapture`.
 
 ## Commands
 

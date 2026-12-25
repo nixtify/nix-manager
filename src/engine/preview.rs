@@ -10,6 +10,7 @@ use std::{
 use anyhow::Result;
 
 use super::{
+    explain::Problem,
     generations,
     index::{self, Index},
     live::Live,
@@ -31,6 +32,8 @@ pub struct Preview {
     pub updates: BTreeMap<String, String>,
     pub changes: Changes,
     pub exact: Option<Exact>,
+    /// Why there is nothing to guess from.
+    pub trouble: Option<Problem>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -101,6 +104,7 @@ pub fn exact(
         updates: updates.clone(),
         changes: changes(installed, &worked),
         exact: Some(summary(&worked)),
+        trouble: None,
     })
 }
 
@@ -120,7 +124,7 @@ fn summary(worked: &Worked) -> Exact {
 }
 
 /// Names of real packages. Most of what is built are settings, with names that only look as if they had a version.
-fn built_here(recipes: &[String]) -> Vec<String> {
+pub(super) fn built_here(recipes: &[String]) -> Vec<String> {
     let names = recipes.iter().filter_map(|path| {
         let path = path.trim_end_matches(".drv");
         let (name, version) = store::split_name(path);
