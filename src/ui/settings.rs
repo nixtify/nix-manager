@@ -330,7 +330,8 @@ fn jobs_section(app: &Rc<App>) -> gtk::Box {
     let page = column(0.0);
     let section = Section::new(&page, "Jobs");
     let list = &[("Tidy", Detail::Tidy), ("Detailed", Detail::Detailed)];
-    let detail = options(app, list, app.settings.borrow().ui.jobs, |settings, value| settings.ui.jobs = value);
+    let detail =
+        options(app, list, app.settings.borrow().ui.jobs, |settings, value| settings.ui.jobs = value);
     let words = "Detailed adds sizes, what is done, and more about the network";
     section.add(&setting("While a job runs", words, &detail));
     page

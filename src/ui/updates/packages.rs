@@ -6,17 +6,17 @@ use std::{
     rc::Rc,
 };
 
-use gtk::{Align, pango::EllipsizeMode, prelude::*};
+use gtk::{Align, prelude::*};
 
 use super::super::{
     App,
-    diff::{newer, sign},
+    diff::{Line, usual},
     generations::{self, Difference},
     list::{List, Row},
     page::{Page, What},
     pane::Pane,
     seek::Seek,
-    widgets::{Wrap, button, column, empty, label, line, paragraph, px, set_class, set_text, spinner},
+    widgets::{Wrap, button, column, empty, label, line, paragraph, set_class, spinner},
 };
 use crate::engine::{
     explain::Problem,
@@ -25,8 +25,6 @@ use crate::engine::{
 
 /// How wide a row has to be at 100%, before there are two of them side by side.
 const WIDTH: f32 = 340.0;
-/// Letters of a version that have room in a column. Longer ones lose their middle.
-const VERSION: (usize, usize) = (8, 14);
 
 /// What somebody looks for among the packages. It stays while the window is closed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -166,9 +164,9 @@ impl Packages {
             typing.changed_on(&[Page::Updates], What::CHOICE);
         });
         pane.add_row(&seek.widget);
-        let widths = Rc::new(Cell::new((VERSION.0, VERSION.0)));
+        let widths = Rc::new(Cell::new(widths(&[])));
         let own = Rc::clone(&widths);
-        let list = List::new(WIDTH, 2, move || Package::new(&own));
+        let list = List::new(WIDTH, 2, move || Package(Line::new(&own)));
         pane.set_content(&list.widget);
         Self {
             pane,
@@ -327,46 +325,12 @@ fn latest(app: &Rc<App>) -> Option<Content> {
     }
 }
 
-/// Wide enough for nearly all versions. A few long ones would take the room of every name.
 fn widths(list: &[Change]) -> (usize, usize) {
-    let usual = |version: fn(&Change) -> &str| {
-        let mut lengths: Vec<usize> =
-            list.iter().map(|change| version(change).chars().count()).filter(|length| *length > 0).collect();
-        lengths.sort_unstable();
-        lengths.get(lengths.len() * 9 / 10).copied().unwrap_or(0).clamp(VERSION.0, VERSION.1)
-    };
-    (usual(|change| &change.before), usual(|change| &change.after))
+    (usual(list.iter().map(|change| &*change.before)), usual(list.iter().map(|change| &*change.after)))
 }
 
-/// The row of a package: a sign, its name, and the old and the new version.
-struct Package {
-    widget: gtk::Box,
-    sign: gtk::Label,
-    name: gtk::Label,
-    before: gtk::Label,
-    after: gtk::Label,
-    widths: Rc<Cell<(usize, usize)>>,
-}
-
-impl Package {
-    fn new(widths: &Rc<Cell<(usize, usize)>>) -> Self {
-        let widget = gtk::Box::builder()
-            .spacing(px(10.0))
-            .css_classes(["diff"])
-            .accessible_role(gtk::AccessibleRole::ListItem)
-            .build();
-        let (sign, name) = (label("", &["mono", "sign"]), label("", &[]));
-        name.set_hexpand(true);
-        let arrow = label("→", &["mono", "quiet"]);
-        let [before, after] = [["mono", "quiet"], ["mono", "after"]].map(|classes| label("", &classes));
-        after.set_ellipsize(EllipsizeMode::Middle);
-        before.set_ellipsize(EllipsizeMode::Middle);
-        for part in [&sign, &name, &before, &arrow, &after] {
-            widget.append(part);
-        }
-        Self { widget, sign, name, before, after, widths: Rc::clone(widths) }
-    }
-}
+/// The row of a package.
+struct Package(Line);
 
 impl Row for Package {
     type Of = Change;
@@ -376,32 +340,14 @@ impl Row for Package {
     }
 
     fn widget(&self) -> gtk::Widget {
-        self.widget.clone().upcast()
+        self.0.widget.clone().upcast()
     }
 
     fn show(&self, change: &Change) {
-        for kind in [Kind::Added, Kind::Removed, Kind::Updated, Kind::Rebuilt] {
-            set_class(&self.widget, sign(kind).class, kind == change.kind);
-        }
-        let sign = sign(change.kind);
-        set_text(&self.sign, sign.letter);
-        self.sign.set_tooltip_text(Some(sign.word));
-        set_text(&self.name, &change.name);
-        set_class(&self.name, "dim", !change.is_chosen);
-        self.name.set_tooltip_text((!change.is_chosen).then_some("A part of other packages"));
-        set_text(&self.before, &change.before);
-        if change.after.is_empty() {
-            set_text(&self.after, "gone");
-        } else {
-            self.after.set_markup(&newer(&change.before, &change.after));
-        }
-        let (old, new) = self.widths.get();
-        for (text, version, width) in [(&self.before, &change.before, old), (&self.after, &change.after, new)]
-        {
-            text.set_width_chars(width as i32);
-            text.set_max_width_chars(width as i32);
-            text.set_tooltip_text((version.chars().count() > width).then_some(version));
-        }
+        let after = if change.kind == Kind::Removed { "gone" } else { &change.after };
+        self.0.show(Some(change.kind), &change.name, &change.before, after);
+        set_class(&self.0.name, "dim", !change.is_chosen);
+        self.0.name.set_tooltip_text((!change.is_chosen).then_some("A part of other packages"));
     }
 }
 

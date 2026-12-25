@@ -16,7 +16,7 @@ use crate::engine::{course::Course, live::State};
 
 /// Width of a column with the space behind it, and that space.
 const STEP: (f32, f32) = (8.0, 3.0);
-const TALL: f32 = 40.0;
+const TALL: f32 = 36.0;
 /// How strong a column is that has arrived, and the newest one.
 const PAST: f32 = 0.45;
 const NOW: f32 = 0.95;
@@ -38,8 +38,7 @@ impl Network {
         let pane = Pane::new("Network");
         let now = label("", &["mono", "quiet"]);
         pane.set_aside(&now);
-        let area =
-            gtk::DrawingArea::builder().hexpand(true).vexpand(true).content_height(px(TALL)).build();
+        let area = gtk::DrawingArea::builder().hexpand(true).vexpand(true).content_height(px(TALL)).build();
         let shown: Rc<RefCell<(Course, u64)>> = Rc::default();
         let drawn = Rc::clone(&shown);
         area.set_draw_func(move |_, context, width, height| {
@@ -47,6 +46,7 @@ impl Network {
             draw(context, f64::from(width), f64::from(height), course, *whole);
         });
         let foot = line(12.0);
+        foot.set_margin_top(px(6.0));
         let (average, fastest) = (fixed(18, &["mono", "quiet"]), fixed(18, &["mono", "quiet"]));
         fastest.set_xalign(1.0);
         for part in [&average, &fastest] {
@@ -72,9 +72,11 @@ impl Network {
         self.foot.set_opacity(f64::from(u8::from(is_detailed || self.pointer.contains_pointer())));
         let speed = state.speed();
         set_text(&self.now, &speed.map_or("Quiet".into(), words::rate));
-        self.average.set_text(state.average().map(|speed| format!("average {}", words::rate(speed))).as_deref());
+        self.average
+            .set_text(state.average().map(|speed| format!("average {}", words::rate(speed))).as_deref());
         let fastest = state.course.fastest();
-        self.fastest.set_text((fastest > 0.0).then(|| format!("fastest {}", words::rate(fastest))).as_deref());
+        self.fastest
+            .set_text((fastest > 0.0).then(|| format!("fastest {}", words::rate(fastest))).as_deref());
         let is_new = {
             let shown = self.shown.borrow();
             shown.0.amount() != state.course.amount() || shown.1 != state.to_receive
@@ -106,7 +108,11 @@ fn draw(context: &gtk::cairo::Context, width: f64, height: f64, course: &Course,
         };
         let tall = tall.round().max(least);
         let left = (column as f64 * step).round();
-        rounded(context, (left, height - tall, step.round() - space, tall), f64::from(pxf(1.5) * look.corners));
+        rounded(
+            context,
+            (left, height - tall, step.round() - space, tall),
+            f64::from(pxf(1.5) * look.corners),
+        );
         paint(context, look.palette.surface_highest.mix(look.palette.secondary, strength), 1.0);
         let _ = context.fill();
     }

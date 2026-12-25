@@ -81,9 +81,13 @@ impl Figures {
         Self { row, pairs }
     }
 
+    /// They share the room there is. One without words keeps its place.
     pub fn show(&self, figures: &[(String, &str)]) {
         for (at, (number, name)) in self.pairs.iter().enumerate() {
             let figure = figures.get(at);
+            if let Some(pair) = number.parent() {
+                pair.set_visible(figure.is_some());
+            }
             number.set_text(figure.map(|figure| figure.0.as_str()));
             name.set_text(figure.map(|figure| figure.1));
         }

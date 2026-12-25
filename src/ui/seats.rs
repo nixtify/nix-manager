@@ -55,8 +55,9 @@ impl Seats {
         if self.taken.is_some_and(|taken| now - taken < TURN) {
             return;
         }
-        let is_free =
-            |seat: &Option<Seat>| seat.is_none_or(|seat| seat.ended.is_some_and(|ended| now - ended >= RESTS));
+        let is_free = |seat: &Option<Seat>| {
+            seat.is_none_or(|seat| seat.ended.is_some_and(|ended| now - ended >= RESTS))
+        };
         // A row that nobody had is better than one where something can still be read.
         let empty = self.seats.iter().position(Option::is_none);
         let Some(row) = empty.or_else(|| self.seats.iter().position(is_free)) else { return };
@@ -67,7 +68,8 @@ impl Seats {
     }
 
     fn next(&self, items: &[Item], now: Instant) -> Option<usize> {
-        let waits = self.waiting(items).filter(|(_, item)| item.since.is_none_or(|since| now - since >= BLINK));
+        let waits =
+            self.waiting(items).filter(|(_, item)| item.since.is_none_or(|since| now - since >= BLINK));
         waits.max_by_key(|(_, item)| (item.kind == ItemKind::Build, item.weight())).map(|(at, _)| at)
     }
 

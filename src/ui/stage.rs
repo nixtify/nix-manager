@@ -18,7 +18,7 @@ use super::{
     sources::Sources,
     style::GAP,
     verses::Verses,
-    widgets::px,
+    widgets::{clear, label, px},
 };
 use crate::{
     config::Detail,
@@ -33,8 +33,7 @@ use crate::{
 const BESIDE: f32 = 700.0;
 const SIDE: f32 = 0.36;
 const SIDES: (f32, f32) = (290.0, 500.0);
-/// Otherwise it is a band above them, where there is enough height for both.
-const BAND: f32 = 140.0;
+/// Otherwise it is a band above them, where so much height is left for the steps.
 const TALL: f32 = 620.0;
 
 /// A job on the page. It stays the same as long as the job runs, so that nothing flickers and every spring can swing
@@ -43,6 +42,7 @@ pub struct Stage {
     pub frame: Frame,
     verses: Verses,
     bodies: Vec<Body>,
+    picture: Pane,
     logo: Logo,
     network: Network,
     latest: Latest,
@@ -83,6 +83,7 @@ impl Stage {
             frame,
             verses,
             bodies,
+            picture,
             logo,
             network,
             latest,
@@ -97,19 +98,38 @@ impl Stage {
         self.live.is(live)
     }
 
-    /// Where the details of a step belong, for something else than its progress.
-    pub fn body(&self, step: usize) -> &gtk::Box {
-        self.verses.body(step)
+    pub fn is_closed(&self) -> bool {
+        self.is_closed.get()
     }
 
-    /// The last line, once everything is done.
-    pub fn close(&self, text: &str) {
-        self.verses.close(text);
+    pub fn live(&self) -> &Live {
+        &self.live
+    }
+
+    /// Puts something else in the place of what was known about a step.
+    pub fn say_instead(&self, step: usize, parts: &[gtk::Widget]) {
+        let body = self.verses.body(step);
+        clear(body);
+        parts.iter().for_each(|part| body.append(part));
+        self.verses.renew(step);
+    }
+
+    /// The last line, once everything is done, and what there is to say about that.
+    pub fn close(&self, text: &str, parts: &[gtk::Widget]) {
         self.is_closed.set(true);
+        self.verses.close(text);
+        self.say_instead(self.bodies.len(), parts);
+        self.draw(&self.live.lock());
+        self.frame.fit(false, false);
     }
 
     pub fn without_picture(&self) {
         self.frame.hide_pictures();
+    }
+
+    /// A few words beside the title of the logo.
+    pub fn set_about(&self, text: &str) {
+        self.picture.set_aside(&label(text, &["mono", "quiet"]));
     }
 
     /// Runs many times in a second, so it only touches what is different.
@@ -124,13 +144,16 @@ impl Stage {
             body.show(state, step, detail, reads);
         }
         self.draw(state);
-        let is_loading =
-            state.active_step().is_some_and(|step| step.name == prepare::BUILD) && state.to_receive > 0;
+        let builds = |step: &Step| step.name == prepare::BUILD;
+        let is_loading = state.active_step().is_some_and(builds) && state.to_receive > 0;
         let is_detailed = detail == Detail::Detailed;
-        self.frame.fit(is_loading, is_detailed && state.count(ItemKind::Download).1 > 0);
+        // There is nothing to say about the last packages before the first one is on its way.
+        let has_items =
+            !state.items.is_empty() && state.steps.iter().any(|step| builds(step) && step.is_begun());
+        self.frame.fit(is_loading, is_detailed && has_items);
+        self.latest.show(state, reads);
         if reads {
             self.network.show(state, is_detailed);
-            self.latest.show(state);
         }
     }
 
@@ -177,7 +200,7 @@ impl Body {
         match name {
             prepare::LOOK_UP => Self::Sources(Sources::new(place)),
             prepare::BUILD => Self::Load(Box::new(Load::new(place))),
-            _ => Self::Counting(Counting::new(place)),
+            _ => Self::Counting(Counting::new(name, place)),
         }
     }
 
@@ -253,7 +276,8 @@ mod imp {
                 widget.size_allocate(&gtk::Allocation::new(x, y, width.max(least), height), -1);
             };
             let is_beside = width >= px(BESIDE);
-            let has_pictures = !self.is_bare.get() && (is_beside || height >= px(TALL));
+            let band = if is_beside { 0 } else { parts.picture.measure(Orientation::Vertical, width / 2).0 };
+            let has_pictures = !self.is_bare.get() && (is_beside || height - band >= px(TALL));
             let come = self.network.at();
             let has_network = has_pictures && come > 0.01;
             let has_latest = has_pictures && is_beside && self.has_latest.get() && height >= px(TALL);
@@ -266,7 +290,6 @@ mod imp {
             }
             if !is_beside {
                 // Both share the band, once there is something to say about the network.
-                let band = px(BAND);
                 let half = (width - gap) / 2;
                 let share = motion::whole(&*self.obj(), f64::from(half + gap) * come) as i32;
                 place(&parts.picture, 0, 0, width - share, band);

@@ -7,13 +7,15 @@ use std::{
     time::Instant,
 };
 
-use gtk::{Orientation, glib, graphene, gsk, pango, prelude::*, subclass::prelude::*};
+use gtk::{Orientation, glib, graphene, gsk, prelude::*, subclass::prelude::*};
 
 use super::{
     logo::decoded,
     look,
+    names::DECODES,
+    pen::{APART, Pen, Size},
     seats::{Seat, Seats},
-    style::{BODY, CAPTION},
+    style::CAPTION,
     widgets::{icon_path, px, pxf},
     words,
 };
@@ -30,11 +32,9 @@ const SPACE: (f32, f32) = (12.0, 28.0);
 const COLUMN: f32 = 300.0;
 /// Room for the words about packages without a row.
 const REST: f32 = 20.0;
-/// Between the parts of a line.
-const APART: f32 = 10.0;
 const BAR: f32 = 4.0;
-/// How long a name needs until all of its letters are found, in seconds.
-const DECODES: f64 = 0.45;
+/// Which part of its way a bar goes with every beat, so that it arrives before the words change again.
+const GLIDES: f64 = 0.35;
 /// How much light a package has that is done, and its bar.
 const PAST: (f32, f32) = (0.42, 0.3);
 
@@ -43,7 +43,7 @@ const PAST: (f32, f32) = (0.42, 0.3);
 struct Words {
     name: String,
     version: String,
-    /// What it is about, and the same with everything there is to know.
+    /// Where it stands, and what only somebody wants to know who looks closer.
     detail: String,
     more: String,
     /// The last thing that a build said. A download has a bar instead.
@@ -54,35 +54,42 @@ struct Words {
 
 impl Words {
     fn of(item: &Item, is_over: bool, state: &State) -> Self {
-        let mut words =
-            Self { name: item.name.clone(), version: item.version.clone(), is_over, ..Self::default() };
-        words.has_failed = item.state == ItemState::Failed;
-        let time = |time| duration(time);
-        let detail = |text: &str| (text.to_string(), text.to_string());
-        if item.kind == ItemKind::Build {
+        let has_failed = item.state == ItemState::Failed;
+        let mut words = Self {
+            name: item.name.clone(),
+            version: item.version.clone(),
+            is_over,
+            has_failed,
+            ..Self::default()
+        };
+        let end = match () {
+            () if has_failed => Some("Failed"),
+            () if is_over => Some("Done"),
+            () => None,
+        };
+        (words.detail, words.more) = if item.kind == ItemKind::Build {
             words.said = Some(item.said.clone());
             let phase = if item.phase.is_empty() { "Building" } else { item.phase };
             let spent = item.took.or_else(|| item.since.map(|since| since.elapsed())).unwrap_or_default();
-            (words.detail, words.more) = match () {
-                () if words.has_failed => detail("Failed"),
-                () if is_over => ("Done".into(), format!("Built in {}", time(spent))),
-                () => {
-                    let known = state.past.build(item).filter(|known| known.as_secs() > 0);
-                    let now = format!("{phase}  {}", time(spent));
-                    let last = known.map(|known| format!("{phase}  {} of about {}", time(spent), time(known)));
-                    (now.clone(), last.unwrap_or(now))
+            match end {
+                Some(end) => (end.into(), duration(spent)),
+                None => {
+                    let usual = state.past.build(item).filter(|usual| usual.as_secs() > 0);
+                    let usual = usual.map(|usual| format!("Usually {}", duration(usual)));
+                    (format!("{phase}  {}", duration(spent)), usual.unwrap_or_default())
                 }
-            };
-            return words;
-        }
-        let part = format!("{} %", (item.fraction() * 100.0).floor());
-        (words.detail, words.more) = match (is_over, item.weight()) {
-            (true, 0) => detail("Done"),
-            (true, size) => ("Done".into(), format!("{}  Done", words::size(size))),
-            (false, 0) => detail("Starting"),
-            (false, size) => {
-                let arrived = if item.to_arrive > 0 { item.arrived } else { item.done };
-                (part.clone(), format!("{}  {part:>5}", words::share(arrived, size)))
+            }
+        } else {
+            match (end, item.weight()) {
+                (Some(end), 0) => (end.into(), String::new()),
+                (Some(end), size) => (end.into(), words::size(size)),
+                (None, 0) => ("Starting".into(), String::new()),
+                (None, size) => {
+                    let arrived = if item.to_arrive > 0 { item.arrived } else { item.done };
+                    // The place for the percent is always as wide.
+                    let part = (item.fraction() * 100.0).floor();
+                    (format!("{part:>3} %"), words::share(arrived, size))
+                }
             }
         };
         words
@@ -92,22 +99,17 @@ impl Words {
 mod imp {
     use super::*;
 
-    pub(super) struct Layouts {
-        pub(super) name: pango::Layout,
-        /// Everything that is not the name.
-        pub(super) small: pango::Layout,
-    }
-
     /// One package.
     #[derive(Default)]
     pub struct Lane {
         pub(super) words: RefCell<Words>,
-        /// How much of a download is here.
+        /// How much of a download is here, as the words say it, and how far the bar is on its way there.
         pub(super) part: Cell<f64>,
+        pub(super) bar: Cell<f64>,
         pub(super) since: Cell<Option<Instant>>,
         /// Whether it says everything.
         pub(super) is_open: Cell<bool>,
-        pub(super) layouts: OnceCell<Layouts>,
+        pub(super) pen: OnceCell<Pen>,
     }
 
     #[glib::object_subclass]
@@ -275,6 +277,7 @@ impl Lanes {
         if own.lanes.borrow().len() < own.room.get() {
             own.lanes.borrow_mut().resize_with(own.room.get(), || {
                 let lane = Lane::default();
+                lane.set_open(is_detailed);
                 lane.set_parent(self);
                 lane
             });
@@ -328,7 +331,7 @@ impl Lane {
         if is_new || reads {
             let words = Words::of(item, is_over, state);
             if is_new || words.is_over != own.words.borrow().is_over {
-                let about = if is_over { words.more.as_str() } else { "in progress" };
+                let about = if is_over { words.detail.as_str() } else { "in progress" };
                 let text = format!("{} {}, {about}", words.name, words.version);
                 self.update_property(&[gtk::accessible::Property::Label(&text)]);
             }
@@ -336,12 +339,16 @@ impl Lane {
                 own.words.replace(words);
                 self.queue_draw();
             }
+            own.part.set(if is_over { 1.0 } else { item.fraction() });
         }
-        // Less than a pixel is nothing that anybody would see.
-        let part = if is_over { 1.0 } else { item.fraction() };
-        let is_moving = (part - own.part.get()).abs() * f64::from(self.width()) >= 1.0;
-        if is_new || is_moving || (is_over && own.part.get() < 1.0) {
-            own.part.set(part);
+        if is_new || !look().animations {
+            own.bar.set(own.part.get());
+        }
+        let away = own.part.get() - own.bar.get();
+        if away != 0.0 {
+            // Less than a pixel is nothing that anybody would see.
+            let is_there = away.abs() * f64::from(self.width()) < 1.0;
+            own.bar.set(if is_there { own.part.get() } else { own.bar.get() + away * GLIDES });
             self.queue_draw();
         }
         if self.known() < 1.0 {
@@ -357,24 +364,6 @@ impl Lane {
         }
     }
 
-    fn layouts(&self) -> &imp::Layouts {
-        self.imp().layouts.get_or_init(|| {
-            let layout = |family: Option<&str>, size: f32| {
-                let layout = self.create_pango_layout(None);
-                let mut font = self.pango_context().font_description().unwrap_or_default();
-                if let Some(family) = family {
-                    font.set_family(family);
-                }
-                font.set_absolute_size(f64::from(pxf(size)).round() * f64::from(pango::SCALE));
-                layout.set_font_description(Some(&font));
-                layout.set_ellipsize(pango::EllipsizeMode::End);
-                layout.set_single_paragraph_mode(true);
-                layout
-            };
-            imp::Layouts { name: layout(None, BODY), small: layout(Some("monospace"), CAPTION) }
-        })
-    }
-
     fn draw(&self, snapshot: &gtk::Snapshot) {
         let own = self.imp();
         let words = own.words.borrow();
@@ -384,52 +373,40 @@ impl Lane {
         let (look, known) = (look(), self.known());
         let palette = &look.palette;
         let (light, filled) = if words.is_over && !words.has_failed { PAST } else { (1.0, 1.0) };
-        let imp::Layouts { name, small } = self.layouts();
+        let pen = own.pen.get_or_init(|| Pen::new(self));
+        let write = |size: Size, text: &str, place: (f32, f32), room: f32, color: gtk::gdk::RGBA| {
+            pen.write(snapshot, size, text, place, room, color)
+        };
         let apart = pxf(APART).round();
-        let base = |layout: &pango::Layout| layout.baseline() as f32 / pango::SCALE as f32;
-        let write = |layout: &pango::Layout, text: &str, (x, y): (f32, f32), room: f32, color: gtk::gdk::RGBA| {
-            layout.set_text(text);
-            layout.set_width((room as i32).max(1) * pango::SCALE);
-            snapshot.save();
-            snapshot.translate(&graphene::Point::new(x, y.round()));
-            snapshot.append_layout(layout, &color);
-            snapshot.restore();
-            layout.pixel_size().0 as f32
-        };
-        let measure = |layout: &pango::Layout, text: &str| {
-            layout.set_text(text);
-            layout.set_width(-1);
-            layout.pixel_size()
-        };
-        // All words of the first line stand on the same line.
-        let (_, tall) = measure(name, &words.name);
-        let below = base(name) - {
-            measure(small, "0");
-            base(small)
-        };
+        let (_, tall) = pen.measure(Size::Name, &words.name);
         let quiet = palette.on_surface_variant.rgba(light);
 
-        let detail = if own.is_open.get() { &words.more } else { &words.detail };
-        let (wide, _) = measure(small, detail);
-        let mut end = self.width() as f32 - wide as f32;
+        let (wide, _) = pen.measure(Size::Small, &words.detail);
+        let mut end = self.width() as f32 - wide;
         let color = if words.has_failed { palette.error.rgba(1.0) } else { quiet };
-        write(small, detail, (end, below), wide as f32 + 1.0, color);
+        write(Size::Small, &words.detail, (end, 0.0), wide + 1.0, color);
         if words.is_over && !words.has_failed {
             let side = pxf(CAPTION).round();
             end -= side + apart / 2.0;
-            check(snapshot, (end, ((tall as f32 - side) / 2.0).round()), side, &quiet);
+            check(snapshot, (end, ((tall - side) / 2.0).round()), side, &quiet);
+        }
+        if own.is_open.get() && !words.more.is_empty() {
+            let (wide, _) = pen.measure(Size::Small, &words.more);
+            end -= wide + 1.5 * apart;
+            write(Size::Small, &words.more, (end, 0.0), wide + 1.0, quiet);
         }
 
         let spell = |text: &str| if known < 1.0 { decoded(text, known) } else { text.to_string() };
         let room = end - apart;
-        let taken = write(name, &spell(&words.name), (0.0, 0.0), room, palette.on_surface.rgba(light)) + apart;
+        let taken =
+            write(Size::Name, &spell(&words.name), (0.0, 0.0), room, palette.on_surface.rgba(light)) + apart;
         if !words.version.is_empty() && room - taken > pxf(24.0) {
-            write(small, &spell(&words.version), (taken, below), room - taken, quiet);
+            write(Size::Small, &spell(&words.version), (taken, 0.0), room - taken, quiet);
         }
 
-        let (top, room) = ((tall as f32 + pxf(2.0)).round(), self.width() as f32);
+        let (top, room) = ((tall + pxf(2.0)).round(), self.width() as f32);
         if let Some(said) = &words.said {
-            write(small, said, (0.0, top), room, palette.on_surface_variant.rgba(light * 0.8));
+            write(Size::Small, said, (0.0, top), room, palette.on_surface_variant.rgba(light * 0.8));
         } else {
             let (bar, top) = (pxf(BAR).round(), top + pxf(6.0).round());
             let radius = bar / 2.0 * look.corners.min(1.0);
@@ -440,7 +417,7 @@ impl Lane {
                 snapshot.pop();
             };
             fill(room, palette.surface_highest.rgba(1.0));
-            let part = (own.part.get() as f32 * room).round();
+            let part = (own.bar.get() as f32 * room).round();
             if part > 0.0 {
                 fill(part.max(bar), palette.surface_highest.mix(palette.primary, filled).rgba(1.0));
             }
@@ -485,11 +462,11 @@ mod tests {
             let words = Words::of(item, is_over, &state);
             (words.detail, words.more)
         };
-        assert_eq!(words(&item, false), ("55 %".into(), "1.1 of 2.0 MB   55 %".into()));
-        assert_eq!(words(&item, true), ("Done".into(), "2.0 MB  Done".into()));
+        assert_eq!(words(&item, false), (" 55 %".into(), "1.1 of 2.0 MB".into()));
+        assert_eq!(words(&item, true), ("Done".into(), "2.0 MB".into()));
         (item.kind, item.phase) = (ItemKind::Build, "Compiling");
-        assert_eq!(words(&item, false).0, "Compiling  0 s");
-        item.state = ItemState::Failed;
+        assert_eq!(words(&item, false), ("Compiling  0 s".into(), String::new()));
+        (item.version, item.state) = ("0.42".into(), ItemState::Failed);
         assert_eq!(words(&item, true).0, "Failed");
     }
 }

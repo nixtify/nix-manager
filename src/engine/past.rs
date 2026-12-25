@@ -127,11 +127,8 @@ mod tests {
     #[test]
     fn the_newest_job_counts() {
         let mut past = Past::default();
-        let job = |took| State { items: vec![build("mesa", "26.3", ItemState::Done, took)], ..State::default() };
-        let mut failed = job(2);
-        failed.items[0].state = ItemState::Failed;
-        for state in [failed, job(300), job(200)] {
-            past.add(&state, false);
+        for (state, took) in [(ItemState::Failed, 2), (ItemState::Done, 300), (ItemState::Done, 200)] {
+            past.add(&loading(vec![build("mesa", "26.3", state, took)]).lock(), false);
         }
         assert_eq!(past.build(&build("mesa", "26.4", ItemState::Waiting, 0)), Some(Duration::from_secs(300)));
         assert_eq!(past.build(&build("helix", "26.01", ItemState::Waiting, 0)), None);
@@ -142,7 +139,7 @@ mod tests {
     fn what_is_left() {
         let mut past = Past::default();
         let done = |name: &str, took| build(name, "1", ItemState::Done, took);
-        past.add(&State { items: vec![done("mesa", 60), done("mpv", 20)], ..State::default() }, false);
+        past.add(&loading(vec![done("mesa", 60), done("mpv", 20)]).lock(), false);
         let waiting = |name: &str| build(name, "2", ItemState::Waiting, 0);
         let left = |items| past.left(&loading(items).lock());
         assert_eq!(left(vec![waiting("mesa"), waiting("mpv")]), Some(Duration::from_secs(80)));

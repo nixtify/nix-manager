@@ -17,9 +17,8 @@ impl Countdown {
     pub fn tell(&mut self, left: Option<Duration>, now: Instant) -> Option<Duration> {
         let left = left?;
         let shown = self.end.map(|end| end.saturating_duration_since(now));
-        let is_right = shown.is_some_and(|shown| {
-            shown.abs_diff(left).as_secs_f64() <= (left.as_secs_f64() * WRONG).max(1.5)
-        });
+        let is_right = shown
+            .is_some_and(|shown| shown.abs_diff(left).as_secs_f64() <= (left.as_secs_f64() * WRONG).max(1.5));
         if !is_right {
             self.end = Some(now + left);
         }

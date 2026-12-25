@@ -296,6 +296,17 @@ impl Verses {
         }
     }
 
+    /// Lets the details of a step come in once more, because they are about something else now.
+    pub fn renew(&self, step: usize) {
+        let presence = &self.verses()[step].presence;
+        if presence.is_here.get() {
+            presence.turn(false);
+            presence.turn(true);
+            self.queue_allocate();
+            self.wake();
+        }
+    }
+
     /// The last line: what came out of the job.
     pub fn close(&self, text: &str) {
         let last = self.verses().len() - 1;
@@ -322,16 +333,15 @@ impl Verses {
     fn goals(&self, height: i32) -> (Vec<Option<f64>>, (i32, i32)) {
         let (form, current) = (self.imp().form.get(), self.imp().current.get());
         let (row, height) = (form.row(), f64::from(height));
-        let count = self.verses().iter().filter(|verse| !verse.title.text().is_empty()).count().max(current + 1);
+        let count =
+            self.verses().iter().filter(|verse| !verse.title.text().is_empty()).count().max(current + 1);
         let top = row * current as f64 + form.head() + f64::from(px(INNER));
         let spare = ((height - top - f64::from(px(LEAST + OUTER))) / row).max(0.0) as usize;
         let coming = (count - 1 - current).min(spare);
         let place = |index: usize| match index {
             _ if index < current => Some(row * (index as f64 + 0.5)),
             _ if index == current => Some(row * current as f64 + form.head() / 2.0),
-            _ if index <= current + coming => {
-                Some(height - row * ((current + coming - index) as f64 + 0.5))
-            }
+            _ if index <= current + coming => Some(height - row * ((current + coming - index) as f64 + 0.5)),
             _ => None,
         };
         let end = height - if coming > 0 { row * coming as f64 + f64::from(px(OUTER)) } else { 0.0 };
@@ -440,7 +450,8 @@ impl Verses {
                 self.wake();
             }
         } else if !own.moves.get() {
-            let is_right = |(verse, goal): (&Verse, &Option<f64>)| goal.is_none_or(|goal| verse.place.at() == goal);
+            let is_right =
+                |(verse, goal): (&Verse, &Option<f64>)| goal.is_none_or(|goal| verse.place.at() == goal);
             if !self.verses().iter().zip(&goals).all(is_right) {
                 // The window has another height. Nothing springs because of that.
                 self.settle();
@@ -471,7 +482,8 @@ impl Verses {
             self.snapshot_child(&verse.body, snapshot);
             return;
         }
-        let move_by = |far: f64| graphene::Point::new(0.0, motion::whole(self, f64::from(pxf(1.0)) * far) as f32);
+        let move_by =
+            |far: f64| graphene::Point::new(0.0, motion::whole(self, f64::from(pxf(1.0)) * far) as f32);
         if !presence.is_here.get() {
             let gone = (presence.passed.get() / LEAVES).min(1.0);
             snapshot.save();
@@ -571,6 +583,9 @@ mod tests {
 
     #[test]
     fn the_title_fits_its_width() {
-        assert_eq!([900, 560, 500, 420, 100].map(|width| Form::of(width).large), [38.0, 38.0, 33.0, 29.0, 26.0]);
+        assert_eq!(
+            [900, 560, 500, 420, 100].map(|width| Form::of(width).large),
+            [38.0, 38.0, 33.0, 29.0, 26.0]
+        );
     }
 }

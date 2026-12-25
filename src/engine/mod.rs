@@ -38,9 +38,10 @@ mod modules;
 pub mod nixlog;
 pub mod nvml;
 pub mod origin;
+pub mod parts;
+pub mod past;
 #[allow(dead_code, reason = "The page for it comes next")]
 pub mod performance;
-pub mod past;
 pub mod place;
 pub mod prepare;
 pub mod preview;

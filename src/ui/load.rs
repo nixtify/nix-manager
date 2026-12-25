@@ -41,7 +41,8 @@ impl Load {
         pane.set_aside(&busy);
         pane.add_row(&lanes);
         pane.set_vexpand(true);
-        for part in [head.row.upcast_ref::<gtk::Widget>(), blocks.area.upcast_ref(), figures.row.upcast_ref()] {
+        for part in [head.row.upcast_ref::<gtk::Widget>(), blocks.area.upcast_ref(), figures.row.upcast_ref()]
+        {
             whole.append(part);
         }
         whole.append(&pane);
@@ -69,10 +70,15 @@ impl Load {
             0 => ("Nothing".into(), name),
             _ => (format!("{} / {}", figure(done), figure(all)), done_name),
         };
-        let mut figures =
-            vec![of((fetched, fetches), "downloaded", "to download"), of((built, builds), "built", "to build")];
-        if detail == Detail::Detailed && state.to_unpack > 0 {
-            figures.push((words::share(state.unpacked(), state.to_unpack), "unpacked"));
+        let mut figures = vec![
+            of((fetched, fetches), "downloaded", "to download"),
+            of((built, builds), "built", "to build"),
+        ];
+        // There is no room for a third one everywhere. Where there is, it keeps its place on both levels.
+        if !super::narrow() {
+            let is_wanted = detail == Detail::Detailed && state.to_unpack > 0;
+            let amount = || words::share(state.unpacked(), state.to_unpack).replace(" of ", " / ");
+            figures.push(if is_wanted { (amount(), "unpacked") } else { Default::default() });
         }
         self.figures.show(&figures);
         let busy = state.items.iter().filter(|item| item.state == ItemState::Active).count();

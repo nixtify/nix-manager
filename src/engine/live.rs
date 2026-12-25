@@ -90,9 +90,8 @@ impl Step {
         self.weight.unwrap_or(if self.name == prepare::BUILD { 6.0 } else { 1.0 })
     }
 
-    /// Whether it has begun, or never will.
-    pub fn is_over(&self) -> bool {
-        matches!(self.state, StepState::Done | StepState::Skipped)
+    pub fn is_begun(&self) -> bool {
+        !matches!(self.state, StepState::Waiting | StepState::Skipped)
     }
 }
 
@@ -406,8 +405,7 @@ impl State {
 
     /// The step that is being done, or the last one that was.
     pub fn last_step(&self) -> Option<&Step> {
-        let is_begun = |step: &&Step| !matches!(step.state, StepState::Waiting | StepState::Skipped);
-        self.steps.iter().rev().find(is_begun)
+        self.steps.iter().rev().find(|step| step.is_begun())
     }
 
     /// Adds a tile for something in the store, or finds the one that is there.

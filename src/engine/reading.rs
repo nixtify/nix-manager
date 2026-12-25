@@ -20,6 +20,16 @@ pub enum Group {
 impl Group {
     pub const ALL: [Self; 5] = [Self::Own, Self::Options, Self::Home, Self::Packages, Self::Other];
 
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Own => "Your configuration",
+            Self::Options => "Options of NixOS",
+            Self::Home => "Home Manager",
+            Self::Packages => "Packages",
+            Self::Other => "Other sources",
+        }
+    }
+
     /// "«github:NixOS/nixpkgs/23bf…»/nixos/modules/misc/ids.nix", or simply a path.
     fn of(path: &str) -> Self {
         let Some((source, inside)) = path.split_once("»/") else {
@@ -66,11 +76,9 @@ impl Reading {
         self.counts.iter().sum()
     }
 
-    /// Files of a group, how many there will be if that is known, and the last one.
-    pub fn of(&self, group: Group) -> (usize, Option<usize>, &str) {
-        let at = group as usize;
-        let expected = Some(self.before[at].max(self.counts[at])).filter(|_| self.before[at] > 0);
-        (self.counts[at], expected, &self.last[at])
+    /// Files of a group, and the last one.
+    pub fn of(&self, group: Group) -> (usize, &str) {
+        (self.counts[group as usize], &self.last[group as usize])
     }
 
     /// How much of it is done. The number of files only fits roughly, so the last bit is left open.
@@ -120,12 +128,12 @@ mod tests {
     fn shares_need_another_time() {
         let mut reading = Reading::default();
         reading.note("/home/demo/nixos/flake.nix");
-        assert_eq!((reading.share(), reading.of(Group::Own).1), (None, None));
+        assert_eq!(reading.share(), None);
         let mut reading = Reading::new([1, 3, 0, 0, 0]);
         reading.note("/home/demo/nixos/flake.nix");
         reading.note("/home/demo/nixos/hosts/demo.nix");
         assert_eq!(reading.share(), Some(0.5));
-        assert_eq!((reading.of(Group::Own).0, reading.of(Group::Own).1), (2, Some(2)));
-        assert_eq!(reading.of(Group::Options), (0, Some(3), ""));
+        assert_eq!(reading.of(Group::Own).0, 2);
+        assert_eq!(reading.of(Group::Options), (0, ""));
     }
 }

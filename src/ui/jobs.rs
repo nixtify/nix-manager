@@ -14,6 +14,7 @@ use gtk::{gio, glib, prelude::*};
 use super::{
     App,
     data::Data,
+    landing::{Ending as Landed, Landing},
     look,
     messages::Notice,
     page::{Page, What},
@@ -222,6 +223,10 @@ impl App {
     /// Shows for a moment that everything is done, if somebody is looking.
     async fn rest(self: &Rc<Self>, text: &str) {
         if let Some(job) = &*self.job.borrow() {
+            // What comes next shows it for longer than a moment.
+            if self.waits(job) {
+                return;
+            }
             job.end.replace(Some(text.into()));
         }
         self.changed_on(&[Page::Activity], What::BEAT);
@@ -236,12 +241,18 @@ impl App {
         }
     }
 
+    /// Whether the page of the job has more to say when it is over: a new system waits there for an answer, and a switch
+    /// has changed something that people should know.
+    fn waits(&self, job: &Job) -> bool {
+        let is_new = job.live.lock().steps.iter().any(|step| step.name == prepare::COMPARE);
+        self.landing.borrow().is_some() || is_new && self.data.borrow().prepared.is_some()
+    }
+
     fn finish(self: &Rc<Self>, job: Job, ending: Ending, written: async_channel::Receiver<()>) {
         let has_step = |name: &str| job.live.lock().steps.iter().any(|step| step.name == name);
         let is_on_page = self.page.get() == Page::Activity;
         let has_worked = ending.end == End::Worked;
-        // A new system waits on that page for an answer. A switch is best seen on the Overview.
-        let waits = has_worked && has_step(prepare::COMPARE) && self.data.borrow().prepared.is_some();
+        let waits = has_worked && self.waits(&job);
         let to = if has_worked && has_step(prepare::SWITCH) { Page::Overview } else { job.from };
         let notice = Notice { text: ending.text, bad: ending.is_bad };
         let message = (!self.is_focused() && !notice.text.is_empty()).then(|| message(&notice, &job.title));
@@ -267,6 +278,9 @@ impl App {
             self.tell(notice.text, notice.bad);
         }
         glib::spawn_future_local(Rc::clone(self).let_go(job.hold, record, written, message));
+        if !is_on_page {
+            self.landing.take();
+        }
         if self.quitting.get() {
             return;
         }
@@ -437,6 +451,7 @@ impl App {
 
     /// Closes a job that did not work for good. The answer is the page that it was started from.
     pub(super) fn put_away(&self) -> Option<Page> {
+        self.landing.take();
         let finished = self.finished.take()?;
         self.see(finished.record);
         Some(finished.from)
@@ -899,9 +914,30 @@ impl App {
             move |app, done| {
                 app.data.borrow_mut().prepared = None;
                 app.weigh_again();
-                after_switch(&done, now)
+                app.land(done, now)
             },
         );
+    }
+
+    /// The page of the job says how the switch ended, or a message if nobody looks at the page.
+    fn land(&self, done: Done, now: bool) -> Notice {
+        let ending = Landed::of(&done, now, generations::needs_restart(generations::RUNNING));
+        let text = match ending {
+            _ if !done.failed.is_empty() => {
+                let text = format!("Switched, but this did not start: {}", done.failed.join(", "));
+                return self.landed(ending, done.failed, Notice { text, bad: true });
+            }
+            Landed::Complete => "Your new system is running",
+            Landed::AlmostComplete => "Done. A restart brings the last part",
+            Landed::NextStart => "Done. The next start brings the new system",
+        };
+        self.landed(ending, Vec::new(), text.into())
+    }
+
+    fn landed(&self, ending: Landed, failed: Vec<String>, notice: Notice) -> Notice {
+        let live = self.job.borrow().as_ref().map(|job| job.live.clone());
+        self.landing.replace(live.map(|live| Landing { live, time: now(), ending, failed }));
+        notice
     }
 
     /// Goes to another generation.
@@ -919,7 +955,7 @@ impl App {
                 };
                 root::run(&["generation", &number.to_string(), action], live, cancel, ready, || Ok(()))
             },
-            move |_, done| after_switch(&done, now),
+            move |app, done| app.land(done, now),
         );
     }
 
@@ -1164,18 +1200,4 @@ fn message(notice: &Notice, title: &str) -> gio::Notification {
         message.set_priority(gio::NotificationPriority::Urgent);
     }
     message
-}
-
-fn after_switch(done: &Done, now: bool) -> Notice {
-    let has_switched = now && !done.needs_restart;
-    if has_switched && !done.failed.is_empty() {
-        let text = format!("Switched, but this did not start: {}", done.failed.join(", "));
-        return Notice { text, bad: true };
-    }
-    match has_switched {
-        true if generations::needs_restart(generations::RUNNING) => "Done. A restart brings the last part",
-        true => "Your new system is running",
-        false => "Done. The next start brings the new system",
-    }
-    .into()
 }

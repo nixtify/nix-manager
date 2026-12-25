@@ -98,8 +98,8 @@ mod tests {
 
     #[test]
     fn waiting_makes_a_part_slow() {
-        let course = even([(100, 1.0), (100, 5.0), (200, 11.0)]);
-        assert_eq!(course.speeds(200, 2), [100.0, 10.0]);
+        let course = even([(100, 1.0), (200, 2.0), (200, 5.0), (300, 12.0)]);
+        assert_eq!(course.speeds(300, 3), [100.0, 100.0, 10.0]);
     }
 
     #[test]

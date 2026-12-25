@@ -241,6 +241,8 @@ flowbox, flowboxchild {{ padding: 0; margin: 0; background: transparent; }}
 .diff {{ padding: {space_xs} {space_s}; border-radius: {r_md}; }}
 .diff:hover {{ background: {surface}; }}
 .diff .sign {{ min-width: {space_m}; font-weight: 700; }}
+.diff.heads {{ color: {secondary}; font-weight: 700; }}
+.diff.heads:hover, .diff.gap:hover {{ background: transparent; }}
 .diff.added {{ background: {good_tint}; }}
 .diff.removed {{ background: {error_tint}; }}
 .added .sign, label.added, .filters .added {{ color: {tertiary}; }}
