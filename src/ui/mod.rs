@@ -2,6 +2,8 @@
 
 mod activity;
 #[allow(dead_code, reason = "Updates is the first page that uses it")]
+mod arrangement;
+#[allow(dead_code, reason = "Updates is the first page that uses it")]
 mod bar;
 mod data;
 mod diff;
@@ -12,6 +14,8 @@ mod film;
 mod generations;
 mod jobs;
 mod keys;
+#[allow(dead_code, reason = "Updates is the first page that uses it")]
+mod list;
 mod logo;
 mod messages;
 mod mosaic;
@@ -19,6 +23,8 @@ mod motion;
 mod overview;
 #[allow(dead_code, reason = "Updates is the first page that uses it")]
 mod page;
+#[allow(dead_code, reason = "Updates is the first page that uses it")]
+mod pane;
 mod programs;
 mod pulse;
 mod rail;
@@ -123,6 +129,8 @@ struct Choices {
     sought: (String, String),
     /// The source whose news are shown.
     source: Option<String>,
+    /// The tab that was seen last on a page without room for everything at once.
+    tabs: BTreeMap<Page, char>,
 }
 
 /// Work that goes on by itself and shows in one place only.

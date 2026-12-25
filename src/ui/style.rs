@@ -15,6 +15,16 @@ pub const WORDS: f32 = 190.0;
 pub const ABOVE: f32 = 14.0;
 /// Letters in a line of a message.
 pub const READABLE: i32 = 64;
+/// Between the parts of a page.
+pub const GAP: f32 = 20.0;
+/// How tall the title of a pane is. The line of its frame goes through the middle.
+pub const ROW: f32 = 26.0;
+/// From the frame of a pane to what is inside, and to its title.
+pub const INSIDE: (f32, f32) = (16.0, 12.0);
+/// A pane that scrolls keeps at least this much for it.
+pub const LEAST: f32 = 96.0;
+/// Where more is hidden, this much fades out.
+pub const SOFT: f32 = 22.0;
 
 pub fn sheet(theme: &Theme, scale: f32) -> String {
     let p = &theme.palette;
@@ -107,12 +117,21 @@ button .caption {{ color: inherit; opacity: 0.75; }}
 .card {{ background: {container}; border: 1px solid {card_border}; border-radius: {r_xl}; padding: {card}; }}
 separator {{ background: {outline}; min-height: 1px; }}
 /* The color comes up slowly, so that the title stands in the frame without a corner around it. */
-framed > .fill {{ background: linear-gradient(to bottom, {surface}, {low} {fade}); border-radius: {r_md}; }}
+framed > .fill, pane > .fill {{ background: linear-gradient(to bottom, {surface}, {low} {fade}); border-radius: {r_md}; }}
 .card.framed {{ background: transparent; border-color: {frame}; border-radius: {r_md}; padding: {space_l} {card} {card}; }}
 framed > .head {{ padding: 0 {space_m}; }}
-framed > .head > .section, framed > .head > .aside {{ padding: 0 {space_s}; }}
-framed > .head > .section {{ font-family: monospace; text-transform: lowercase; color: {secondary}; }}
+framed > .head > .section, framed > .head > .aside, pane.console > .section, pane.console > .aside {{ padding: 0 {space_s}; }}
+framed > .head > .section, pane.console > .section {{ font-family: monospace; text-transform: lowercase; color: {secondary}; }}
 .card separator {{ margin: {space_s} 0; }}
+pane > .card {{ padding: 0; }}
+pane .content {{ padding-bottom: {space_m}; }}
+shelf {{ outline: none; }}
+shelf > * {{ outline: 2px solid transparent; outline-offset: -2px; border-radius: {r_md}; }}
+shelf:focus-visible > .cursor {{ outline-color: {secondary}; }}
+.tabs button {{ background: transparent; border-color: transparent; color: {variant}; min-height: {row}; }}
+.tabs button:hover {{ background: {hover}; color: {on_hover}; }}
+.tabs button:checked {{ background: {container}; border-color: {outline}; color: {on_surface}; }}
+.tabs {{ border: 1px solid {outline}; border-radius: {r_md}; padding: {tab}; }}
 
 button {{
   background: {container}; color: {on_surface}; border: 1px solid {outline}; border-radius: {r_md};
@@ -236,7 +255,7 @@ flowbox, flowboxchild {{ padding: 0; margin: 0; background: transparent; }}
 .seek {{ color: {variant}; padding: 0 {space_s} {space_xs} {space_s}; }}
 .seek entry, .seek entry:hover, .seek entry:focus-within {{ background: transparent; border-color: transparent; padding: 0; min-height: {row}; }}
 .seek:focus-within {{ color: {primary}; }}
-framed > .head > dropdown.aside {{ padding: 0; }}
+framed > .head > dropdown.aside, pane.console > dropdown.aside {{ padding: 0; }}
 dropdown.aside > button {{ background: transparent; border-color: transparent; min-height: {row}; padding: 0 {space_xs}; font-size: {caption}; }}
 dropdown.aside > button:hover {{ background: {hover}; color: {on_hover}; }}
 dropdown.aside > button:checked:not(:hover) {{ color: {on_surface}; }}
@@ -339,6 +358,7 @@ scrolledwindow undershoot, scrolledwindow overshoot {{ background: none; }}
         best = px(132.0),
         hair = px(4.0),
         thin = px(3.0),
+        tab = px(3.0),
         spot = px(70.0),
         space_xs = px(4.0),
         space_s = px(8.0),
