@@ -322,7 +322,12 @@ impl Living for Programs {
         if shows_file {
             choose(&self.app, |choice| choice.shows_file = false);
         }
-        shows_file || self.panes.is_folded() && self.panes.choose(LIST)
+        let is_back = !shows_file && self.foot.leave();
+        let was_folded = !shows_file && self.panes.is_folded() && self.panes.choose(LIST);
+        if is_back {
+            self.listing.list.widget.grab_focus();
+        }
+        shows_file || is_back || was_folded
     }
 }
 

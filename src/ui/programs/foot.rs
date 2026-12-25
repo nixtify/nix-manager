@@ -1,6 +1,9 @@
 //! What can be done with the chosen program. It stands below the details and stays there, however long they are.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use gtk::prelude::*;
 
@@ -173,6 +176,8 @@ pub struct Foot {
     copy: Slot<Option<String>>,
     buttons: [Button; 3],
     subject: RefCell<Option<Subject>>,
+    /// Somebody came here from the list with the keyboard.
+    is_led: Cell<bool>,
 }
 
 impl Foot {
@@ -218,6 +223,7 @@ impl Foot {
                 copy,
                 buttons,
                 subject: RefCell::default(),
+                is_led: Cell::default(),
             }
         })
     }
@@ -281,9 +287,19 @@ impl Foot {
         }
     }
 
+    /// Whether the keyboard has to go back to the list, because it came from there.
+    pub fn leave(&self) -> bool {
+        self.is_led.take() && self.widget.state_flags().contains(gtk::StateFlags::FOCUS_WITHIN)
+    }
+
     /// Puts the keyboard on what can be done. For something in a list that is its state, and not the button that removes
     /// it.
     pub fn focus(&self) {
+        // GTK shows where the keyboard is only after a key that moves it, and Enter is none for it.
+        if let Some(window) = self.widget.root().and_downcast::<gtk::Window>() {
+            window.set_focus_visible(true);
+        }
+        self.is_led.set(true);
         if self.states.widget.is_visible() {
             return self.states.focus();
         }
@@ -451,6 +467,11 @@ impl Foot {
                 app.changed_on(&[Page::Programs], What::CHOICE);
             }
             (Act::Allow, _) => {}
+        }
+        // The same button removes it now, and nobody wants that from one more Enter.
+        let is_there = matches!(act, Act::Add | Act::AddAnyway | Act::AddAsWell | Act::Keep);
+        if is_there && self.states.widget.is_visible() {
+            self.states.focus();
         }
     }
 
