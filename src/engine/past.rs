@@ -17,6 +17,8 @@ const SMALL: Duration = Duration::from_millis(300);
 const SETTLES: Duration = Duration::from_secs(3);
 /// A build that takes so much longer than the last time will take as long as it wants.
 const PATIENCE: Duration = Duration::from_secs(5);
+/// Where a build stands that takes as long as the last time or longer.
+const ALMOST: f64 = 0.9;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Past {
@@ -59,6 +61,15 @@ impl Past {
     /// How long a build took. Only what nobody has built here yet is not known.
     pub fn build(&self, item: &Item) -> Option<Duration> {
         self.builds.get(&item.name).copied().or_else(|| item.version.is_empty().then_some(SMALL))
+    }
+
+    /// How much of a build is probably done, if it takes as long as it did before.
+    pub fn part(&self, item: &Item) -> f64 {
+        let spent = item.since.filter(|_| item.state == ItemState::Active).map(|since| since.elapsed());
+        match (spent, self.build(item)) {
+            (Some(spent), Some(known)) if !known.is_zero() => (spent.div_duration_f64(known)).min(ALMOST),
+            _ => item.fraction(),
+        }
     }
 
     /// How long the step that loads and builds will still take. `None` if nobody can know.
@@ -105,6 +116,7 @@ pub fn loading(state: &State) -> Option<Duration> {
 mod tests {
     use super::*;
     use crate::engine::live::Live;
+    use std::time::Instant;
 
     fn build(name: &str, version: &str, state: ItemState, took: u64) -> Item {
         Item {
@@ -147,6 +159,19 @@ mod tests {
         assert_eq!(left(vec![waiting("mesa"), waiting("helix")]), None);
         assert_eq!(left(vec![done("helix", 0)]), Some(Duration::ZERO));
         assert_eq!(past.left(&Live::new(&prepare::STEPS).lock()), None);
+    }
+
+    #[test]
+    fn a_build_moves_on_as_it_did_before() {
+        let mut past = Past::default();
+        past.add(&loading(vec![build("mesa", "1", ItemState::Done, 100)]).lock(), false);
+        let since = |seconds| Instant::now().checked_sub(Duration::from_secs(seconds));
+        let part = |name: &str, spent| {
+            past.part(&Item { since: since(spent), ..build(name, "2", ItemState::Active, 0) })
+        };
+        assert!((0.25..0.26).contains(&part("mesa", 25)));
+        assert_eq!((part("mesa", 500), part("helix", 25)), (ALMOST, 0.0));
+        assert_eq!(past.part(&build("helix", "2", ItemState::Done, 0)), 1.0);
     }
 
     #[test]

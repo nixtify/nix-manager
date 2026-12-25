@@ -50,6 +50,14 @@ pub fn split_name(path: &str) -> (&str, &str) {
     (&name[..start - 1], version)
 }
 
+/// Which part of a package something is: "lib" for `nghttp2-1.70.0-lib`. The main part has no name of its own.
+pub fn output(path: &str) -> &str {
+    let (name, version) = split_name(path);
+    let end = if version.is_empty() { name } else { version };
+    let rest = path.rsplit_once(end).map_or("", |(_, rest)| rest);
+    rest.strip_suffix(".drv").unwrap_or(rest).trim_start_matches(['-', '_'])
+}
+
 /// Whether something is a collection of what people chose.
 fn is_choice(name: &str) -> bool {
     matches!(name, "system-path" | "home-manager-path" | "user-environment")
@@ -528,6 +536,15 @@ mod tests {
             ("bash-interactive-5.3p20-man", ("bash-interactive", "5.3p20")),
         ] {
             assert_eq!(split_name(&format!("{STORE}{hash}-{name}")), wanted, "{name}");
+        }
+        for (name, wanted) in [
+            ("nghttp2-1.70.0", ""),
+            ("nghttp2-1.70.0-lib", "lib"),
+            ("linux-7.2.2-modules-shrunk", "modules-shrunk"),
+            ("getconf-bin", "bin"),
+            ("btop-1.4.8_fish-completions.drv", "fish-completions"),
+        ] {
+            assert_eq!(output(&format!("{STORE}{hash}-{name}")), wanted, "{name}");
         }
     }
 

@@ -118,6 +118,9 @@ pub enum ItemState {
 pub struct Item {
     pub name: String,
     pub version: String,
+    /// Which part of the package it is, if that has a name.
+    #[serde(skip)]
+    pub output: String,
     pub kind: ItemKind,
     pub state: ItemState,
     /// Bytes that are in the store already, and how many it will have there.
@@ -152,6 +155,11 @@ impl Item {
             },
             _ => 1.0,
         }
+    }
+
+    /// The name as people should read it, because every part of a package is an item of its own.
+    pub fn full_name(&self) -> String {
+        if self.output.is_empty() { self.name.clone() } else { format!("{} {}", self.name, self.output) }
     }
 
     /// How large the download is, or how large it will be in the store if only that is known.
@@ -412,7 +420,14 @@ impl State {
     pub fn item(&mut self, path: &str, kind: ItemKind) -> &mut Item {
         let place = *self.places.entry(path.to_string()).or_insert_with(|| {
             let (name, version) = super::store::split_name(path);
-            self.items.push(Item { name: name.into(), version: version.into(), kind, ..Item::default() });
+            let output = super::store::output(path).into();
+            self.items.push(Item {
+                name: name.into(),
+                version: version.into(),
+                output,
+                kind,
+                ..Item::default()
+            });
             self.items.len() - 1
         });
         &mut self.items[place]
@@ -518,7 +533,7 @@ impl State {
             return self.fraction;
         }
         let part = |kind: ItemKind| -> f64 {
-            self.items.iter().filter(|item| item.kind == kind).map(Item::fraction).sum()
+            self.items.iter().filter(|item| item.kind == kind).map(|item| self.past.part(item)).sum()
         };
         let mut downloads = part(ItemKind::Download);
         if self.to_receive > 0 {
