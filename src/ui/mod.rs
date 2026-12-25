@@ -1,9 +1,7 @@
 //! The interface: one process that keeps working while its window is closed.
 
 mod activity;
-#[allow(dead_code, reason = "Updates is the first page that uses it")]
 mod arrangement;
-#[allow(dead_code, reason = "Updates is the first page that uses it")]
 mod bar;
 mod data;
 mod diff;
@@ -12,19 +10,20 @@ mod filled;
 #[cfg(debug_assertions)]
 mod film;
 mod generations;
+mod head;
 mod jobs;
 mod keys;
-#[allow(dead_code, reason = "Updates is the first page that uses it")]
+#[allow(dead_code, reason = "the pages that need a chosen row are built right now")]
 mod list;
 mod logo;
 mod messages;
 mod mosaic;
 mod motion;
 mod overview;
-#[allow(dead_code, reason = "Updates is the first page that uses it")]
 mod page;
-#[allow(dead_code, reason = "Updates is the first page that uses it")]
 mod pane;
+#[cfg(debug_assertions)]
+mod places;
 mod programs;
 mod pulse;
 mod rail;
@@ -49,7 +48,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     process::ExitCode,
     rc::Rc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use gtk::{gdk, gio, glib, prelude::*};
@@ -130,6 +129,8 @@ struct Choices {
     sought: (String, String),
     /// The source whose news are shown.
     source: Option<String>,
+    /// What somebody looks for among the packages of the update.
+    packages: updates::Choice,
     /// The tab that was seen last on a page without room for everything at once.
     tabs: BTreeMap<Page, char>,
 }
@@ -138,6 +139,8 @@ struct Choices {
 #[derive(Default)]
 struct Busy {
     checking: Cell<bool>,
+    /// Whether nobody answered the last time that somebody asked. What was known before stays.
+    silent: Cell<bool>,
     weighing: Cell<bool>,
     loading: Cell<bool>,
     comparing: Cell<bool>,
@@ -163,6 +166,8 @@ pub struct App {
     job: RefCell<Option<jobs::Job>>,
     /// The last job that did not work, until somebody closes it.
     finished: RefCell<Option<jobs::Finished>>,
+    /// The word for the job that has just worked, and since when that is so.
+    done: Cell<Option<(&'static str, Instant)>>,
     unseen: RefCell<Option<jobs::Unseen>>,
     /// What was said and is not gone yet.
     notices: RefCell<Vec<Rc<Notice>>>,
@@ -336,6 +341,7 @@ impl App {
             ways: RefCell::default(),
             job: RefCell::default(),
             finished: RefCell::default(),
+            done: Cell::default(),
             unseen: RefCell::default(),
             notices: RefCell::new(
                 problem.map(|text| Rc::new(Notice { text, bad: true })).into_iter().collect(),

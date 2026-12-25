@@ -167,8 +167,10 @@ mod imp {
                 // A sample is as large as its place.
                 return (1, 1, -1, -1);
             }
-            let wanted = if orientation == gtk::Orientation::Horizontal { 300.0 } else { 280.0 };
-            (px(180.0), px(wanted), -1, -1)
+            // It is drawn as large as its place. In a narrow window there are 160 beside the facts.
+            let (least, wanted) =
+                if orientation == gtk::Orientation::Horizontal { (150.0, 300.0) } else { (180.0, 280.0) };
+            (px(least), px(wanted), -1, -1)
         }
 
         fn snapshot(&self, snapshot: &gtk::Snapshot) {
