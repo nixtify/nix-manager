@@ -190,6 +190,8 @@ impl Identity {
             self.passed.set(0.0);
         }
         self.values.replace(values.into());
+        // Where it is the last module, it stands below the others and not in the middle of what is left.
+        self.widget.set_valign(if narrow() && !is_console() { Align::Start } else { Align::Fill });
         self.write();
     }
 

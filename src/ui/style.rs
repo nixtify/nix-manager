@@ -280,7 +280,6 @@ logo {{ color: {primary}; }}
 /* Overview */
 .key {{ font-size: {caption}; font-weight: 600; }}
 .data {{ color: {variant}; }}
-.data.bad {{ color: {error}; opacity: 1; }}
 .fact {{ color: {secondary}; font-weight: 600; }}
 .second, .lamps {{ color: {secondary}; }}
 .title.large {{ font-size: {huge}; }}
@@ -300,7 +299,7 @@ button.way.filled {{
 }}
 button.way.filled:hover {{ background: {hover}; color: {on_hover}; border-color: transparent; }}
 .way.filled:hover .dim, .way.filled:hover .data {{ color: inherit; opacity: 0.75; }}
-.way.filled:hover .mono, .way.filled:hover .lamps, .way.filled:hover .fact, .way.filled:hover .bad, .way.filled:hover .key {{ color: inherit; }}
+.way.filled:hover .mono, .way.filled:hover .lamps, .way.filled:hover .fact, .way.filled:hover .key {{ color: inherit; }}
 .block {{ background: {highest}; color: {on_surface}; border-radius: {r_md}; min-height: {control}; font-size: {caption}; font-weight: 600; font-variant-numeric: tabular-nums; }}
 .framed .block {{ font-family: monospace; }}
 .block.running {{ background: {secondary}; color: {surface}; }}

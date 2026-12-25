@@ -47,9 +47,7 @@ impl Store {
         let module = Module::new("Nix store", move || going.go(Page::Storage));
         let (headline, detail, foot) = (Headline::new(), data(""), column(6.0));
         let (used, free) = (data(""), data(""));
-        free.add_css_class("bad");
-        free.set_xalign(1.0);
-        let (lamps, ends) = (Lamps::new(Some(&free)), ends(&used, &free));
+        let (lamps, ends) = (Lamps::new(), ends(&used, &free));
         foot.append(&lamps.area);
         foot.append(&ends);
         at_bottom(&foot);
@@ -69,7 +67,7 @@ impl Store {
         // The room stays while nothing is known, so that nothing moves when it is.
         self.lamps.area.set_opacity(if parts.is_some() { 1.0 } else { 0.0 });
         let (used, free, part) = parts.unwrap_or_default();
-        self.lamps.split(part);
+        self.lamps.hollow(part);
         set_text(&self.used, &used);
         set_text(&self.free, &free);
         self.ends.set_orientation(if is_narrow { Orientation::Vertical } else { Orientation::Horizontal });

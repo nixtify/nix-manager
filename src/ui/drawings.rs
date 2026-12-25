@@ -383,38 +383,52 @@ pub struct Lamps {
 enum Shows {
     /// It fills up from the left. The next lamp glows.
     Filled(f64),
-    /// All of them are lit, and at the end so many are something else. Every lamp is one or the other.
-    Split(f64),
+    /// All of them are there, and at the end so many are hollow. Every lamp is one or the other.
+    Hollow(f64),
 }
 
-/// Whether a lamp belongs to the part at the end, and its light from 0 to 1.
-type Lamp = (bool, f32);
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Lamp {
+    /// With its light, from 0 to 1.
+    Lit(f32),
+    /// Only its edge is there.
+    Hollow,
+}
 
 /// How many lamps a row has, and the least room that each of them needs.
 const LAMPS: (usize, f32) = (30, 8.0);
 
 impl Lamps {
-    /// The part at the end has the color of the text that says what it is.
-    pub fn new(end: Option<&gtk::Label>) -> Self {
+    pub fn new() -> Self {
         let area = gtk::DrawingArea::builder().hexpand(true).content_height(px(12.0)).build();
         area.add_css_class("lamps");
         // The words beside it say the same.
         area.set_accessible_role(gtk::AccessibleRole::Presentation);
         let shows = Rc::new(Cell::new(Shows::Filled(0.0)));
-        let (shown, end) = (Rc::clone(&shows), end.cloned());
+        let shown = Rc::clone(&shows);
         area.set_draw_func(move |area, context, width, height| {
             let gap = f64::from(pxf(3.0)).round();
             let wide = f64::from(width) + gap;
             let count = ((wide / f64::from(pxf(LAMPS.1))) as usize).clamp(1, LAMPS.0);
             let step = wide / count as f64;
-            let colors = [Some(area.color()), end.as_ref().map(WidgetExt::color)];
-            for (at, (is_end, light)) in shown.get().lamps(count).into_iter().enumerate() {
+            let (color, radius) = (area.color(), f64::from(pxf(2.0) * look().corners));
+            let paint = |part: f32| context.set_source_color(&color.with_alpha(color.alpha() * part));
+            context.set_line_width(1.0);
+            for (at, lamp) in shown.get().lamps(count).into_iter().enumerate() {
                 let (start, end) = ((at as f64 * step).round(), ((at + 1) as f64 * step).round());
-                let place = (start, 0.0, end - start - gap, f64::from(height));
-                rounded(context, place, f64::from(pxf(2.0) * look().corners));
-                let Some(color) = colors[usize::from(is_end)].or(colors[0]) else { continue };
-                context.set_source_color(&color.with_alpha(color.alpha() * (0.18 + 0.82 * light)));
-                let _ = context.fill();
+                let (wide, tall) = (end - start - gap, f64::from(height));
+                let _ = match lamp {
+                    Lamp::Lit(light) => {
+                        rounded(context, (start, 0.0, wide, tall), radius);
+                        paint(0.18 + 0.82 * light);
+                        context.fill()
+                    }
+                    Lamp::Hollow => {
+                        rounded(context, (start + 0.5, 0.5, wide - 1.0, tall - 1.0), radius);
+                        paint(0.5);
+                        context.stroke()
+                    }
+                };
             }
         });
         Self { area, shows }
@@ -425,9 +439,9 @@ impl Lamps {
         self.show(Shows::Filled(part));
     }
 
-    /// Lights up all of them, and makes a part of them the end.
-    pub fn split(&self, end: f64) {
-        self.show(Shows::Split(end));
+    /// Lights up all of them, except for a hollow part at the end.
+    pub fn hollow(&self, end: f64) {
+        self.show(Shows::Hollow(end));
     }
 
     fn show(&self, shows: Shows) {
@@ -443,13 +457,13 @@ impl Shows {
         match self {
             Self::Filled(part) => {
                 let light = |at: usize| (part * count as f64 - at as f64).clamp(0.0, 1.0) as f32;
-                all.map(|at| (false, light(at))).collect()
+                all.map(|at| Lamp::Lit(light(at))).collect()
             }
-            Self::Split(end) => {
+            Self::Hollow(end) => {
                 // What is there gets at least one, however little it is.
                 let least = usize::from(end > 0.0);
                 let end = ((end * count as f64).round() as usize).clamp(least, count);
-                all.map(|at| (at >= count - end, 1.0)).collect()
+                all.map(|at| if at < count - end { Lamp::Lit(1.0) } else { Lamp::Hollow }).collect()
             }
         }
     }
@@ -461,9 +475,10 @@ mod tests {
 
     #[test]
     fn lamps_say_how_much() {
-        assert_eq!(Shows::Filled(0.625).lamps(4), [(false, 1.0), (false, 1.0), (false, 0.5), (false, 0.0)]);
-        let end = |part: f64| Shows::Split(part).lamps(30).iter().filter(|(is_end, _)| *is_end).count();
-        assert_eq!([0.0, 0.001, 0.243, 1.0].map(end), [0, 1, 7, 30]);
-        assert!(Shows::Split(0.243).lamps(30).iter().all(|(_, light)| *light == 1.0));
+        assert_eq!(Shows::Filled(0.625).lamps(4), [1.0, 1.0, 0.5, 0.0].map(Lamp::Lit));
+        let hollow =
+            |part: f64| Shows::Hollow(part).lamps(30).iter().filter(|lamp| **lamp == Lamp::Hollow).count();
+        assert_eq!([0.0, 0.001, 0.243, 1.0].map(hollow), [0, 1, 7, 30]);
+        assert_eq!(Shows::Hollow(0.5).lamps(2), [Lamp::Lit(1.0), Lamp::Hollow]);
     }
 }

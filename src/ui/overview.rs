@@ -22,6 +22,7 @@ use super::{
     App,
     bar::Bar,
     mosaic::{Mosaic, Plan},
+    narrow,
     page::{Living, Page, What},
     pulse::Live,
     widgets::{background, column, scrolled},
@@ -142,7 +143,7 @@ pub struct Overview {
     shortcuts: Shortcuts,
     health: Health,
     /// It shows the numbers by itself.
-    _live: Rc<Live>,
+    live: Rc<Live>,
 }
 
 impl Overview {
@@ -169,7 +170,7 @@ impl Overview {
             configuration: Configuration::new(app),
             shortcuts: Shortcuts::new(app),
             health: Health::new(),
-            _live: Rc::clone(&live),
+            live: Rc::clone(&live),
         };
         // The keyboard goes through them in this order.
         overview.page.put('i', &overview.identity.widget);
@@ -205,6 +206,7 @@ impl Living for Overview {
     fn update(&self, _: What) {
         let app = &self.app;
         let first = Need::first(app);
+        self.live.set_growing(narrow());
         self.identity.update(app, app.overview.facts.get());
         self.health.update(app, first);
         self.news.update(app, first);

@@ -63,7 +63,7 @@ impl News {
         detail.set_wrap(true);
         detail.set_lines(2);
         let states = gtk::Stack::builder().vhomogeneous(true).hhomogeneous(true).build();
-        let lamps = Lamps::new(None);
+        let lamps = Lamps::new();
         let working = column(6.0);
         working.append(&lamps.area);
         working.append(&action);

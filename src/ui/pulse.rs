@@ -263,6 +263,12 @@ impl Live {
         self.graphics.is_some()
     }
 
+    /// Whether the graphs take the room that nothing else needs. Bars stay as they are.
+    pub fn set_growing(&self, grows: bool) {
+        let gauges = [&self.processor, &self.memory].into_iter().chain(self.graphics.iter().flatten());
+        gauges.filter(|gauge| gauge.blocks.is_none()).for_each(|gauge| gauge.widget.set_vexpand(grows));
+    }
+
     /// Looks every second, until somebody closes the page. This has a thread of its own that sleeps nearly all the
     /// time, so nothing else in the program can hold it up, and a slow sensor holds up nothing else.
     fn watch(self: &Rc<Self>) {
