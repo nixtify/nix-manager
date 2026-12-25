@@ -55,8 +55,9 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
     the bar for what is changed and not built yet, the same on every page that changes something. `filled.rs` lets pages
     stand among them that still write themselves anew.
   - Each page has its own file, and a folder if it has parts. The Overview is made of modules: `mosaic.rs` lays them
-    out, `pulse.rs` has those with live numbers. In `programs/`, `known.rs` and `facts.rs` find out what the page says:
-    the first from the index and at once, the second in the background and for the chosen program only.
+    out, `pulse.rs` has those with live numbers, and in `overview/` each of the others has a file, with what they have in
+    common in `module.rs`. In `programs/`, `known.rs` and `facts.rs` find out what the page says: the first from the
+    index and at once, the second in the background and for the chosen program only.
   - `activity/` is the page of a job. `stage.rs` has everything while it runs, and stays when the job is over.
     `verses.rs` are its steps, each with its details: `sources.rs` to look up, `load.rs` to download and build, and
     `counting.rs` for all others. `lanes.rs` has the packages in progress, `seats.rs` says who gets a row, `latest.rs` is
@@ -73,9 +74,9 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
     room. `settings/`: `rows.rs` has rows that know their value in the file and say when it is wrong, `halves.rs` puts
     panes into two columns.
   - `jobs.rs` runs everything that takes time, `outlook.rs` finds out what the chosen update would bring.
-  - Drawing: `style.rs` writes the CSS, `widgets.rs` has the building blocks, `logo.rs` draws the logo of NixOS,
-    `drawings.rs` the rest, `diff.rs` lists what changes, `rail.rs` draws the line of a timeline, `motion.rs` has the
-    springs.
+  - Drawing: `style.rs` writes the CSS, `widgets.rs` has the building blocks, `logo.rs` draws the logo of NixOS and
+    `logo/shape.rs` knows its shape, `drawings.rs` draws the rest, `diff.rs` lists what changes, `rail.rs` draws the
+    line of a timeline, `motion.rs` has the springs, and timers that rest while nobody can see what they move.
   - Only in debug builds: `film.rs` films the start, `places.rs` writes down where everything is.
 - `src/theme.rs`: colors and shape from Noctalia.
 - `src/config.rs`: settings in `~/.config/nix-manager/config.toml`. Each value is read on its own, and the page
