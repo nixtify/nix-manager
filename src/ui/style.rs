@@ -42,6 +42,8 @@ pub fn sheet(theme: &Theme, scale: f32) -> String {
     let radius = |value: f32| format!("{}px", (value * scale * theme.corners).round());
     // Fully round shapes turn square together with everything else.
     let pill = |size: f32| format!("{}px", (size * scale * theme.corners.min(1.0)).round());
+    // With the borders of its buttons, so that the bar is as tall without any.
+    let dock = format!("{}px", (42.0 * scale).round() + 2.0);
     let card_border = if theme.borders { p.outline.to_string() } else { "transparent".into() };
     let speed = if theme.animations { "120ms ease-out" } else { "0ms" };
     let turn = if theme.animations { "900ms" } else { "0ms" };
@@ -400,8 +402,6 @@ scrolledwindow undershoot, scrolledwindow overshoot {{ background: none; }}
         fade = px(56.0),
         control = px(34.0),
         control_l = px(42.0),
-        // With the borders of its buttons, so that the bar is as tall without any.
-        dock = format!("{}px", (42.0 * scale).round() + 2.0),
         row = px(ROW),
         r_sm = radius(3.0),
         r_md = radius(6.0),

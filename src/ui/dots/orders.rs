@@ -63,7 +63,7 @@ impl App {
 
     /// Shows how everything stands after an order. It had a direction if it was a sync.
     fn obeyed(self: &Rc<Self>, end: End, state: State, direction: Option<Direction>) -> Notice {
-        let needs_yes = matches!(end, End::Missing(Need::Answer, _)) && state.traffic.conflicts.is_empty();
+        let needs_yes = matches!(end, End::Missing(Need::Answer, _)) && is_for_foreign(&state.traffic);
         let notice = match end {
             End::Done(done) => self.done(done, direction.is_some()),
             End::Missing(need, problem) => {
@@ -230,6 +230,12 @@ enum End {
     Missing(Need, Problem),
 }
 
+/// Whether an answer that is missing is the yes to commits that somebody can see now. Without any of them there is nothing
+/// to ask, and the same sync would only start again and again.
+fn is_for_foreign(traffic: &Traffic) -> bool {
+    traffic.conflicts.is_empty() && traffic.foreign().next().is_some()
+}
+
 /// Without anything of the dots to send, nobody has to be asked about the rest.
 fn useful(direction: Direction, traffic: &Traffic) -> Direction {
     let has_foreign = traffic.foreign().next().is_some();
@@ -244,9 +250,22 @@ mod tests {
     use super::*;
     use crate::engine::dots::Entry;
 
+    fn entry(file: &str) -> Entry {
+        Entry { files: vec![PathBuf::from(file)], ..Entry::default() }
+    }
+
+    #[test]
+    fn a_sync_starts_again_only_with_a_question() {
+        let mut traffic = Traffic { outgoing: vec![entry("config/a/x")], ..Traffic::default() };
+        assert!(!is_for_foreign(&traffic));
+        traffic.outgoing.push(entry("flake.nix"));
+        assert!(is_for_foreign(&traffic));
+        traffic.conflicts.push("a/x".into());
+        assert!(!is_for_foreign(&traffic));
+    }
+
     #[test]
     fn nobody_is_asked_without_a_reason() {
-        let entry = |file: &str| Entry { files: vec![PathBuf::from(file)], ..Entry::default() };
         let mut traffic = Traffic { outgoing: vec![entry("config/a/x")], ..Traffic::default() };
         assert_eq!(useful(Direction::Both, &traffic), Direction::Both);
         traffic.outgoing.push(entry("flake.nix"));
