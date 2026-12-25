@@ -97,7 +97,7 @@ impl Words {
     fn update(&self, app: &App) {
         let (mistakes, usual) = (app.mistakes.borrow(), self.usual.borrow());
         let mistake = mistakes.values.get(self.key);
-        let mistake = mistake.map(|value| format!("“{value}” in the file means nothing"));
+        let mistake = mistake.map(|value| format!("“{value}” means nothing"));
         let (text, tone) = if app.choices.borrow().typed.contains_key(self.key) {
             ("Press Enter to save", Tone::Waits)
         } else if let Some(mistake) = &mistake {
