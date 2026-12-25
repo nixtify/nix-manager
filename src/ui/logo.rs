@@ -4,11 +4,12 @@
 use std::{
     cell::{Cell, RefCell},
     f64::consts::TAU,
+    time::Duration,
 };
 
-use gtk::{gdk, glib, graphene, pango, prelude::*, subclass::prelude::*};
+use gtk::{gdk, glib, graphene, gsk, pango, prelude::*, subclass::prelude::*};
 
-use super::{look, widgets::px};
+use super::{look, motion, widgets::px};
 use crate::{
     config::Emblem,
     engine::live::{Item, ItemKind, ItemState},
@@ -31,6 +32,9 @@ const APPEARS: f64 = 0.45;
 const ARRIVES: f64 = 0.9;
 /// Pictures per second are enough for the slow movements here.
 const PAUSE: f64 = 1.0 / 40.0;
+/// At rest, one second in so many brings one letter to life, which then shows so many others until it is itself again.
+const SELDOM: u32 = 5;
+const OTHERS: u32 = 4;
 /// The letters that Nix uses in the names of the store.
 const LETTERS: &[u8; 32] = b"0123456789abcdfghijklmnpqrsvwxyz";
 /// Size of a letter where there is room, and the smallest one for jobs with very many packages.
@@ -104,6 +108,16 @@ struct Grid {
 /// The corners of something that is drawn.
 type Shape = Vec<(f64, f64)>;
 
+/// A letter with its color, or a gap.
+type Letter = Option<(u8, gdk::RGBA)>;
+
+/// One line of letters, and the picture of it. Most lines stay the same from one picture to the next.
+#[derive(Default)]
+struct Line {
+    letters: Vec<Letter>,
+    picture: Option<gsk::RenderNode>,
+}
+
 /// How a piece looks right now.
 struct Look {
     color: gdk::RGBA,
@@ -130,6 +144,8 @@ mod imp {
         pub(super) mode: Cell<Mode>,
         /// What the letters say, line by line.
         pub(super) text: RefCell<String>,
+        /// The lines as they were drawn last.
+        pub(super) lines: RefCell<Vec<Line>>,
         pub(super) names: RefCell<Vec<String>>,
         /// Which package each piece belongs to, in the order in which they began.
         pub(super) owners: RefCell<Vec<usize>>,
@@ -269,6 +285,34 @@ impl Logo {
         self.queue_draw();
     }
 
+    /// Now and then, one letter of the logo at rest looks for its place again. The other styles stand still: a triangle or
+    /// a pixel is so large that it would only blink.
+    pub fn stay_awake(&self) {
+        motion::repeat(self, Duration::from_secs(1), |logo| {
+            let (own, now) = (logo.imp(), logo.now());
+            let is_letters = own.grid.get().is_some_and(|grid| grid.emblem == Emblem::Letters);
+            if !is_letters || own.mode.get() != Mode::Done || now < own.moves_until.get() {
+                return;
+            }
+            let count = own.pieces.borrow().len();
+            if let Some(at) = restless(now as usize, count).filter(|_| motion::may_play(logo)) {
+                own.pieces.borrow_mut()[at].since = now;
+                logo.settle(OTHERS);
+            }
+        });
+    }
+
+    /// Draws one letter that looks for its place. The clock of the window would ask for ten times as many pictures.
+    fn settle(&self, left: u32) {
+        self.queue_draw();
+        if left > 0 {
+            let logo = self.downgrade();
+            glib::timeout_add_local_once(Duration::from_secs_f64(APPEARS / f64::from(OTHERS)), move || {
+                logo.upgrade().inspect(|logo| logo.settle(left - 1));
+            });
+        }
+    }
+
     pub fn set_mode(&self, mode: Mode) {
         let own = self.imp();
         if own.mode.replace(mode) != mode {
@@ -311,6 +355,7 @@ impl Logo {
             if is_enough(&pieces) {
                 own.pieces.replace(pieces);
                 own.grid.set(Some(grid));
+                own.lines.take();
                 own.is_fresh.set(true);
                 return;
             }
@@ -582,7 +627,7 @@ impl Logo {
         pieces: impl Iterator<Item = (&'a Piece, Option<Look>)>,
         now: f64,
     ) {
-        let mut lines: Vec<Vec<Option<(u8, gdk::RGBA)>>> = vec![vec![None; grid.columns]; grid.rows];
+        let mut lines: Vec<Vec<Letter>> = vec![vec![None; grid.columns]; grid.rows];
         for (index, (piece, look)) in pieces.enumerate() {
             let Some(look) = look else { continue };
             let turn = (now * 16.0) as usize;
@@ -596,37 +641,49 @@ impl Logo {
         let left = (f64::from(self.width()) - grid.columns as f64 * grid.advance) / 2.0;
         let top = (f64::from(self.height()) - grid.rows as f64 * grid.height) / 2.0;
         let layout = self.layout(grid.letter);
-        for (row, line) in lines.iter().enumerate() {
-            let Some(end) = line.iter().rposition(Option::is_some) else { continue };
-            let line = &line[..=end];
-            let text: String =
-                line.iter().map(|one| one.map_or(' ', |(letter, _)| char::from(letter))).collect();
-            let colors = pango::AttrList::new();
-            let mut start = 0;
-            for part in line.chunk_by(|one, other| one.map(|one| one.1) == other.map(|other| other.1)) {
-                if let Some((_, color)) = part[0] {
-                    let part_of = |value: f32| (value * 65535.0) as u16;
-                    let tint = [color.red(), color.green(), color.blue()].map(part_of);
-                    let mut attributes: [pango::Attribute; 2] = [
-                        pango::AttrColor::new_foreground(tint[0], tint[1], tint[2]).into(),
-                        pango::AttrInt::new_foreground_alpha(part_of(color.alpha()).max(1)).into(),
-                    ];
-                    for attribute in &mut attributes {
-                        attribute.set_start_index(start as u32);
-                        attribute.set_end_index((start + part.len()) as u32);
-                    }
-                    attributes.into_iter().for_each(|attribute| colors.insert(attribute));
-                }
-                start += part.len();
+        let mut drawn = self.imp().lines.borrow_mut();
+        drawn.resize_with(grid.rows, Line::default);
+        for (row, (letters, line)) in lines.into_iter().zip(&mut *drawn).enumerate() {
+            if line.letters != letters {
+                line.picture = picture(&layout, &letters);
+                line.letters = letters;
             }
-            layout.set_text(&text);
-            layout.set_attributes(Some(&colors));
+            let Some(picture) = &line.picture else { continue };
             snapshot.save();
             snapshot.translate(&graphene::Point::new(left as f32, (top + row as f64 * grid.height) as f32));
-            snapshot.append_layout(&layout, &gdk::RGBA::WHITE);
+            snapshot.append_node(picture);
             snapshot.restore();
         }
     }
+}
+
+/// A line of letters, each in its own color.
+fn picture(layout: &pango::Layout, letters: &[Letter]) -> Option<gsk::RenderNode> {
+    let line = &letters[..=letters.iter().rposition(Option::is_some)?];
+    let text: String = line.iter().map(|one| one.map_or(' ', |(letter, _)| char::from(letter))).collect();
+    let colors = pango::AttrList::new();
+    let mut start = 0;
+    for part in line.chunk_by(|one, other| one.map(|one| one.1) == other.map(|other| other.1)) {
+        if let Some((_, color)) = part[0] {
+            let part_of = |value: f32| (value * 65535.0) as u16;
+            let tint = [color.red(), color.green(), color.blue()].map(part_of);
+            let mut attributes: [pango::Attribute; 2] = [
+                pango::AttrColor::new_foreground(tint[0], tint[1], tint[2]).into(),
+                pango::AttrInt::new_foreground_alpha(part_of(color.alpha()).max(1)).into(),
+            ];
+            for attribute in &mut attributes {
+                attribute.set_start_index(start as u32);
+                attribute.set_end_index((start + part.len()) as u32);
+            }
+            attributes.into_iter().for_each(|attribute| colors.insert(attribute));
+        }
+        start += part.len();
+    }
+    layout.set_text(&text);
+    layout.set_attributes(Some(&colors));
+    let snapshot = gtk::Snapshot::new();
+    snapshot.append_layout(layout, &gdk::RGBA::WHITE);
+    snapshot.to_node()
 }
 
 /// Colors come in a few steps only, so that thousands of pieces stay a handful of shapes.
@@ -661,6 +718,12 @@ fn noise(place: usize, time: usize) -> u32 {
     number ^= number >> 15;
     number = number.wrapping_mul(0x2c1b_3c6d);
     number ^ (number >> 13)
+}
+
+/// The piece that comes to life in this second, if there is one. The next one is always far from the last one.
+fn restless(second: usize, count: usize) -> Option<usize> {
+    let golden = (second as f64 * 0.618_034).fract();
+    (count > 0 && noise(second, 7).is_multiple_of(SELDOM)).then_some((golden * count as f64) as usize)
 }
 
 /// A text that is still being decoded: what is known so far, and letters that look for their place.
@@ -839,6 +902,15 @@ mod tests {
             assert!((area / (6.0 * 387.0 / 3.0_f64.sqrt()) - 1.0).abs() < 0.04, "{area}");
         }
         assert!((swing(1.0) - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn letters_come_to_life_now_and_then() {
+        assert_eq!(restless(5, 0), None);
+        let places: Vec<usize> = (50_000..50_600).filter_map(|second| restless(second, 900)).collect();
+        assert!((100..200).contains(&places.len()), "{}", places.len());
+        assert!(places.iter().all(|at| *at < 900));
+        assert!(places.windows(2).all(|pair| pair[0].abs_diff(pair[1]) > 9));
     }
 
     #[test]

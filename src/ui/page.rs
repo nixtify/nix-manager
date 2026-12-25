@@ -307,12 +307,13 @@ impl App {
         self.page.set(page);
         let Some(pages) = self.pages() else { return };
         let living = pages.get(self, page);
-        let before = pages.seen.replace(Some(page)).filter(|before| *before != page);
-        if let Some(before) = before.and_then(|before| pages.find(before)) {
+        let before = pages.seen.replace(Some(page));
+        let is_other = before != Some(page);
+        if let Some(before) = before.filter(|_| is_other).and_then(|before| pages.find(before)) {
             before.shown(false);
         }
         self.catch_up();
-        if before.is_some() || pages.stack.visible_child_name().is_none_or(|name| name != page.name()) {
+        if is_other {
             living.shown(true);
             self.show_bar();
         }
