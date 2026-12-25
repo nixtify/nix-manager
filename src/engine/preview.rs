@@ -69,7 +69,9 @@ pub fn guess(installed: &Packages, inputs: &[Input], updates: &BTreeMap<String, 
     for input in inputs.iter().filter(|input| updates.contains_key(&input.name) && input.origin.is_nixpkgs())
     {
         if let Some(channel) = input.origin.branch().filter(|branch| index::is_channel(branch)) {
-            preview.changes = Index::update(channel)?.estimate(installed);
+            // Whoever checks for updates gets a newer list anyway, and asking for one here takes some seconds.
+            let index = Index::recall(channel).map_or_else(|| Index::update(channel), Ok)?;
+            preview.changes = index.estimate(installed);
         }
     }
     Ok(preview)
