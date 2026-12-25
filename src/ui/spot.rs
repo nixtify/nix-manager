@@ -117,6 +117,7 @@ fn short(task: &Task) -> String {
         },
         Task::RestorePrograms { number } => format!("Version {number}"),
         Task::SetSplash { .. } => "Boot splash".into(),
+        Task::Dots(_) => "Dots".into(),
         Task::Unknown => "Job".into(),
     }
 }
@@ -159,6 +160,7 @@ fn failure(task: &Task) -> &'static str {
         Task::CleanUp => "Clean up failed",
         Task::Pull => "Pull failed",
         Task::AddProgram { .. } => "Install failed",
+        Task::Dots(_) => "Dots failed",
         Task::Optimise | Task::RestorePrograms { .. } | Task::SetSplash { .. } | Task::Unknown => {
             "Job failed"
         }
