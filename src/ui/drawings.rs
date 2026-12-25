@@ -37,6 +37,26 @@ pub fn rounded(context: &cairo::Context, (x, y, width, height): (f64, f64, f64, 
     context.close_path();
 }
 
+/// A place in a bar: where it is and how large.
+pub type Place = (f64, f64, f64, f64);
+
+/// A block for something that is in use.
+pub fn block(context: &cairo::Context, place: Place, color: Color) {
+    rounded(context, place, f64::from(pxf(2.0) * look().corners));
+    paint(context, color, 1.0);
+    let _ = context.fill();
+}
+
+/// Only the edge of a block: room that can be given back.
+pub fn hollow(context: &cairo::Context, (x, y, width, height): Place, color: Color) {
+    // A line of one pixel is sharp if its middle is in the middle of a pixel.
+    let place = (x + 0.5, y + 0.5, width - 1.0, height - 1.0);
+    rounded(context, place, f64::from(pxf(2.0) * look().corners));
+    context.set_line_width(1.0);
+    paint(context, color, 1.0);
+    let _ = context.stroke();
+}
+
 /// New, gone and changed things as small blocks, so many that the largest of all rows fills its place.
 pub fn amounts(counts: [usize; 3], most: usize) -> gtk::DrawingArea {
     let area = gtk::DrawingArea::builder().hexpand(true).content_height(px(8.0)).build();

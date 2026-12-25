@@ -4,6 +4,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
     fs,
+    time::Instant,
 };
 
 use anyhow::Result;
@@ -14,11 +15,16 @@ use super::{
     index::{self, Index},
     live::Live,
     lock::Input,
-    place::Place,
+    place::{self, Place},
     prepare::{self, Worked},
     store::{self, Changes, Graph, Packages},
 };
 use crate::util::Cancel;
+
+/// The file that says how many seconds the exact answer took the last time.
+const TOOK: &str = "exact.json";
+/// Anything faster was known from before, which says nothing about the next time.
+const QUICK: u64 = 3;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Preview {
@@ -88,13 +94,23 @@ pub fn exact(
     live: &Live,
     cancel: &Cancel,
 ) -> Result<Preview> {
+    let start = Instant::now();
     let (worked, _) = prepare::work_out(place, updates, live, cancel, false)?;
+    let seconds = start.elapsed().as_secs();
+    if seconds >= QUICK {
+        let _ = place::remember(&place::cache(TOOK), &seconds);
+    }
     Ok(Preview {
         updates: updates.clone(),
         changes: changes(installed, &worked),
         exact: Some(summary(&worked)),
         trouble: None,
     })
+}
+
+/// How many seconds the exact answer took the last time.
+pub fn exact_took() -> Option<u64> {
+    place::recall(&place::cache(TOOK))
 }
 
 fn summary(worked: &Worked) -> Exact {

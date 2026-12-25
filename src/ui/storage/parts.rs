@@ -10,7 +10,7 @@ use gtk::{cairo, prelude::*};
 
 use super::super::{
     App,
-    drawings::{paint, rounded},
+    drawings::{block, hollow},
     look,
     motion::{self, Spring},
     pane::Pane,
@@ -19,7 +19,7 @@ use super::super::{
 };
 use crate::{
     engine::usage::{Part, Usage},
-    theme::{Color, Palette},
+    theme::Palette,
 };
 
 /// At 100%: how tall the bar is, how far it is from one block to the next, how much of that is empty, and how much more
@@ -109,9 +109,8 @@ fn entry(part: Part) -> (gtk::ToggleButton, gtk::Label) {
     let owner = button.downgrade();
     sample.set_draw_func(move |_, context, _, height| {
         let is_chosen = owner.upgrade().is_some_and(|owner| owner.is_active());
-        let color = color(&look().palette, part, is_chosen);
-        for block in 0..2 {
-            draw(context, f64::from(pxf(STEP) * block as f32).round(), f64::from(height), color);
+        for at in [0.0, STEP] {
+            draw(context, &look().palette, (part, is_chosen), f64::from(pxf(at)).round(), height.into());
         }
     });
     let redrawn = sample.clone();
@@ -126,17 +125,15 @@ fn entry(part: Part) -> (gtk::ToggleButton, gtk::Label) {
     (button, size)
 }
 
-/// The chosen part is bright. Red is only for what can go.
-fn color(palette: &Palette, part: Part, is_chosen: bool) -> Color {
-    let full = if part == Part::Free { palette.error } else { palette.primary };
-    if is_chosen { full } else { palette.surface_highest.mix(full, 0.38) }
-}
-
-fn draw(context: &cairo::Context, x: f64, height: f64, color: Color) {
-    let wide = f64::from(pxf(STEP - SPACE)).round();
-    rounded(context, (x, 0.0, wide, height), f64::from(pxf(2.0) * look().corners));
-    paint(context, color, 1.0);
-    let _ = context.fill();
+/// Draws a block of a part at this place. The chosen part is bright, and what can go has nothing inside.
+fn draw(context: &cairo::Context, palette: &Palette, (part, is_chosen): (Part, bool), x: f64, height: f64) {
+    let place = (x, 0.0, f64::from(pxf(STEP - SPACE)).round(), height);
+    match part {
+        Part::Free if is_chosen => hollow(context, place, palette.primary),
+        Part::Free => hollow(context, place, palette.on_surface_variant.mix(palette.surface, 0.3)),
+        _ if is_chosen => block(context, place, palette.primary),
+        _ => block(context, place, palette.surface_highest.mix(palette.primary, 0.38)),
+    }
 }
 
 /// How many blocks each part gets. What is there has at least one, and together they are as many as their sizes say.
@@ -238,11 +235,12 @@ impl Bar {
         area.set_draw_func(move |_, context, width, height| {
             let (look, layout, height) = (look(), drawn.layout(width), f64::from(height));
             for (part, place) in Part::ALL.into_iter().zip(&layout.parts) {
-                let color = color(&look.palette, part, part == drawn.chosen.get());
-                layout.blocks(place).for_each(|x| draw(context, x, height, color));
+                let part = (part, part == drawn.chosen.get());
+                layout.blocks(place).for_each(|x| draw(context, &look.palette, part, x, height));
             }
             let color = look.palette.surface.mix(look.palette.surface_highest, 0.6);
-            layout.blocks(&layout.empty).for_each(|x| draw(context, x, height, color));
+            let wide = f64::from(pxf(STEP - SPACE)).round();
+            layout.blocks(&layout.empty).for_each(|x| block(context, (x, 0.0, wide, height), color));
         });
         let pointed = Rc::clone(&shown);
         area.connect_query_tooltip(move |area, x, _, _, tooltip| {
