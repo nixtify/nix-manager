@@ -7,12 +7,11 @@ use super::{
         App,
         data::Data,
         narrow,
-        widgets::{Slot, card, icon, label, line, titled},
+        widgets::{Slot, card, icon, label, line, titled, whole_on_hover},
         words,
     },
     Need,
     module::is_console,
-    whole_on_hover,
 };
 
 pub struct Health {

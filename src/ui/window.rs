@@ -470,6 +470,27 @@ impl App {
         view.as_ref().is_some_and(|view| view.window.is_visible() && (floats || view.window.is_active()))
     }
 
+    /// Opens a page in the browser.
+    pub(super) fn open_page(self: &Rc<Self>, address: &str) {
+        // Descriptions come from the internet, so only ordinary web pages are opened.
+        if !address.starts_with("https://") && !address.starts_with("http://") {
+            return;
+        }
+        let come_back = self.step_aside();
+        let app = Rc::clone(self);
+        gtk::UriLauncher::new(address).launch(
+            gtk::Window::NONE,
+            gtk::gio::Cancellable::NONE,
+            move |result| {
+                if let Err(error) = result {
+                    come_back();
+                    app.tell(format!("Cannot open the page: {error}"), true);
+                }
+                // The browser is what somebody wants to see now, so the panel stays away.
+            },
+        );
+    }
+
     /// Makes room for a window of another program, such as a file dialog, a browser or a password prompt. It would
     /// open behind the overlay. The returned function brings the panel back.
     pub(super) fn step_aside(self: &Rc<Self>) -> impl FnOnce() + use<> {
