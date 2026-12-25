@@ -278,6 +278,7 @@ logo {{ color: {primary}; }}
 /* Overview */
 .key {{ font-size: {caption}; font-weight: 600; }}
 .data {{ color: {variant}; }}
+.data.bad {{ color: {error}; opacity: 1; }}
 .fact {{ color: {secondary}; font-weight: 600; }}
 .second, .lamps {{ color: {secondary}; }}
 .title.large {{ font-size: {huge}; }}
@@ -286,16 +287,18 @@ button.way:hover {{ background: transparent; color: {on_surface}; }}
 button.way:hover .fill {{ background: linear-gradient(to bottom, {surface}, {container} {fade}); }}
 button.way:hover .framed {{ border-color: {hover}; }}
 button.way:hover .head > .section {{ color: {hover}; }}
-button.way.primary {{ background: transparent; color: {on_surface}; font-weight: 400; }}
-.way.primary .framed {{ border-color: {primary}; }}
-.way.primary .head > .section {{ color: {primary}; }}
+/* A block like those of the bars says that this is what waits for somebody. */
+.way.marked .head > .section, .way.marked .key {{
+  color: {primary}; padding-right: calc(2 * {space_s} + {mark});
+  background: linear-gradient({primary}, {primary}) no-repeat calc(100% - {space_s}) 50% / {mark} {mark};
+}}
+.way.marked .key {{ padding-right: calc({space_s} + {mark}); background-position: 100% 50%; }}
 button.way.filled {{
   background: {container}; border: 1px solid {card_border}; border-radius: {r_xl}; padding: {card};
 }}
-button.way.filled.primary {{ background: {primary}; color: {on_primary}; border-color: transparent; }}
 button.way.filled:hover {{ background: {hover}; color: {on_hover}; border-color: transparent; }}
-.way.filled.primary .dim, .way.filled.primary .data, .way.filled:hover .dim, .way.filled:hover .data {{ color: inherit; opacity: 0.75; }}
-.way.filled.primary .mono, .way.filled.primary .lamps, .way.filled:hover .mono, .way.filled:hover .lamps, .way.filled.primary .fact, .way.filled:hover .fact {{ color: inherit; }}
+.way.filled:hover .dim, .way.filled:hover .data {{ color: inherit; opacity: 0.75; }}
+.way.filled:hover .mono, .way.filled:hover .lamps, .way.filled:hover .fact, .way.filled:hover .bad, .way.filled:hover .key {{ color: inherit; }}
 .block {{ background: {highest}; color: {on_surface}; border-radius: {r_md}; min-height: {control}; font-size: {caption}; font-weight: 600; font-variant-numeric: tabular-nums; }}
 .framed .block {{ font-family: monospace; }}
 .block.running {{ background: {secondary}; color: {surface}; }}
@@ -361,6 +364,7 @@ scrolledwindow undershoot, scrolledwindow overshoot {{ background: none; }}
         thin = px(3.0),
         tab = px(3.0),
         edge = px(2.0),
+        mark = px(7.0),
         space_xs = px(4.0),
         space_s = px(8.0),
         space_m = px(12.0),

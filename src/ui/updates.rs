@@ -132,7 +132,7 @@ impl Living for Updates {
 }
 
 /// "about 124 packages, 512 MB"
-fn in_short(preview: Option<&Preview>) -> String {
+pub fn in_short(preview: Option<&Preview>) -> String {
     let Some(preview) = preview else { return "Finding out which packages change".into() };
     let count = words::count(preview.changes.list.len(), "package");
     match &preview.exact {

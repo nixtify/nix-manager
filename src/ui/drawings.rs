@@ -370,61 +370,100 @@ pub fn form(form: WindowMode, side: Side) -> gtk::DrawingArea {
     area
 }
 
-/// A row of small lamps below a number. It takes the color of the text around it, so it stays visible on every
-/// background. Each lamp has its own light, from 0 to 1.
+/// A row of small lamps below a number. They take the color of the text around them, so they stay visible on every
+/// background.
 #[derive(Clone)]
 pub struct Lamps {
     pub area: gtk::DrawingArea,
-    lights: Rc<RefCell<Vec<f32>>>,
+    shows: Rc<Cell<Shows>>,
 }
 
-/// How many lamps a row has.
-const LAMPS: usize = 30;
+/// What a row of lamps shows, in parts of 1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Shows {
+    /// It fills up from the left. The next lamp glows.
+    Filled(f64),
+    /// All of them are lit, and at the end so many are something else. Every lamp is one or the other.
+    Split(f64),
+}
+
+/// Whether a lamp belongs to the part at the end, and its light from 0 to 1.
+type Lamp = (bool, f32);
+
+/// How many lamps a row has, and the least room that each of them needs.
+const LAMPS: (usize, f32) = (30, 8.0);
 
 impl Lamps {
-    pub fn new() -> Self {
+    /// The part at the end has the color of the text that says what it is.
+    pub fn new(end: Option<&gtk::Label>) -> Self {
         let area = gtk::DrawingArea::builder().hexpand(true).content_height(px(12.0)).build();
         area.add_css_class("lamps");
         // The words beside it say the same.
         area.set_accessible_role(gtk::AccessibleRole::Presentation);
-        let lights: Rc<RefCell<Vec<f32>>> = Rc::default();
-        let shown = Rc::clone(&lights);
+        let shows = Rc::new(Cell::new(Shows::Filled(0.0)));
+        let (shown, end) = (Rc::clone(&shows), end.cloned());
         area.set_draw_func(move |area, context, width, height| {
-            let lights = shown.borrow();
             let gap = f64::from(pxf(3.0)).round();
-            let step = (f64::from(width) + gap) / lights.len().max(1) as f64;
-            let color = area.color();
-            for (at, light) in lights.iter().enumerate() {
+            let wide = f64::from(width) + gap;
+            let count = ((wide / f64::from(pxf(LAMPS.1))) as usize).clamp(1, LAMPS.0);
+            let step = wide / count as f64;
+            let colors = [Some(area.color()), end.as_ref().map(WidgetExt::color)];
+            for (at, (is_end, light)) in shown.get().lamps(count).into_iter().enumerate() {
                 let (start, end) = ((at as f64 * step).round(), ((at + 1) as f64 * step).round());
                 let place = (start, 0.0, end - start - gap, f64::from(height));
                 rounded(context, place, f64::from(pxf(2.0) * look().corners));
-                let alpha = color.alpha() * (0.18 + 0.82 * light);
-                context.set_source_rgba(
-                    color.red().into(),
-                    color.green().into(),
-                    color.blue().into(),
-                    alpha.into(),
-                );
+                let Some(color) = colors[usize::from(is_end)].or(colors[0]) else { continue };
+                context.set_source_color(&color.with_alpha(color.alpha() * (0.18 + 0.82 * light)));
                 let _ = context.fill();
             }
         });
-        Self { area, lights }
+        Self { area, shows }
     }
 
-    /// Lights up parts of a whole, one after another from the left. Each has a size, where 1 is all lamps, and a light.
-    pub fn show(&self, parts: &[(f64, f32)]) {
-        let light = |lamp: usize| {
-            let (from, to) = (lamp as f64 / LAMPS as f64, (lamp + 1) as f64 / LAMPS as f64);
-            let mut start = 0.0;
-            let mut sum = 0.0;
-            for (size, light) in parts {
-                let inside = (to.min(start + size) - from.max(start)).max(0.0) * LAMPS as f64;
-                sum += inside as f32 * light;
-                start += size;
+    /// Lights up a part of them, from the left.
+    pub fn fill(&self, part: f64) {
+        self.show(Shows::Filled(part));
+    }
+
+    /// Lights up all of them, and makes a part of them the end.
+    pub fn split(&self, end: f64) {
+        self.show(Shows::Split(end));
+    }
+
+    fn show(&self, shows: Shows) {
+        if self.shows.replace(shows) != shows {
+            self.area.queue_draw();
+        }
+    }
+}
+
+impl Shows {
+    fn lamps(self, count: usize) -> Vec<Lamp> {
+        let all = 0..count;
+        match self {
+            Self::Filled(part) => {
+                let light = |at: usize| (part * count as f64 - at as f64).clamp(0.0, 1.0) as f32;
+                all.map(|at| (false, light(at))).collect()
             }
-            sum
-        };
-        self.lights.replace((0..LAMPS).map(light).collect());
-        self.area.queue_draw();
+            Self::Split(end) => {
+                // What is there gets at least one, however little it is.
+                let least = usize::from(end > 0.0);
+                let end = ((end * count as f64).round() as usize).clamp(least, count);
+                all.map(|at| (at >= count - end, 1.0)).collect()
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lamps_say_how_much() {
+        assert_eq!(Shows::Filled(0.625).lamps(4), [(false, 1.0), (false, 1.0), (false, 0.5), (false, 0.0)]);
+        let end = |part: f64| Shows::Split(part).lamps(30).iter().filter(|(is_end, _)| *is_end).count();
+        assert_eq!([0.0, 0.001, 0.243, 1.0].map(end), [0, 1, 7, 30]);
+        assert!(Shows::Split(0.243).lamps(30).iter().all(|(_, light)| *light == 1.0));
     }
 }
