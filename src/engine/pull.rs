@@ -6,6 +6,7 @@ use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 
 use super::{
+    changed::Changed,
     explain::Problem,
     live::Live,
     nixlog::{self, Reader},
@@ -90,8 +91,10 @@ pub fn pull(place: &Place, live: &Live) -> Result<usize> {
     if remote.is_split() {
         return Err(Problem::new(
             "Both sides have new commits",
-            format!("Bring them together in {} first. Nothing was changed.", crate::paths::display(folder)),
+            format!("Bring them together in {} first.", crate::paths::display(folder)),
         )
+        .because("Some are only here and some only on the server.")
+        .after_change()
         .into());
     }
     if remote.waiting.is_empty() {
@@ -111,11 +114,15 @@ pub fn pull(place: &Place, live: &Live) -> Result<usize> {
     if let Some(text) = &local {
         crate::util::write_atomic(&lock, text, 0o644)?;
     }
+    if merged.is_ok() {
+        live.has_changed(Changed::Configuration);
+    }
     place.check_conflicts()?;
-    merged.map_err(|error| Problem {
-        title: "The new commits do not fit".into(),
-        advice: "Your files are as they were before.".into(),
-        excerpt: error.to_string(),
+    merged.map_err(|error| {
+        Problem::new("The new commits do not fit", "Put your own changes into a commit, or take them back.")
+            .because("They change files that are changed here as well.")
+            .showing(error.to_string())
+            .after_change()
     })?;
     if local.is_some() {
         // The files are new already, so stopping here would leave them without what belongs to them.

@@ -1,8 +1,9 @@
 //! Starts other programs. Arguments are always a list, never a line for a shell.
 
 use std::{
+    fmt,
     io::{BufRead, BufReader, Read, Write},
-    os::unix::process::CommandExt,
+    os::unix::process::{CommandExt, ExitStatusExt},
     process::{Child, Command, Output, Stdio},
     sync::{
         Arc,
@@ -72,7 +73,7 @@ pub fn read_with(command: Command, input: &str) -> Result<String> {
 
 fn text(output: &Output, name: &str) -> Result<String> {
     if !output.status.success() {
-        bail!("{}", last_words(&String::from_utf8_lossy(&output.stderr), name));
+        return Err(Said::new(&String::from_utf8_lossy(&output.stderr), name).into());
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
@@ -121,7 +122,9 @@ pub fn output_within(mut command: Command, limit: Duration) -> Result<Output> {
 
 /// What a long command left behind.
 pub struct Outcome {
+    /// Nothing if it did not end by itself. Then there is the signal that ended it.
     pub code: Option<i32>,
+    pub signal: Option<i32>,
     pub stdout: String,
 }
 
@@ -196,11 +199,14 @@ pub fn follow(
     let stdout = printed.join().unwrap_or_default();
     stdout.lines().for_each(|text| log.line(text));
     cancel.check()?;
-    let code = status?.code();
-    if code != Some(0) {
-        log.line(&code.map_or("(it was killed)".into(), |code| format!("(it ended with {code})")));
+    let status = status?;
+    let (code, signal) = (status.code(), status.signal());
+    match (code, signal) {
+        (Some(0), _) => {}
+        (Some(code), _) => log.line(&format!("(it ended with {code})")),
+        (None, signal) => log.line(&format!("(it was ended by signal {})", signal.unwrap_or_default())),
     }
-    Ok(Outcome { code, stdout })
+    Ok(Outcome { code, signal, stdout })
 }
 
 fn signal(child: &Child, number: i32) {
@@ -215,17 +221,38 @@ fn send(pid: i32, number: i32) {
     }
 }
 
-/// The line that says what went wrong, which is usually one of the last ones.
-fn last_words(text: &str, name: &str) -> String {
-    let lines: Vec<&str> = text.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
-    lines
-        .iter()
-        .rev()
-        .find(|line| line.starts_with("error:") || line.starts_with("fatal:"))
-        .or(lines.last())
-        .map(|line| line.trim_start_matches("error:").trim_start_matches("fatal:").trim().to_string())
-        .filter(|line| !line.is_empty())
-        .unwrap_or_else(|| format!("{name} did not work"))
+/// What a short command said before it failed.
+#[derive(Debug)]
+pub struct Said {
+    /// The line that says what went wrong, which is usually one of the last ones.
+    line: String,
+    /// All of it. Git often has the reason of its last line in the one before.
+    pub all: String,
+}
+
+impl Said {
+    fn new(text: &str, name: &str) -> Self {
+        let lines: Vec<&str> = text.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
+        let is_error = |line: &&&str| line.starts_with("error:") || line.starts_with("fatal:");
+        let line = lines.iter().rev().find(is_error).or(lines.last()).copied().unwrap_or_default();
+        let line = line.trim_start_matches("error:").trim_start_matches("fatal:").trim();
+        let line = if line.is_empty() { format!("{name} did not work") } else { line.to_string() };
+        Self { all: if lines.is_empty() { line.clone() } else { lines.join("\n") }, line }
+    }
+}
+
+impl fmt::Display for Said {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str(&self.line)
+    }
+}
+
+impl std::error::Error for Said {}
+
+/// Everything that an error knows, for those who look for its reason.
+pub fn said(error: &anyhow::Error) -> String {
+    let all = error.chain().find_map(|cause| cause.downcast_ref::<Said>()).map(|said| said.all.clone());
+    all.map_or_else(|| format!("{error:#}"), |all| format!("{error:#}\n{all}"))
 }
 
 #[cfg(test)]

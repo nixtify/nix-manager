@@ -5,6 +5,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
+    time::Duration,
 };
 
 use anyhow::{Context, Result};
@@ -14,6 +15,7 @@ use super::{
     check::{Check, State},
     generations,
     index::{self, Index},
+    known,
     live::Live,
     lock::{self, Origin},
     nixlog::{self, Reader},
@@ -88,7 +90,7 @@ struct Element {
 }
 
 /// The link that stands for the profile of this user.
-fn link() -> PathBuf {
+pub(super) fn link() -> PathBuf {
     let usual = paths::state_home().join("nix/profiles/profile");
     let short = paths::home().join(".nix-profile");
     match fs::read_link(&short) {
@@ -249,7 +251,7 @@ fn link_or_new() -> Result<PathBuf> {
 /// Installs a package. `source` is a flake, such as `github:NixOS/nixpkgs/nixos-unstable`.
 pub fn add(source: &str, attribute: &str, allows_unfree: bool, live: &Live, cancel: &Cancel) -> Result<()> {
     live.step("Look up", format!("Looking up {attribute}"));
-    let mut command = run::nix(&["profile", "add"]);
+    let mut command = run::nix(&["profile", word_for_adding()]);
     if allows_unfree {
         command.env("NIXPKGS_ALLOW_UNFREE", "1").arg("--impure");
     }
@@ -257,6 +259,21 @@ pub fn add(source: &str, attribute: &str, allows_unfree: bool, live: &Live, canc
     command.arg(format!("{source}#{}", quoted.join(".")));
     step_when_loading(live);
     change(command, live, cancel)
+}
+
+/// Nix has a new name for it since 2.30, and Lix does not know that one.
+fn word_for_adding() -> &'static str {
+    let version = run::read_within(run::nix(&["--version"]), Duration::from_secs(5)).unwrap_or_default();
+    if knows_add(&version) { "add" } else { "install" }
+}
+
+/// "nix (Nix) 2.34.6", "nix (Lix, like Nix) 2.95.4"
+fn knows_add(version: &str) -> bool {
+    let first = version.lines().next().unwrap_or_default();
+    let mut numbers = first.rsplit(' ').next().unwrap_or_default().split('.').map(str::parse::<u32>);
+    let (large, small) = (numbers.next().and_then(Result::ok), numbers.next().and_then(Result::ok));
+    // Without any answer it is most likely a new one.
+    !first.contains("Lix") && large.zip(small).is_none_or(|version| version >= (2, 30))
 }
 
 /// Names such as `7zz` must be quoted.
@@ -271,16 +288,44 @@ pub fn remove(name: &str, live: &Live, cancel: &Cancel) -> Result<()> {
     change(run::nix(&["profile", "remove", name]), live, cancel)
 }
 
-/// Brings programs to their newest version. Programs that are not free need to be allowed again each time.
-pub fn upgrade(names: &[String], allows_unfree: bool, live: &Live, cancel: &Cancel) -> Result<()> {
+/// Brings programs to their newest version. The answer names those that are different now.
+pub fn upgrade(names: &[String], live: &Live, cancel: &Cancel) -> Result<Vec<String>> {
     live.step("Look up", "Asking for new versions");
+    let before = read();
+    // They were allowed when they were installed, and Nix has forgotten that.
+    let allows_unfree = before.iter().filter(|entry| names.contains(&entry.name)).any(may_be_unfree);
     let mut command = run::nix(&["profile", "upgrade", "--refresh", "--no-write-lock-file"]);
     if allows_unfree {
         command.env("NIXPKGS_ALLOW_UNFREE", "1").arg("--impure");
     }
     command.args(names);
     step_when_loading(live);
-    change(command, live, cancel)
+    change(command, live, cancel)?;
+    Ok(updated(&before, &read()))
+}
+
+/// Whether a program needs a word to be updated, because it is not free or because nobody knows that.
+fn may_be_unfree(entry: &Entry) -> bool {
+    let channel = entry.origin.branch().filter(|branch| index::is_channel(branch));
+    let index = channel.and_then(Index::recall);
+    let is_free = index.as_ref().and_then(|index| index.get(entry.short())).map(|one| one.is_free);
+    entry.origin.is_nixpkgs() && is_free != Some(true)
+}
+
+fn updated(before: &[Entry], after: &[Entry]) -> Vec<String> {
+    let is_new = |entry: &&Entry| before.iter().any(|old| old.name == entry.name && old.paths != entry.paths);
+    after.iter().filter(is_new).map(|entry| entry.name.clone()).collect()
+}
+
+/// "2 programs are new, nothing newer for mpv"
+pub fn outcome(wanted: &[String], updated: &[String]) -> String {
+    let same: Vec<String> = wanted.iter().filter(|name| !updated.contains(name)).cloned().collect();
+    let new = match updated {
+        [] => return format!("There is nothing newer for {}", known::names(&same)),
+        [one] => format!("{one} is updated"),
+        _ => format!("{} programs are updated", updated.len()),
+    };
+    if same.is_empty() { new } else { format!("{new}. There is nothing newer for {}", known::names(&same)) }
 }
 
 /// Goes back to an earlier state of the profile.
@@ -313,6 +358,38 @@ fn step_when_loading(live: &Live) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_an_update_brought() {
+        let entry = |name: &str, path: &str| Entry {
+            name: name.into(),
+            paths: vec![path.into()],
+            ..Entry::default()
+        };
+        let before = [entry("mpv", "1"), entry("vlc", "1"), entry("sox", "1")];
+        let after = [entry("mpv", "2"), entry("vlc", "1"), entry("sox", "2")];
+        let names = |list: &[&str]| -> Vec<String> { list.iter().map(|name| name.to_string()).collect() };
+        let new = updated(&before, &after);
+        assert_eq!(new, ["mpv", "sox"]);
+        assert_eq!(outcome(&names(&["mpv", "sox"]), &new), "2 programs are updated");
+        assert_eq!(outcome(&names(&["mpv"]), &names(&["mpv"])), "mpv is updated");
+        assert_eq!(outcome(&names(&["vlc"]), &[]), "There is nothing newer for vlc");
+        let some = outcome(&names(&["mpv", "vlc", "sox"]), &new);
+        assert_eq!(some, "2 programs are updated. There is nothing newer for vlc");
+    }
+
+    #[test]
+    fn older_versions_have_another_word() {
+        for (version, knows) in [
+            ("nix (Nix) 2.34.6", true),
+            ("nix (Nix) 2.28.5\n", false),
+            ("nix (Nix) 3.0pre", true),
+            ("nix (Lix, like Nix) 2.95.4\nSystem type: x86_64-linux", false),
+            ("", true),
+        ] {
+            assert_eq!(knows_add(version), knows, "{version}");
+        }
+    }
 
     #[test]
     fn a_profile_and_its_past() {
