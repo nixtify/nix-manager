@@ -8,6 +8,9 @@ pub mod check;
 #[allow(dead_code)]
 pub mod clients;
 pub mod commits;
+// The page about performance, which follows, needs all of this.
+#[allow(dead_code)]
+pub mod ending;
 pub mod explain;
 pub mod facts;
 pub mod generations;
