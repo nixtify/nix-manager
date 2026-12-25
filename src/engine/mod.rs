@@ -2,6 +2,8 @@
 
 pub mod check;
 pub mod commits;
+#[allow(dead_code, reason = "The page for it comes next")]
+pub mod details;
 pub mod edit;
 pub mod explain;
 pub mod facts;
@@ -13,6 +15,7 @@ pub mod listfile;
 pub mod lists;
 pub mod live;
 pub mod lock;
+mod modules;
 pub mod nixlog;
 pub mod place;
 pub mod prepare;
