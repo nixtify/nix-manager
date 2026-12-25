@@ -723,7 +723,7 @@ fn noise(place: usize, time: usize) -> u32 {
 /// The piece that comes to life in this second, if there is one. The next one is always far from the last one.
 fn restless(second: usize, count: usize) -> Option<usize> {
     let golden = (second as f64 * 0.618_034).fract();
-    (count > 0 && noise(second, 7).is_multiple_of(SELDOM)).then(|| (golden * count as f64) as usize)
+    (count > 0 && noise(second, 7).is_multiple_of(SELDOM)).then_some((golden * count as f64) as usize)
 }
 
 /// A text that is still being decoded: what is known so far, and letters that look for their place.
