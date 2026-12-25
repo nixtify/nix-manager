@@ -232,6 +232,7 @@ checkbutton:focus-visible > check {{ outline: 2px solid {secondary}; outline-off
 
 dropdown > button {{ padding: 0 {space_m}; }}
 dropdown arrow {{ color: inherit; min-width: {space_l}; min-height: {space_l}; }}
+popover {{ font: inherit; }}
 popover > contents {{
   background: {container}; color: {on_surface}; border: 1px solid {outline}; border-radius: {r_lg};
   padding: {space_xs}; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
