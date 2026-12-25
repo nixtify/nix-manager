@@ -390,13 +390,27 @@ impl Mosaic {
         let map = self.map(width);
         let (count, gap) = (count(map), self.gap());
         let all: f64 = shares.iter().sum();
+        let fixed: i32 = self.fixed(width, shares).iter().sum();
         let heights = self.visible(map, |part, (columns, rows)| {
             let (_, wide) = self.side(&columns, count, width);
             let (least, ..) = part.widget.measure(Orientation::Vertical, wide);
             let own: f64 = shares[rows].iter().sum();
-            (f64::from(least + gap) * all / own.max(f64::MIN_POSITIVE)).ceil() as i32 - gap
+            if own > 0.0 { (f64::from(least + gap) * all / own).ceil() as i32 } else { 0 }
         });
-        heights.into_iter().max().unwrap_or(0)
+        heights.into_iter().max().unwrap_or(0) + fixed - gap
+    }
+
+    /// How tall the rows without a share are, each with the gap below it. They take what they need and no more.
+    fn fixed(&self, width: i32, shares: &[f64]) -> Vec<i32> {
+        let map = self.map(width);
+        let mut fixed = vec![0; shares.len()];
+        self.visible(map, |part, (_, rows)| {
+            if rows.len() == 1 && shares[rows.start] == 0.0 {
+                let (least, ..) = part.widget.measure(Orientation::Vertical, width);
+                fixed[rows.start] = fixed[rows.start].max(least + self.gap());
+            }
+        });
+        fixed
     }
 
     /// The least and the wanted height of every row, and whether it takes the room that is left.
@@ -454,7 +468,7 @@ impl Mosaic {
                 }
                 edges
             },
-            |shares| divide(&shares, height + gap),
+            |shares| divide(&shares, &self.fixed(width, &shares), height + gap),
         );
         let far = f64::from(pxf(48.0));
         // A map can leave something out.
@@ -505,13 +519,16 @@ fn shares(map: &[&str]) -> Option<Vec<f64>> {
     map.iter().map(|row| row.split_once(' ')?.1.parse().ok()).collect()
 }
 
-/// Where every row begins if the height is divided as the numbers say. Every row has the gap below it.
-fn divide(shares: &[f64], height: i32) -> Vec<i32> {
+/// Where every row begins if the height is divided as the numbers say, after some have taken what they need. Every row
+/// has the gap below it.
+fn divide(shares: &[f64], fixed: &[i32], height: i32) -> Vec<i32> {
     let all = shares.iter().sum::<f64>().max(f64::MIN_POSITIVE);
-    let mut sum = 0.0;
-    let ends = shares.iter().map(|share| {
+    let rest = f64::from(height - fixed.iter().sum::<i32>());
+    let (mut sum, mut taken) = (0.0, 0);
+    let ends = shares.iter().zip(fixed).map(|(share, fixed)| {
         sum += share;
-        (f64::from(height) * sum / all).round() as i32
+        taken += fixed;
+        (rest * sum / all).round() as i32 + taken
     });
     std::iter::once(0).chain(ends).collect()
 }
@@ -598,8 +615,9 @@ mod tests {
         assert_eq!(shares(&map), Some(vec![340.0, 110.0, 50.0]));
         assert_eq!(shares(&["aab", "ccb"]), None);
         assert_eq!(place(&map, 'c'), Some((0..2, 1..3)));
-        assert_eq!(divide(&[340.0, 110.0, 50.0], 1000), [0, 680, 900, 1000]);
-        assert_eq!(divide(&[1.0; 3], 100), [0, 33, 67, 100]);
+        assert_eq!(divide(&[340.0, 110.0, 50.0], &[0; 3], 1000), [0, 680, 900, 1000]);
+        assert_eq!(divide(&[1.0; 3], &[0; 3], 100), [0, 33, 67, 100]);
+        assert_eq!(divide(&[30.0, 0.0, 10.0], &[0, 40, 0], 200), [0, 120, 160, 200]);
     }
 
     #[test]

@@ -94,6 +94,13 @@ pub fn icon(name: &str) -> gtk::DrawingArea {
     area
 }
 
+/// A symbol that is only a hint.
+pub fn small_icon(name: &str) -> gtk::DrawingArea {
+    let area = icon(name);
+    resize_icon(&area, crate::ui::scale() * 0.72);
+    area
+}
+
 fn resize_icon(area: &gtk::DrawingArea, scale: f32) {
     let size = (18.0 * scale).round() as i32;
     area.set_content_width(size);
