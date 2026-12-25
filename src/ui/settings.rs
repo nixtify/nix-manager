@@ -322,9 +322,9 @@ fn pages(app: &App, rows: &Rc<Rows>) -> Group {
 
 fn updates(rows: &Rc<Rows>, settings: &Settings) -> Group {
     let updates = Group::new(rows, "Updates");
-    let words = "When the window opens and an hour has passed";
+    let words = "When the window opens, at most hourly";
     updates.switch("Check for updates", words, value!(updates.check));
-    let words = "Works it out in the background, needs more time";
+    let words = "Slower, worked out in the background";
     updates.switch("Exact list of packages", words, value!(updates.exact));
     let list = with_current(&[3, 5, 10, 20, 30, 50], settings.generations.keep, |count| count.to_string());
     let words = "What stays when old ones are deleted";
@@ -335,14 +335,14 @@ fn updates(rows: &Rc<Rows>, settings: &Settings) -> Group {
 fn jobs(rows: &Rc<Rows>, settings: &Settings) -> Group {
     let jobs = Group::new(rows, "Jobs");
     let list = [("Tidy", Detail::Tidy), ("Detailed", Detail::Detailed)];
-    let words = "Detailed has more packages, their sizes and the network";
+    let words = "Detailed adds packages, sizes and network";
     jobs.options("While a job runs", words, value!(jobs.detail), list);
     let days = |days: u32| if days == 0 { "Always".into() } else { count(days as usize, "day") };
     let list = with_current(&[7, 30, 0], settings.jobs.keep, days);
-    let words = "With the full log. The newest ten always stay";
+    let words = "The newest ten always stay";
     jobs.options("Keep the history", words, value!(jobs.keep), list);
     jobs.switch("Notify when a job ends", "Also when the window is closed", value!(jobs.notify));
-    let words = "Computer, user and addresses. Passwords and tokens never get in";
+    let words = "And addresses. Passwords never get in";
     jobs.switch("Take names out of reports", words, value!(jobs.nameless));
     jobs
 }
