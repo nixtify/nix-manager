@@ -18,6 +18,9 @@ use anyhow::{Context, Result, bail};
 use super::recorder::Log;
 use crate::util::Cancel;
 
+/// How long a program may take to end after it was asked to.
+const PATIENCE: Duration = Duration::from_secs(8);
+
 /// A Nix command that works the same whatever the user's own settings say.
 pub fn nix(arguments: &[&str]) -> Command {
     let mut command = Command::new("nix");
@@ -169,16 +172,21 @@ pub fn follow(
     let guard = {
         let (ended, cancel, pid) = (Arc::clone(&ended), cancel.clone(), child.id() as i32);
         thread::spawn(move || {
-            let mut asked: Option<Instant> = None;
+            // How often it was asked to stop, and when that began.
+            let (mut times, mut since) = (0, Instant::now());
             while !ended.load(Ordering::Relaxed) {
-                match asked {
-                    None if cancel.is_cancelled() => {
-                        send(pid, libc::SIGINT);
-                        asked = Some(Instant::now());
+                if cancel.is_cancelled() {
+                    if times == 0 {
+                        since = Instant::now();
                     }
                     // Most programs clean up when they are asked to stop. Some never do.
-                    Some(since) if since.elapsed() > Duration::from_secs(8) => send(pid, libc::SIGKILL),
-                    _ => {}
+                    if since.elapsed() > PATIENCE {
+                        send(pid, libc::SIGKILL);
+                    } else if since.elapsed() >= Duration::from_secs(times) {
+                        // A shell that starts something in this moment misses it, so it is asked again every second.
+                        send(pid, libc::SIGINT);
+                        times += 1;
+                    }
                 }
                 thread::sleep(Duration::from_millis(50));
             }

@@ -6,7 +6,7 @@ use std::{
     rc::Rc,
 };
 
-use gtk::{gdk, prelude::*};
+use gtk::{StackTransitionType, gdk, prelude::*};
 
 use super::{
     App, activity, bar::Bar, dots::DotsPage, filled::Filled, generations::Generations, overview::Overview,
@@ -207,7 +207,7 @@ impl Pages {
     pub fn new(has_animations: bool) -> Self {
         let stack = gtk::Stack::builder().hexpand(true).vexpand(true).vhomogeneous(false).build();
         if has_animations {
-            stack.set_transition_type(gtk::StackTransitionType::Crossfade);
+            stack.set_transition_type(StackTransitionType::Crossfade);
             stack.set_transition_duration(FADE);
         }
         Self { stack, built: RefCell::default(), seen: Cell::default() }
@@ -306,6 +306,8 @@ impl App {
         let page = if self.has_page(page) { page } else { Page::Overview };
         self.page.set(page);
         let Some(pages) = self.pages() else { return };
+        let has_bar = || self.view.borrow().as_ref().is_some_and(|view| view.dock.widget.is_visible());
+        let had_bar = has_bar();
         let living = pages.get(self, page);
         let before = pages.seen.replace(Some(page));
         let is_other = before != Some(page);
@@ -320,7 +322,10 @@ impl App {
         if let Some(view) = &*self.view.borrow() {
             view.sidebar.choose(self, page);
         }
-        pages.stack.set_visible_child_name(page.name());
+        // The old page would lose the room for the bar, or get it, while it fades out.
+        let fade =
+            if has_bar() == had_bar { pages.stack.transition_type() } else { StackTransitionType::None };
+        pages.stack.set_visible_child_full(page.name(), fade);
     }
 
     /// Lets the page take back one thing before Esc closes the window.
