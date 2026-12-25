@@ -212,7 +212,7 @@ fn picture_of(steps: &[&str]) -> Option<&'static str> {
     match () {
         () if has(prepare::COMPARE) => Some("New system"),
         () if has(prepare::BUILD) => Some("Your programs"),
-        () if has(prepare::SWITCH) => Some("System"),
+        () if has(prepare::PASSWORD) && has(prepare::SWITCH) => Some("System"),
         () if has(storage::DELETE) || has(storage::LINK) || has(storage::REMOVE) => Some("Store"),
         () => None,
     }

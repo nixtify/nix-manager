@@ -532,17 +532,20 @@ impl State {
         if self.fraction.is_some() || self.items.is_empty() || !is_building {
             return self.fraction;
         }
-        let part = |kind: ItemKind| -> f64 {
-            self.items.iter().filter(|item| item.kind == kind).map(|item| self.past.part(item)).sum()
-        };
-        let mut downloads = part(ItemKind::Download);
-        if self.to_receive > 0 {
-            // Bytes are the better measure, because one package can be as large as a hundred others.
-            let share = (self.received as f64 / self.to_receive as f64).min(1.0);
-            downloads = share * self.count(ItemKind::Download).1 as f64;
+        // Everything counts by the time that it takes. A build can take as long as a thousand downloads, or no time.
+        let (mut done, mut all) = (0.0, 0.0);
+        for item in self.items.iter().filter(|item| item.kind == ItemKind::Build || self.to_receive == 0) {
+            let work = self.past.work(item).as_secs_f64();
+            done += work * self.past.part(item);
+            all += work;
         }
-        let rest = part(ItemKind::Build) + part(ItemKind::Delete);
-        Some(((downloads + rest) / self.items.len() as f64).min(0.99))
+        if self.to_receive > 0 {
+            // One package can be as large as a hundred others, so what arrives is counted in bytes.
+            let work = self.past.loading(self.to_receive).as_secs_f64();
+            done += work * (self.received as f64 / self.to_receive as f64).min(1.0);
+            all += work;
+        }
+        (all > 0.0).then(|| (done / all).min(0.99))
     }
 }
 

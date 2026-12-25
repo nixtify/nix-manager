@@ -13,6 +13,12 @@ use super::{
 const JOBS: usize = 20;
 /// A build without a version only writes a few settings or links. That never takes long.
 const SMALL: Duration = Duration::from_millis(300);
+/// What a build counts that nobody has done here yet. It can take a second or an hour.
+const UNKNOWN: Duration = Duration::from_secs(5);
+/// Bytes per second of a common connection, until a job has shown how fast this one is.
+const SPEED: f64 = 25e6;
+/// A download below this says nothing about the connection.
+const TELLS: u64 = 50_000_000;
 /// How long a download has to go on until anybody can say how fast it is.
 const SETTLES: Duration = Duration::from_secs(3);
 /// A build that takes so much longer than the last time will take as long as it wants.
@@ -25,6 +31,8 @@ pub struct Past {
     steps: HashMap<String, Duration>,
     /// Builds by the name of the package.
     builds: HashMap<String, Duration>,
+    /// Bytes per second of the last larger download.
+    speed: Option<f64>,
 }
 
 impl Past {
@@ -45,6 +53,9 @@ impl Past {
             let times = state.steps.iter().filter_map(|step| Some((step.name.to_string(), step.took?)));
             self.steps.extend(times);
         }
+        if self.speed.is_none() && state.course.amount() > TELLS {
+            self.speed = state.course.average();
+        }
         let builds = state.items.iter().filter(|item| item.kind == ItemKind::Build);
         for (item, took) in builds.filter_map(|item| Some((item, item.took?))) {
             if item.state == ItemState::Done {
@@ -61,6 +72,16 @@ impl Past {
     /// How long a build took. Only what nobody has built here yet is not known.
     pub fn build(&self, item: &Item) -> Option<Duration> {
         self.builds.get(&item.name).copied().or_else(|| item.version.is_empty().then_some(SMALL))
+    }
+
+    /// How much time an item counts for in the whole.
+    pub fn work(&self, item: &Item) -> Duration {
+        self.build(item).filter(|_| item.kind == ItemKind::Build).unwrap_or(UNKNOWN)
+    }
+
+    /// How long a download of this size takes, more or less.
+    pub fn loading(&self, bytes: u64) -> Duration {
+        Duration::from_secs_f64(bytes as f64 / self.speed.unwrap_or(SPEED).max(1.0))
     }
 
     /// How much of a build is probably done, if it takes as long as it did before.
@@ -159,6 +180,21 @@ mod tests {
         assert_eq!(left(vec![waiting("mesa"), waiting("helix")]), None);
         assert_eq!(left(vec![done("helix", 0)]), Some(Duration::ZERO));
         assert_eq!(past.left(&Live::new(&prepare::STEPS).lock()), None);
+    }
+
+    #[test]
+    fn a_long_build_is_more_than_a_thousand_downloads() {
+        let (mut old, mut past) = (State::default(), Past::default());
+        old.course.mark(0, 0.0);
+        old.course.mark(1_000_000_000, 10.0);
+        past.add(&old, false);
+        past.add(&loading(vec![build("mesa", "1", ItemState::Done, 90)]).lock(), false);
+        let live = loading(vec![build("mesa", "2", ItemState::Waiting, 0)]);
+        let mut state = live.lock();
+        state.items.extend(vec![Item { state: ItemState::Done, ..Item::default() }; 1000]);
+        (state.past, state.to_receive, state.received) = (past.into(), 1_000_000_000, 1_000_000_000);
+        let part = state.step_fraction().unwrap();
+        assert!((0.099..0.101).contains(&part), "{part}");
     }
 
     #[test]
