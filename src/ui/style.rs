@@ -255,9 +255,10 @@ flowbox, flowboxchild {{ padding: 0; margin: 0; background: transparent; }}
 .diff label {{ min-height: 0; }}
 .diff .new {{ color: {tertiary}; }}
 .diff .old {{ color: {error}; }}
-.seek {{ color: {variant}; padding: 0 {space_s} {space_xs} {space_s}; }}
+/* As in a terminal: no frame, only a line below it that is lit while somebody types. */
+.seek {{ color: {variant}; padding: 0 {space_s} {space_xs} {space_s}; margin-bottom: {space_xs}; border-bottom: 1px solid {outline}; }}
 .seek entry, .seek entry:hover, .seek entry:focus-within {{ background: transparent; border-color: transparent; padding: 0; min-height: {row}; }}
-.seek:focus-within {{ color: {primary}; }}
+.seek:focus-within {{ color: {primary}; border-color: {variant}; }}
 framed > .head > dropdown.aside, pane.console > dropdown.aside {{ padding: 0; }}
 dropdown.aside > button {{ background: transparent; border-color: transparent; min-height: {row}; padding: 0 {space_xs}; font-size: {caption}; }}
 dropdown.aside > button:hover {{ background: {hover}; color: {on_hover}; }}
