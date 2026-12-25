@@ -3,7 +3,7 @@
 mod columns;
 mod rows;
 
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, mem::take, rc::Rc};
 
 use gtk::{pango::EllipsizeMode, prelude::*};
 
@@ -119,6 +119,18 @@ impl Living for SettingsPage {
         if is_shown && let Some(warning) = warning(&self.app.mistakes.borrow()) {
             self.app.forget(|notice| notice.text == warning);
         }
+    }
+}
+
+impl App {
+    /// Takes back what is typed into the settings and not saved. Says whether there was something.
+    pub(super) fn stop_typing(self: &Rc<Self>) -> bool {
+        let is_typing =
+            self.page.get() == Page::Settings && !take(&mut self.choices.borrow_mut().typed).is_empty();
+        if is_typing {
+            self.changed_on(&[Page::Settings], What::CHOICE);
+        }
+        is_typing
     }
 }
 

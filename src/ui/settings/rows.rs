@@ -3,7 +3,7 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use gtk::{gdk, glib, prelude::*};
+use gtk::prelude::*;
 
 use super::super::{
     App,
@@ -326,17 +326,6 @@ impl Field {
                 field.value.change(&saving, entry.text().trim().into());
             }
         });
-        let (field, app) = (Rc::downgrade(self), Rc::clone(app));
-        let keys = gtk::EventControllerKey::new();
-        keys.connect_key_pressed(move |_, key, _, _| match field.upgrade() {
-            // One step back before the window closes.
-            Some(field) if key == gdk::Key::Escape && forget(&app) => {
-                field.update(&app);
-                glib::Propagation::Stop
-            }
-            _ => glib::Propagation::Proceed,
-        });
-        self.entry.add_controller(keys);
     }
 
     fn update(&self, app: &App) {

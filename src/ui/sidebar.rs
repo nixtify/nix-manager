@@ -108,6 +108,18 @@ impl Sidebar {
                 button.set_visible(listed.contains(other));
             }
         }
+        self.name_keys(&listed);
+    }
+
+    /// Says which keys lead to the pages, and what their names are where they do not stand beside the symbol.
+    fn name_keys(&self, listed: &[Page]) {
+        let has_names = self.spot.is_some() && !self.widget.has_css_class("compact");
+        for (page, button) in &self.buttons {
+            if let Some(keys) = page.keys(listed) {
+                let hint = if has_names { keys } else { format!("{} ({keys})", page.name()) };
+                button.set_tooltip_text(Some(&hint));
+            }
+        }
     }
 
     pub fn update(&self, app: &App) {
@@ -117,7 +129,7 @@ impl Sidebar {
     }
 
     /// Shows only the symbols where there is not enough room for words.
-    pub fn set_compact(&self, is_compact: bool) {
+    pub fn set_compact(&self, app: &App, is_compact: bool) {
         let Some(spot) = &self.spot else { return };
         spot.set_small(is_compact);
         set_class(&self.widget, "compact", is_compact);
@@ -127,6 +139,7 @@ impl Sidebar {
                 content.set_halign(if is_compact { Align::Center } else { Align::Start });
             }
         }
+        self.name_keys(&app.listed());
         hide_words(self.widget.upcast_ref(), is_compact);
     }
 }

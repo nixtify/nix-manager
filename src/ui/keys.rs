@@ -1,6 +1,6 @@
 //! What the keyboard can do everywhere in the window.
 
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 use gtk::{gdk, glib};
 
@@ -9,13 +9,19 @@ use super::{App, page::Page};
 impl App {
     pub(super) fn shortcuts(self: &Rc<Self>) -> gtk::EventControllerKey {
         let keys = gtk::EventControllerKey::new();
+        // Esc that is held down only takes back one thing, and does not close the window right after it.
+        let is_held = Rc::new(Cell::new(false));
+        let released = Rc::clone(&is_held);
+        keys.connect_key_released(move |_, _, _, _| released.set(false));
         let app = Rc::clone(self);
         keys.connect_key_pressed(move |_, key, _, modifiers| {
             let control = modifiers.contains(gdk::ModifierType::CONTROL_MASK);
             let number = key.to_unicode().and_then(|key| key.to_digit(10)).map(|number| number as usize);
             match key {
                 gdk::Key::Escape => {
-                    if !app.close_sheet() && !app.stop_seeking() {
+                    if app.close_sheet() || app.stop_seeking() || app.stop_typing() {
+                        is_held.set(true);
+                    } else if !is_held.get() {
                         app.close();
                     }
                 }

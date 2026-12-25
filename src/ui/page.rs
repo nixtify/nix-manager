@@ -56,6 +56,14 @@ impl Page {
         }
     }
 
+    /// The keys that lead to it, with these pages in the navigation.
+    pub fn keys(self, listed: &[Self]) -> Option<String> {
+        match self {
+            Self::Settings => Some("Ctrl+,".into()),
+            page => listed.iter().position(|other| *other == page).map(|at| format!("Ctrl+{}", at + 1)),
+        }
+    }
+
     pub fn named(word: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|page| page.name().eq_ignore_ascii_case(word))
     }
