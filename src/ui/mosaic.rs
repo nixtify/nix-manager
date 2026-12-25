@@ -39,6 +39,16 @@ struct Part {
     before: Cell<Option<Field>>,
 }
 
+impl Part {
+    /// By how much its size changes on the way to another map.
+    fn change(&self) -> f64 {
+        let area = |field: &Cell<Option<Field>>| field.get().map(|[_, _, width, height]| width * height);
+        let change =
+            area(&self.now).zip(area(&self.before)).map_or(1.0, |(now, before)| now / before.max(1.0));
+        change.max(1.0 / change.max(f64::MIN_POSITIVE))
+    }
+}
+
 /// Left, top, width and height.
 type Field = [f64; 4];
 
@@ -177,6 +187,16 @@ mod imp {
 
         fn size_allocate(&self, width: i32, height: i32, _: i32) {
             self.obj().arrange(width, height);
+        }
+
+        fn snapshot(&self, snapshot: &gtk::Snapshot) {
+            let parts = self.parts.borrow();
+            let mut parts: Vec<&Part> = parts.iter().filter(|part| part.widget.is_visible()).collect();
+            if self.moves.get() {
+                // The one that grows or shrinks most is on its way over the others.
+                parts.sort_by(|one, other| one.change().total_cmp(&other.change()));
+            }
+            parts.iter().for_each(|part| self.obj().snapshot_child(&part.widget, snapshot));
         }
     }
 }
