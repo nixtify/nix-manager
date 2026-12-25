@@ -228,8 +228,10 @@ impl Try<'_> {
             if tip != here {
                 repo.advance(&tip, live)?;
             }
-            self.got += news.len();
-            for new in &news {
+            // Where the version of this computer has won, nothing came.
+            let came: Vec<&Change> = news.iter().filter(|new| !self.keeps_own(&new.path)).collect();
+            self.got += came.len();
+            for new in came {
                 let from = new.by.as_ref().and_then(|commit| commit.computer()).unwrap_or_default();
                 live.line(new.path.display().to_string(), from);
             }
@@ -245,6 +247,12 @@ impl Try<'_> {
         let pushed = repo.push(&tip, &name, live, self.cancel)?;
         self.sent = going.len();
         Ok(pushed)
+    }
+
+    /// Whether somebody wants the version of this computer for a file, and for what the other one has in its place.
+    fn keeps_own(&self, path: &Path) -> bool {
+        let is_mine = |(file, winner): &(OsString, Winner)| *winner == Winner::Mine && path.starts_with(file);
+        self.order.winners.iter().any(is_mine)
     }
 
     /// Nothing is sent that somebody has not agreed to.

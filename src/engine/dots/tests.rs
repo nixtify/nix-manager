@@ -534,7 +534,7 @@ fn a_conflict_is_solved_file_by_file() {
     let one = Exchange { winners: winners[..1].to_vec(), ..exchange(Direction::Both) };
     assert_eq!(Problem::of(&desk.exchange(one).unwrap_err()).title, "“b/y” was changed on both sides");
     let done = desk.exchange(Exchange { winners, ..exchange(Direction::Both) }).unwrap();
-    assert_eq!(done.text, "Got 4 changes and sent 1");
+    assert_eq!(done.text, "Got 3 changes and sent 1");
     assert_eq!(desk.get("config/a/x/inside"), "a folder now\n");
     assert_eq!((desk.get("config/b/y"), desk.get("config/b/free")), ("mine\n".into(), "theirs\n".into()));
     assert_eq!((lab.on_server("config/b/y"), desk.status()), ("mine\n".into(), " M other.nix\n".into()));
