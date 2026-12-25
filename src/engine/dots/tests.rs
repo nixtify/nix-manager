@@ -10,7 +10,10 @@ use std::{
 };
 
 use super::*;
-use crate::{engine::history::Task, util::Scratch};
+use crate::{
+    engine::{changed::Changed, history::Task},
+    util::Scratch,
+};
 
 const START: [(&str, &str); 3] =
     [("config/a/x", "1\n2\n3\n4\n5\n6\n7\n"), ("config/b/y", "old\n"), ("other.nix", "x\n")];
@@ -118,11 +121,21 @@ impl Dots {
     }
 
     fn refusal(&self, direction: Direction) -> Problem {
-        Problem::of(&self.exchange(exchange(direction)).unwrap_err())
+        let problem = Problem::of(&self.exchange(exchange(direction)).unwrap_err());
+        assert!(!problem.reason.is_empty() && !problem.advice.is_empty(), "{problem:?}");
+        problem
     }
 
     fn obey(&self, order: Order) -> Result<Done> {
-        order.run(self, &Live::new(order.steps()), &Cancel::default())
+        self.watch(order).0
+    }
+
+    /// The same, with what the order says about changes.
+    fn watch(&self, order: Order) -> (Result<Done>, Changed) {
+        let live = Live::new(order.steps());
+        let done = order.run(self, &live, &Cancel::default());
+        let changed = live.lock().changed;
+        (done, changed)
     }
 
     fn folder(&self, name: &str) -> Folder {
@@ -187,7 +200,7 @@ fn every_folder_has_its_place() {
         ]
     );
     let own = dots.folder("own");
-    assert_eq!((own.size, own.is_managed), (Size { bytes: 4, files: 1, is_all: true }, false));
+    assert_eq!((own.size, own.is_managed), (folders::Size { bytes: 4, files: 1, is_all: true }, false));
     assert!(own.changed.is_some_and(|time| time > 1_700_000_000));
     assert!(dots.folder("a").is_managed && state.asked.is_some() && !state.is_automatic);
     assert_eq!((dots.folder("new").waiting, dots.folder("c").unsent), (1, 1));
@@ -229,6 +242,32 @@ fn folders_that_are_better_left_out() {
     );
     assert_eq!(all("clean"), [Caution::FromNix("link".into())]);
     assert!(all("tool").iter().all(|caution| !caution.text().is_empty()));
+}
+
+#[test]
+fn what_is_in_a_folder_and_who_has_changed_it() {
+    let lab = Lab::new("files");
+    lab.laptop.put("config/a/deep/z", "new\n");
+    lab.laptop.sync(Direction::Both);
+    lab.desk.sync(Direction::Both);
+    fs::create_dir_all(lab.desk.config.join("own/.git")).unwrap();
+    fs::write(lab.desk.config.join("own/.git/HEAD"), "x").unwrap();
+    fs::write(lab.desk.config.join("own/file"), "12345").unwrap();
+    symlink(lab.desk.shared().join("a"), lab.desk.config.join("a")).unwrap();
+
+    let files = |name: &str| {
+        let files = lab.desk.files(&lab.desk.folder(name));
+        assert!(files.is_all);
+        let about = |file: File| {
+            let by = file.by.map(|commit| commit.computer().unwrap_or("nobody").to_string());
+            (file.path.to_str().unwrap().to_string(), file.bytes, by)
+        };
+        files.list.into_iter().map(about).collect::<Vec<_>>()
+    };
+    let by = |name: &str| Some(name.to_string());
+    assert_eq!(files("a"), [("deep/z".into(), 4, by("laptop")), ("x".into(), 14, by("nobody"))]);
+    assert_eq!(files("b"), [("y".into(), 4, by("nobody"))]);
+    assert_eq!(files("own"), [("file".into(), 5, None)]);
 }
 
 #[test]
@@ -495,7 +534,7 @@ fn a_conflict_is_solved_file_by_file() {
     let one = Exchange { winners: winners[..1].to_vec(), ..exchange(Direction::Both) };
     assert_eq!(Problem::of(&desk.exchange(one).unwrap_err()).title, "“b/y” was changed on both sides");
     let done = desk.exchange(Exchange { winners, ..exchange(Direction::Both) }).unwrap();
-    assert_eq!(done.text, "Got 4 changes and sent 1");
+    assert_eq!(done.text, "Got 3 changes and sent 1");
     assert_eq!(desk.get("config/a/x/inside"), "a folder now\n");
     assert_eq!((desk.get("config/b/y"), desk.get("config/b/free")), ("mine\n".into(), "theirs\n".into()));
     assert_eq!((lab.on_server("config/b/y"), desk.status()), ("mine\n".into(), " M other.nix\n".into()));
@@ -594,6 +633,24 @@ fn a_server_that_does_not_answer() {
 }
 
 #[test]
+fn an_error_says_what_is_needed() {
+    let lab = Lab::new("needs");
+    lab.laptop.put("config/a/x", "theirs\n");
+    lab.laptop.sync(Direction::Both);
+    lab.desk.put("config/a/x", "mine\n");
+    let need = |direction| Need::of(&lab.desk.exchange(exchange(direction)).unwrap_err());
+    assert_eq!(need(Direction::Both), Some(Need::Answer));
+
+    let refused = |said: &str| Need::of(&trouble::with_server(&lab.desk.repo, "main", said));
+    let signed_out = "fatal: could not read Username for 'https://github.com': terminal prompts disabled";
+    // Only GitHub has a way to sign in from here.
+    assert_eq!(refused(signed_out), None);
+    git(&lab.desk.repo.folder, &["remote", "set-url", "origin", "https://github.com/demo/dots"]);
+    assert_eq!(refused(signed_out), Some(Need::Login));
+    assert_eq!(refused("fatal: Could not resolve host: github.com"), None);
+}
+
+#[test]
 fn a_file_with_both_versions_in_it() {
     let lab = Lab::new("unmerged");
     let repo = &lab.desk.repo.folder;
@@ -622,8 +679,9 @@ fn a_folder_comes_in_and_goes_out_again() {
     fs::set_permissions(own.join("deep/run"), fs::Permissions::from_mode(0o755)).unwrap();
     symlink("deep/run", own.join("link")).unwrap();
     let adopt = Order::Adopt { name: name.clone(), in_spite: false };
-    let done = desk.obey(adopt.clone()).unwrap();
-    assert!(done.text.contains("Add it to the list"));
+    desk.obey(adopt.clone()).unwrap();
+    // It is not in the list of the configuration, and the page has to say that.
+    assert!(!desk.state().folders.iter().find(|folder| folder.name == name).unwrap().is_managed);
     assert_eq!(fs::read_link(&own).unwrap(), desk.shared().join(&name));
     assert_eq!(desk.state().traffic.unsent.len(), 2);
 
@@ -690,6 +748,44 @@ fn orders_that_make_no_sense_change_nothing() {
         "“c” is a Git repository of its own"
     );
     assert_eq!(desk.status(), "");
+}
+
+#[test]
+fn nobody_says_that_nothing_was_changed_if_something_was() {
+    let lab = Lab::new("changed");
+    let both = || Order::Sync(exchange(Direction::Both));
+    lab.laptop.put("config/b/y", "new\n");
+    lab.laptop.sync(Direction::Both);
+    let hook = lab.server.join("hooks/pre-receive");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    // Nothing goes, but something came.
+    lab.desk.put("config/a/x", "mine\n");
+    let (done, changed) = lab.desk.watch(both());
+    let problem = Problem::of(&done.unwrap_err());
+    assert_eq!(problem.title, "The server does not take changes to this branch");
+    assert_eq!((lab.desk.get("config/b/y").as_str(), changed), ("new\n", Changed::Dots));
+    // The commit is there already, so the next try really changes nothing.
+    assert_eq!(lab.desk.watch(both()).1, Changed::Nothing);
+
+    let own = lab.desk.config.join("c");
+    fs::create_dir_all(&own).unwrap();
+    fs::write(own.join("x"), "1").unwrap();
+    let name = || OsString::from("c");
+    for (order, changed) in [
+        (Order::Link { name: name() }, Changed::Nothing),
+        (Order::Release { name: name() }, Changed::Nothing),
+        (Order::Adopt { name: name(), in_spite: false }, Changed::Dots),
+        (Order::Adopt { name: name(), in_spite: false }, Changed::Nothing),
+        (Order::Release { name: name() }, Changed::Dots),
+        (Order::Link { name: "a".into() }, Changed::Dots),
+        (Order::TakeBack { path: "b".into(), commit: "HEAD~2".into() }, Changed::Dots),
+        (Order::TakeBack { path: "b".into(), commit: "HEAD~2".into() }, Changed::Nothing),
+    ] {
+        let shown = format!("{order:?}");
+        assert_eq!(lab.desk.watch(order).1, changed, "{shown}");
+    }
 }
 
 #[test]
@@ -783,11 +879,11 @@ fn orders_can_be_written_down() {
     }
 }
 
-/// Whether both of them understand each other: `NIX_MANAGER_DOTS=/path/to/dots cargo test real_command -- --ignored`
+/// Whether both of them understand each other: `REAL_DOTS=/path/to/dots cargo test real_command -- --ignored`
 #[test]
 #[ignore = "It needs the command itself"]
 fn the_real_command_and_this_work_together() {
-    let real = std::env::var("NIX_MANAGER_DOTS").unwrap();
+    let real = std::env::var("REAL_DOTS").unwrap();
     let mut lab = Lab::new("real");
     for dots in [&mut lab.desk, &mut lab.laptop] {
         let place = dots.config.parent().unwrap().to_path_buf();

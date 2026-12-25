@@ -141,7 +141,7 @@ impl Programs {
         let own = Rc::downgrade(self);
         self.listing.list.when_opened(move |_| {
             if let Some(own) = own.upgrade() {
-                own.panes.choose(DETAILS);
+                own.panes.open(DETAILS);
                 own.foot.focus();
             }
         });
@@ -153,7 +153,7 @@ impl Programs {
             let own = own.clone();
             glib::idle_add_local_once(move || {
                 if let Some(own) = own.upgrade().filter(|own| own.panes.is_folded()) {
-                    own.panes.choose(DETAILS);
+                    own.panes.open(DETAILS);
                 }
             });
         });
@@ -323,7 +323,7 @@ impl Living for Programs {
             choose(&self.app, |choice| choice.shows_file = false);
         }
         let is_back = !shows_file && self.foot.leave();
-        let was_folded = !shows_file && self.panes.is_folded() && self.panes.choose(LIST);
+        let was_folded = !shows_file && self.panes.is_folded() && self.panes.open(LIST);
         if is_back {
             self.listing.list.widget.grab_focus();
         }

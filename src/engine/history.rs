@@ -81,6 +81,7 @@ pub enum Task {
         name: String,
     },
     Dots(dots::Order),
+    SignIn,
     /// Written by another version of the program.
     #[default]
     Unknown,
@@ -119,7 +120,7 @@ impl Task {
     /// The most that it can change. Whatever else is different afterwards, somebody else did.
     pub fn reach(&self) -> Changed {
         match self {
-            Self::Prepare { .. } | Self::Pull => Changed::Nothing,
+            Self::Prepare { .. } | Self::Pull | Self::SignIn => Changed::Nothing,
             Self::CleanUp | Self::Optimise => Changed::Store,
             Self::Dots(_) => Changed::Dots,
             Self::AddProgram { .. }

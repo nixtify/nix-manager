@@ -6,6 +6,7 @@ mod bar;
 mod columns;
 mod data;
 mod diff;
+mod dots;
 mod draft;
 mod drawings;
 mod filled;
@@ -139,6 +140,7 @@ struct Choices {
     let_go: Vec<Removed>,
     /// What somebody looks at on the page about performance.
     performance: performance::Choice,
+    dots: dots::Choice,
     /// The tab that was seen last on a page without room for everything at once.
     tabs: BTreeMap<Page, char>,
 }
@@ -171,6 +173,7 @@ pub struct App {
     choices: RefCell<Choices>,
     busy: Busy,
     differences: RefCell<BTreeMap<u32, generations::Difference>>,
+    dots: RefCell<dots::Known>,
     /// What happened in the sources that somebody looked at, by name and newest revision.
     ways: RefCell<BTreeMap<(String, String), updates::Way>>,
     job: RefCell<Option<jobs::Job>>,
@@ -350,6 +353,7 @@ impl App {
             choices: RefCell::default(),
             busy: Busy::default(),
             differences: RefCell::default(),
+            dots: RefCell::default(),
             ways: RefCell::default(),
             job: RefCell::default(),
             finished: RefCell::default(),

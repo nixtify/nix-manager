@@ -252,12 +252,13 @@ impl App {
                 },
             ])
             .build();
+        self.find_dots();
         let is_panel = form == WindowMode::Panel;
         let sidebar = if is_panel { Sidebar::strip(self) } else { Sidebar::list(self, form) };
         // The pages are written right away, and should fit without being written twice.
         let inner = if is_panel { panel_width(monitor_width) } else { width } as f32;
         let (compact, narrow, wide) = room(form, inner);
-        sidebar.set_compact(compact);
+        sidebar.set_compact(self, compact);
         super::NARROW.set(narrow);
         super::WIDE.set(wide);
 
@@ -432,7 +433,7 @@ impl App {
             WindowMode::Panel => panel_width(width),
         };
         let (compact, narrow, wide) = room(view.form, inner as f32);
-        view.sidebar.set_compact(compact);
+        view.sidebar.set_compact(self, compact);
         view.dock.fit();
         let is_other = super::NARROW.replace(narrow) != narrow;
         if is_other {

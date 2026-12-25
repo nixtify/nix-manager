@@ -18,7 +18,12 @@ use super::{
     folders::{self, Folder, Standing},
 };
 use crate::{
-    engine::{explain::Problem, live::Live, run},
+    engine::{
+        changed::Changed,
+        explain::{ASK_FOR_HELP, Problem},
+        live::Live,
+        run,
+    },
     paths::display,
     util::Cancel,
 };
@@ -56,8 +61,10 @@ impl Dots {
         if !matches!(standing, Standing::Here | Standing::Double) || !own.is_dir() {
             return Err(Problem::new(
                 format!("“{shown}” is no folder of this computer"),
-                format!("Look at {}. Perhaps it is in the repository already.", display(&own)),
+                format!("Look at {}.", display(&own)),
             )
+            .because("Either it is in the repository already, or it is no folder at all.")
+            .after_change()
             .into());
         }
         let cautions = self.inspect(name, cancel);
@@ -65,17 +72,21 @@ impl Dots {
         if cautions.contains(&Caution::OwnRepository("".into())) {
             return Err(Problem::new(
                 format!("“{shown}” is a Git repository of its own"),
-                "Git would only note that it is there and send none of its files. Take it in as a source of your \
-                 configuration instead, or delete the folder “.git” in it.",
+                "Take it in as a source of your configuration instead, or delete the folder “.git” in it.",
             )
+            .because("Git would only note that it is there, and send none of its files.")
+            .after_change()
             .into());
         }
         if !cautions.is_empty() && !in_spite {
             let reasons: Vec<String> = cautions.iter().map(Caution::text).collect();
-            return Err(Problem {
-                excerpt: reasons.join("\n"),
-                ..Problem::new(format!("“{shown}” is better left out"), "Nothing was changed.")
-            }
+            return Err(Problem::new(
+                format!("“{shown}” is better left out"),
+                "If you want to share it all the same, say so on the page Dots.",
+            )
+            .because("Not everything in it is for other computers.")
+            .showing(reasons.join("\n"))
+            .after_change()
             .into());
         }
 
@@ -89,25 +100,16 @@ impl Dots {
         if let Err(error) = copy(&own, &shared) {
             let _ = fs::remove_dir_all(&shared);
             if standing == Standing::Double {
-                copies.give_back(&old, &shared)?;
+                copies.give_back(&old, &shared).inspect_err(|_| live.has_changed(Changed::Dots))?;
             }
-            return Err(Problem {
-                excerpt: format!("{error:#}"),
-                ..Problem::new(format!("“{shown}” could not be taken in"), "It is still where it was before.")
-            }
-            .into());
+            return Err(Problem::new(format!("“{shown}” could not be taken in"), ASK_FOR_HELP)
+                .because("Not all of its files could be copied. The folder is still where it was before.")
+                .showing(format!("{error:#}"))
+                .into());
         }
-        self.lead_to_repository(name, &copies)?;
-        let rest = if self.apps.iter().any(|app| name == app.as_str()) {
-            ""
-        } else {
-            ". Add it to the list of dots in your configuration, so that the others use it as well"
-        };
-        Ok(Done {
-            text: format!("{shown} is in the repository now{rest}"),
-            copies: copies.folder(),
-            is_bad: false,
-        })
+        live.has_changed(Changed::Dots);
+        self.lead_to_repository(name, &copies, live)?;
+        Ok(Done { text: format!("{shown} is in the repository now"), copies: copies.folder(), is_bad: false })
     }
 
     /// Lets this computer use a folder of the repository. If it has one of its own, that one is kept as a copy.
@@ -115,8 +117,11 @@ impl Dots {
         live.step(LINK, format!("Linking {}", name.display()));
         let own = self.config.join(name);
         let copies = Copies::new(&self.copies, "replaced")?;
-        let refused = |title: &str, advice: String| {
-            Err(Problem::new(title.replace("{}", &format!("“{}”", name.display())), advice).into())
+        let refused = |what: &str, reason: String, advice: &str| {
+            Err(Problem::new(format!("“{}” {what}", name.display()), advice)
+                .because(reason)
+                .after_change()
+                .into())
         };
         match self.standing(name)? {
             Standing::Linked => {}
@@ -124,18 +129,19 @@ impl Dots {
             Standing::Unused
             | Standing::Double
             | Standing::Elsewhere { is_broken: true, is_in_repository: true, .. } => {
-                self.lead_to_repository(name, &copies)?;
+                self.lead_to_repository(name, &copies, live)?;
             }
             Standing::Elsewhere { to, .. } => {
-                let advice = format!("{} leads to {}. Remove this link first.", display(&own), display(&to));
-                return refused("{} is a link to another place", advice);
+                let reason = format!("{} leads to {}.", display(&own), display(&to));
+                return refused("is a link to another place", reason, "Remove this link first.");
             }
-            Standing::Coming => return refused("{} is not here yet", "Get what is new first.".into()),
+            Standing::Coming => {
+                let reason = "Another computer has sent it in the meantime.".into();
+                return refused("is not here yet", reason, "Get what is new first.");
+            }
             Standing::Here | Standing::Gone => {
-                return refused(
-                    "{} is not in the repository",
-                    format!("There is nothing in {}/{CONFIG}.", display(&self.repo.folder)),
-                );
+                let reason = format!("There is nothing in {}/{CONFIG}.", display(&self.repo.folder));
+                return refused("is not in the repository", reason, "Take it in on a computer that has it.");
             }
         }
         Ok(Done {
@@ -146,7 +152,7 @@ impl Dots {
     }
 
     /// Puts a link into the place of what is there now, which goes into the copies.
-    fn lead_to_repository(&self, name: &OsStr, copies: &Copies) -> Result<()> {
+    fn lead_to_repository(&self, name: &OsStr, copies: &Copies, live: &Live) -> Result<()> {
         let (own, old) = (self.config.join(name), Path::new(name));
         fs::create_dir_all(&self.config)?;
         let is_there = own.symlink_metadata().is_ok();
@@ -155,9 +161,11 @@ impl Dots {
         }
         let made = symlink(self.shared().join(name), &own);
         if made.is_err() && is_there {
-            copies.give_back(old, &own)?;
+            copies.give_back(old, &own).inspect_err(|_| live.has_changed(Changed::Dots))?;
         }
-        made.with_context(|| format!("Cannot make the link {}", display(&own)))
+        made.with_context(|| format!("Cannot make the link {}", display(&own)))?;
+        live.has_changed(Changed::Dots);
+        Ok(())
     }
 
     /// Gives this computer a folder of its own again. The others keep theirs. If nobody else has it, it leaves the
@@ -168,8 +176,10 @@ impl Dots {
         if self.standing(name)? != Standing::Linked {
             return Err(Problem::new(
                 format!("“{}” does not come from the repository", name.display()),
-                "So there is nothing to leave out. Nothing was changed.",
+                "Look at the list of folders again. Something has changed in the meantime.",
             )
+            .because("So there is nothing to leave out.")
+            .after_change()
             .into());
         }
         // The copy is complete before anything else happens.
@@ -177,11 +187,13 @@ impl Dots {
         let mut places = names.map(|name| self.config.join(name));
         let new = places.find(|place| !place.exists()).context("There is no room for a copy")?;
         copy(&shared, &new).inspect_err(|_| drop(fs::remove_dir_all(&new)))?;
-        fs::remove_file(&own)?;
+        fs::remove_file(&own).with_context(|| format!("Cannot remove the link {}", display(&own)))?;
         if let Err(error) = fs::rename(&new, &own) {
-            symlink(&shared, &own)?;
-            return Err(error.into());
+            symlink(&shared, &own).inspect_err(|_| live.has_changed(Changed::Dots))?;
+            return Err(error)
+                .with_context(|| format!("Cannot put a folder into the place of {}", display(&own)));
         }
+        live.has_changed(Changed::Dots);
         let text = if self.is_shared(name) {
             format!("{} belongs to this computer alone now. The others still have theirs", name.display())
         } else {
@@ -205,9 +217,10 @@ impl Dots {
         live.step(SWITCH, "Switching the automatic sync");
         let said = self.tell(if is_on { "on" } else { "off" }, live)?;
         if self.is_automatic() != is_on {
-            return Err(
-                Problem { excerpt: said, ..Problem::new("The automatic sync did not listen", "") }.into()
-            );
+            return Err(Problem::new("The automatic sync did not listen", ASK_FOR_HELP)
+                .because("“dots” was told, but nothing is different.")
+                .showing(said)
+                .into());
         }
         Ok(Done {
             text: format!("Automatic sync is {}", if is_on { "on" } else { "off" }),
@@ -235,7 +248,8 @@ impl Dots {
             matches!((parts.next(), parts.next()), (Some(Component::Normal(one)), None) if one == name);
         is_name.then(|| folders::standing(self, name)).flatten().ok_or_else(|| {
             let advice = format!("Look into {}.", display(&self.config));
-            Problem::new(format!("There is no folder “{}”", name.display()), advice).into()
+            let problem = Problem::new(format!("There is no folder “{}”", name.display()), advice);
+            problem.because("Perhaps it was moved or deleted in the meantime.").after_change().into()
         })
     }
 }

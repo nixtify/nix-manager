@@ -12,6 +12,8 @@
 - **Storage**: what uses the space in the Nix store, and cleaning it up.
 - **Programs**: search Nixpkgs, and see what a program is, how much comes with it and why it is there. Add it to your
   configuration, switch it off or take it out, and build all of that at once. Or install it only for your user.
+- **Dots**: the folders of `~/.config` that several computers share, for configurations that work with `dots`. See what
+  has changed here and there, bring both sides together, and get an earlier version back.
 - **Performance**: processor, graphics card, memory, disks and network, and all programs with what they need. It shows
   which programs still run an old version after an update, and can end them.
 - **System**: the switches of configurations that work with `nxctl`.
@@ -183,9 +185,12 @@ noctalia msg plugins enable nixtify/nix-manager
 - **Your own profile**, when you install, update or remove a program.
 - **The switches of `features.nix`**, only if your configuration works with `nxctl` and only those that you change.
 - **Your lists of programs**, one line for each change. A new list is made known to Git with `git add`.
+- **The dots**, only if your configuration works with `dots` and only when you ask. A sync commits what has changed in
+  the folder `config/` of its repository and pushes it. Other commits go along only after a yes, and what is replaced is
+  kept in `~/.local/state/nix-manager/dots`.
 
-It never writes anything else into your configuration, and never commits or pushes. New commits of the configuration are
-shown, and fetched only when you ask.
+It never writes anything else into your configuration, and never commits or pushes anything else. New commits of the
+configuration are shown, and fetched only when you ask.
 
 ## Admin rights
 

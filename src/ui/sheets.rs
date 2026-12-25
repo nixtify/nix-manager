@@ -109,20 +109,31 @@ fn question(
 ) {
     let sheet = sheet(title);
     sheet.append(&paragraph(text, &["dim"]));
+    answers(app, &sheet, "Cancel", (action, kind), confirmed);
+    app.open_sheet(&sheet, 400.0);
+}
+
+/// Adds two buttons to a sheet: one that only closes it, and one that does something, with the class for its look.
+pub fn answers(
+    app: &Rc<App>,
+    sheet: &gtk::Box,
+    no: &str,
+    (yes, kind): (&str, &str),
+    confirmed: impl Fn() + 'static,
+) {
     let row = line(8.0);
     row.set_halign(gtk::Align::End);
     row.set_margin_top(px(4.0));
     let closing = Rc::clone(app);
-    row.append(&text_button("Cancel", &["ghost"], move || {
+    row.append(&text_button(no, &["ghost"], move || {
         closing.close_sheet();
     }));
     let closing = Rc::clone(app);
-    row.append(&text_button(action, &[kind], move || {
+    row.append(&text_button(yes, &[kind], move || {
         closing.close_sheet();
         confirmed();
     }));
     sheet.append(&row);
-    app.open_sheet(&sheet, 400.0);
 }
 
 /// Shows a picture of a boot splash, and can use it from the next start on.
