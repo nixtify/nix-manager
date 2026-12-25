@@ -12,7 +12,7 @@ use super::{
         jobs::Job,
         page::Page,
         sheets, spot,
-        updates::in_short,
+        updates::brings,
         widgets::{column, set_text},
         words,
     },
@@ -24,7 +24,6 @@ use crate::{
     config::WindowMode,
     engine::{
         check::State,
-        preview::Preview,
         store::{Changes, Kind},
     },
     ui::data::Data,
@@ -98,8 +97,7 @@ impl News {
             return;
         }
         let (known, is_checking) = (app.data.borrow(), app.busy.checking.get());
-        let story = failure(app)
-            .unwrap_or_else(|| story(&known, first, is_checking, app.fitting_preview().as_deref()));
+        let story = failure(app).unwrap_or_else(|| story(&known, first, is_checking, &brings(app)));
         let aside = match known.check.time {
             0 => String::new(),
             _ if known.inputs.is_empty() => String::new(),
@@ -163,7 +161,7 @@ fn failure(app: &App) -> Option<Story> {
     })
 }
 
-fn story(known: &Data, first: Option<Need>, is_checking: bool, preview: Option<&Preview>) -> Story {
+fn story(known: &Data, first: Option<Need>, is_checking: bool, brings: &str) -> Story {
     let say = |large: &str, rest: &str, detail: &str, foot: &str| Story {
         large: large.into(),
         rest: rest.into(),
@@ -207,7 +205,7 @@ fn story(known: &Data, first: Option<Need>, is_checking: bool, preview: Option<&
         () if known.inputs.is_empty() => say("No sources", "", "They come with a configuration", ""),
         () if summary.new > 0 => {
             let (number, rest) = about.split_once(' ').unwrap_or((&about, ""));
-            say(number, rest, &names(is_new), &in_short(preview))
+            say(number, rest, &names(is_new), brings)
         }
         () if is_checking && known.check.time == 0 => {
             say("Looking", "", &names(|_| true), &format!("Asking {count}"))
@@ -253,7 +251,7 @@ mod tests {
     #[test]
     fn nothing_is_said_that_nobody_knows() {
         let headline = |known: &Data, is_checking| {
-            let Story { large, rest, .. } = story(known, None, is_checking, None);
+            let Story { large, rest, .. } = story(known, None, is_checking, "");
             format!("{large} {rest}").trim().to_string()
         };
         assert_eq!(headline(&Data::default(), true), "Reading");

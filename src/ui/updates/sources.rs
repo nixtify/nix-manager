@@ -17,7 +17,7 @@ use super::{
         pane::Pane,
         rail::{self, Shape, rail},
         widgets::{
-            Slot, Wrap, background, badge, button, column, describe, icon, icon_button, label, line,
+            Slot, Wrap, background, badge, button, column, describe, icon, icon_button, label, leave, line,
             paragraph, px, row, set_class, set_text, spinner, text_button,
         },
         words,
@@ -27,6 +27,7 @@ use super::{
 use crate::engine::{
     check::{self, State},
     commits,
+    explain::Problem,
     lock::Input,
     pull::{Commit, Remote},
     switches::Values,
@@ -42,7 +43,7 @@ const OWN_COMMITS: usize = 5;
 pub enum Way {
     Asking,
     Known(commits::Way),
-    Gone(String),
+    Gone(Problem),
 }
 
 /// Sources that stand together, in this order.
@@ -129,7 +130,7 @@ impl Sources {
         rows.retain(|name, source| {
             let is_there = inputs.iter().any(|(input, _)| input.name == *name);
             if !is_there {
-                super::super::widgets::leave(&source.whole);
+                leave(&source.whole);
             }
             is_there
         });
@@ -357,7 +358,7 @@ impl Source {
     fn put(&self, place: &gtk::Box, above: Option<&gtk::Box>) {
         let above: Option<&gtk::Widget> = above.map(|above| above.upcast_ref());
         if self.whole.parent().as_ref() != Some(place.upcast_ref()) {
-            super::super::widgets::leave(&self.whole);
+            leave(&self.whole);
             place.insert_child_after(&self.whole, above);
         } else if self.whole.prev_sibling().as_ref() != above {
             place.reorder_child_after(&self.whole, above);
@@ -460,7 +461,7 @@ fn ask(app: &Rc<App>, input: &Input, newest: &str) {
         move |result| {
             let way = match result {
                 Ok(way) => Way::Known(way),
-                Err(error) => Way::Gone(error.to_string()),
+                Err(error) => Way::Gone(Problem::of(&error)),
             };
             app.ways.borrow_mut().insert(key, way);
             app.changed_on(&[Page::Updates], What::DATA);
@@ -527,12 +528,9 @@ fn story(shown: &Details) -> String {
         (State::New(_), Some(Way::Known(way))) => {
             format!("{} since yours", words::count(way.count, "commit"))
         }
-        (State::New(_), Some(Way::Gone(text))) => text.clone(),
+        (State::New(_), Some(Way::Gone(problem))) => said(problem),
         (State::New(_), _) => "Asking GitHub what is new".into(),
-        (State::Failed(said), _) => {
-            let problem = check::reason(&shown.input.name, said);
-            format!("{}. {}", problem.title, problem.text())
-        }
+        (State::Failed(answer), _) => said(&check::reason(&shown.input.name, answer)),
         (State::Current, _) if shown.input.modified > 0 => {
             format!("Nothing is newer. This revision is from {}", words::date(shown.input.modified))
         }
@@ -540,6 +538,10 @@ fn story(shown: &Details) -> String {
         (State::Fixed, _) => "The configuration names one revision, so there is nothing to look for".into(),
         (State::Unknown, _) => "Nobody has asked for something newer yet".into(),
     }
+}
+
+fn said(problem: &Problem) -> String {
+    format!("{}. {}", problem.title, problem.text()).trim_end().into()
 }
 
 /// From now on, or not any more. Only this program knows about it, the configuration stays as it is.

@@ -4,12 +4,13 @@ mod cost;
 mod packages;
 mod sources;
 
-use std::{collections::BTreeMap, rc::Rc};
+use std::{collections::BTreeMap, rc::Rc, time::Duration};
 
 use gtk::{Align, prelude::*};
 
 use super::{
     App,
+    ahead::Outlook,
     arrangement::Arrangement,
     bar::{Action, Bar},
     head::Head,
@@ -18,7 +19,7 @@ use super::{
     widgets::{button, column, empty},
     words,
 };
-use crate::engine::{preview::Preview, switches::Values};
+use crate::engine::{nixlog::duration, preview::Preview, switches::Values};
 use cost::Cost;
 pub use packages::Choice;
 use packages::Packages;
@@ -63,11 +64,16 @@ impl Updates {
             0 if is_checking => "Updates".into(),
             _ => data.about_sources(),
         };
-        let checked = match data.check.time {
+        let note = match data.check.time {
             0 => String::new(),
-            time => format!("Checked {}", words::ago(time)),
+            time => {
+                let silent = data.watched().filter(|input| data.check.is_silent(&input.origin)).count();
+                // Without any news, the title says that.
+                let silent = if data.news().is_empty() { 0 } else { silent };
+                format!("Checked {}{}", words::ago(time), without_answer(silent, data.check.has_answers()))
+            }
         };
-        self.head.show(&title, &checked);
+        self.head.show(&title, &note);
         self.head.set_busy(is_checking);
     }
 }
@@ -86,7 +92,7 @@ impl Living for Updates {
         self.whole.set_visible_child_name(if is_nowhere { "nowhere" } else { "panes" });
         self.show_head();
         self.sources.update(app);
-        self.cost.update(app);
+        self.cost.update();
         self.packages.update(app);
     }
 
@@ -104,7 +110,7 @@ impl Living for Updates {
             0 => Bar::new("Your configuration", "Builds what it says now, with the sources you have"),
             count => {
                 let title = format!("{count} of {}", words::count(news.len(), "source"));
-                Bar::new(title, in_short(app.fitting_preview().as_deref()))
+                Bar::new(title, brings(app))
             }
         };
         let working = Rc::clone(app);
@@ -131,16 +137,74 @@ impl Living for Updates {
     }
 }
 
-/// "about 124 packages, 512 MB"
-pub fn in_short(preview: Option<&Preview>) -> String {
-    let Some(preview) = preview else { return "Finding out which packages change".into() };
-    let count = words::count(preview.changes.list.len(), "package");
-    match &preview.exact {
-        Some(exact) if exact.download > 0 => format!("{count}, {}", words::size(exact.download)),
-        Some(_) => count,
-        None if preview.changes.list.is_empty() => "Nobody knows yet which packages change".into(),
-        None => format!("about {count}"),
+/// What is known about these sources can be older than the last check.
+fn without_answer(silent: usize, has_answers: bool) -> String {
+    match silent {
+        0 => String::new(),
+        _ if !has_answers => ", nobody has answered since".into(),
+        count => format!(", {} did not answer", words::count(count, "source")),
     }
+}
+
+/// What the chosen update brings, as far as that is known.
+pub fn brings(app: &App) -> String {
+    in_short(&app.outlook(), app.fitting_preview().as_deref())
+}
+
+/// "about 124 packages, 512 MB"
+fn in_short(outlook: &Outlook, preview: Option<&Preview>) -> String {
+    let count = |preview: &Preview| words::count(preview.changes.list.len(), "package");
+    match (outlook, preview) {
+        (Outlook::NothingChosen, _) => "None of them is chosen".into(),
+        (Outlook::Failed(_), _) => "This would not work".into(),
+        (_, Some(preview @ Preview { exact: Some(exact), .. })) if exact.download > 0 => {
+            format!("{}, {}", count(preview), words::size(exact.download))
+        }
+        (_, Some(preview @ Preview { exact: Some(_), .. })) => count(preview),
+        (_, Some(preview)) if !preview.changes.list.is_empty() => format!("about {}", count(preview)),
+        (Outlook::Later, _) => "Which packages change is worked out after the job".into(),
+        (Outlook::Open, _) => "Which packages change is not worked out".into(),
+        _ => "Finding out which packages change".into(),
+    }
+}
+
+/// What somebody can do about the exact answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Act {
+    Look,
+    Stop,
+    Again,
+}
+
+impl Act {
+    fn button(self, app: &Rc<App>, classes: &[&str]) -> gtk::Button {
+        let (symbol, text, hint) = match self {
+            Self::Look => (
+                "search",
+                "Work it out",
+                "Downloads the new sources and asks Nix. Your system stays as it is",
+            ),
+            Self::Stop => {
+                ("stop", "Stop", "Your system stays as it is, and the update can be started anyway")
+            }
+            Self::Again => ("refresh", "Try again", "Asks Nix once more"),
+        };
+        let app = Rc::clone(app);
+        let button = button(symbol, text, classes, move || match self {
+            Self::Look | Self::Again => app.look_closer(),
+            Self::Stop => app.give_up_looking(),
+        });
+        button.set_tooltip_text(Some(hint));
+        button
+    }
+}
+
+/// How long somebody has to wait for Nix.
+fn last_time(took: Option<u64>) -> String {
+    let Some(seconds) = took else { return "This can take a minute.".into() };
+    // The number and its unit stay in one line.
+    let time = duration(Duration::from_secs(seconds)).replace(' ', "\u{a0}");
+    format!("It took {time} the last time.")
 }
 
 fn nowhere(app: &Rc<App>) -> gtk::Box {
@@ -168,9 +232,17 @@ fn choice_changed(app: &Rc<App>) {
 mod tests {
     use super::*;
     use crate::engine::{
+        explain::Problem,
         preview::Exact,
         store::{Change, Changes, Kind},
     };
+
+    #[test]
+    fn no_answer_is_said() {
+        assert_eq!(without_answer(0, true), "");
+        assert_eq!(without_answer(1, true), ", 1 source did not answer");
+        assert_eq!(without_answer(9, false), ", nobody has answered since");
+    }
 
     #[test]
     fn the_bar_says_what_is_known() {
@@ -187,10 +259,16 @@ mod tests {
             exact,
             ..Preview::default()
         };
-        assert_eq!(in_short(None), "Finding out which packages change");
-        assert_eq!(in_short(Some(&known(&[], None))), "Nobody knows yet which packages change");
-        assert_eq!(in_short(Some(&known(std::slice::from_ref(&change), None))), "about 1 package");
+        let say = |outlook, preview: &Preview| in_short(&outlook, Some(preview));
+        assert_eq!(in_short(&Outlook::Guessing, None), "Finding out which packages change");
+        assert_eq!(say(Outlook::Working, &known(&[], None)), "Finding out which packages change");
+        assert_eq!(say(Outlook::Open, &known(&[], None)), "Which packages change is not worked out");
+        let guess = known(std::slice::from_ref(&change), None);
+        assert_eq!(say(Outlook::Open, &guess), "about 1 package");
+        assert_eq!(say(Outlook::Working, &guess), "about 1 package");
+        let broken = Problem { title: "No network".into(), ..Problem::default() };
+        assert_eq!(say(Outlook::Failed(broken), &guess), "This would not work");
         let exact = Exact { download: 5_000_000, ..Exact::default() };
-        assert_eq!(in_short(Some(&known(&[change], Some(exact)))), "1 package, 5.0 MB");
+        assert_eq!(say(Outlook::Exact, &known(&[change], Some(exact))), "1 package, 5.0 MB");
     }
 }

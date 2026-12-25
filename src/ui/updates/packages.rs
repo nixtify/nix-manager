@@ -8,15 +8,19 @@ use std::{
 
 use gtk::{Align, pango::EllipsizeMode, prelude::*};
 
-use super::super::{
-    App,
-    diff::{newer, sign},
-    generations::{self, Difference},
-    list::{List, Row},
-    page::{Page, What},
-    pane::Pane,
-    seek::Seek,
-    widgets::{Wrap, button, column, empty, label, line, paragraph, px, set_class, set_text, spinner},
+use super::{
+    super::{
+        App,
+        ahead::Outlook,
+        diff::{newer, sign},
+        generations::{self, Difference},
+        list::{List, Row},
+        page::{Page, What},
+        pane::Pane,
+        seek::Seek,
+        widgets::{Wrap, column, empty, label, line, paragraph, px, set_class, set_text, spinner},
+    },
+    Act, last_time,
 };
 use crate::engine::{
     explain::Problem,
@@ -27,6 +31,9 @@ use crate::engine::{
 const WIDTH: f32 = 340.0;
 /// Letters of a version that have room in a column. Longer ones lose their middle.
 const VERSION: (usize, usize) = (8, 14);
+
+/// Lines of what Nix said about an update that would not work.
+const EXCERPT: i32 = 8;
 
 /// What somebody looks for among the packages. It stays while the window is closed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -120,11 +127,17 @@ impl Content {
 enum Reason {
     NothingChosen,
     Waiting(&'static str),
+    /// The guess knows nothing, so Nix works it out. With the seconds that it needed the last time.
+    Working(Option<u64>),
+    /// The same, but only after the job that runs now.
+    Later,
     /// Only Nix can say more, if somebody wants that. With the reason why nobody else can.
     Unknown(String),
     NothingChanges,
-    /// A title, and what to do about it.
-    Broken(String, String),
+    /// The file with the sources cannot be read.
+    NoSources(Problem),
+    /// The chosen update would not work.
+    Broken(Problem),
     /// Nothing to update, and nothing known about the last time.
     Quiet,
     NotFound(String),
@@ -250,7 +263,18 @@ impl Packages {
             Reason::NotFound(sought) => {
                 quiet("Nothing found", &format!("No package here is called “{sought}”."))
             }
-            Reason::Broken(title, text) => empty("alert", title, text).upcast(),
+            Reason::NoSources(problem) => empty("alert", &problem.title, &problem.text()).upcast(),
+            Reason::Broken(problem) => {
+                let title = format!("This update would not work: {}", problem.title);
+                let whole = empty("alert", &title, &problem.text());
+                if !problem.excerpt.is_empty() {
+                    let lines = paragraph(&problem.excerpt, &["excerpt"]);
+                    lines.set_lines(EXCERPT);
+                    lines.set_ellipsize(EllipsizeMode::End);
+                    whole.append(&lines);
+                }
+                self.with_button(&whole, Act::Again)
+            }
             Reason::Waiting(text) => {
                 let row = line(10.0);
                 row.set_halign(Align::Center);
@@ -258,21 +282,30 @@ impl Packages {
                 row.append(&label(text, &["dim"]));
                 row.upcast()
             }
-            Reason::Unknown(why) => {
-                let whole = column(12.0);
-                whole.set_halign(Align::Center);
-                let text = paragraph(why, &["dim"]);
-                let looking = Rc::clone(&self.app);
-                let look = button("search", "Work it out", &[], move || looking.look_closer());
-                look.set_tooltip_text(Some(
-                    "Downloads the new sources and asks Nix. Your system stays as it is",
-                ));
-                look.set_halign(Align::Center);
-                whole.append(&text);
-                whole.append(&look);
-                whole.upcast()
+            Reason::Later => quiet("Not known yet", "Nix works it out when the job is done."),
+            Reason::Working(took) => {
+                let whole = column(4.0);
+                whole.append(&spinner());
+                for text in ["Nix works out which packages change.", &last_time(*took)] {
+                    let words = paragraph(text, &["dim"]);
+                    words.set_xalign(0.5);
+                    words.set_justify(gtk::Justification::Center);
+                    whole.append(&words);
+                }
+                self.with_button(&whole, Act::Stop)
             }
+            Reason::Unknown(why) => self.with_button(&empty("box", "Not worked out", why), Act::Look),
         }
+    }
+
+    fn with_button(&self, words: &gtk::Box, act: Act) -> gtk::Widget {
+        let whole = column(12.0);
+        whole.set_halign(Align::Center);
+        let button = act.button(&self.app, &[]);
+        button.set_halign(Align::Center);
+        whole.append(words);
+        whole.append(&button);
+        whole.upcast()
     }
 }
 
@@ -282,32 +315,32 @@ fn content(app: &Rc<App>) -> Result<Content, Reason> {
         return Err(Reason::Waiting("Reading your system"));
     }
     if let Some(problem) = &data.lock_problem {
-        return Err(Reason::Broken(problem.title.clone(), problem.text()));
+        return Err(Reason::NoSources(problem.clone()));
     }
     if data.news().is_empty() {
         return latest(app).ok_or(Reason::Quiet);
     }
-    if app.chosen_updates().is_empty() {
-        return Err(Reason::NothingChosen);
-    }
-    if let Some(problem) = &*app.busy.problem.borrow() {
-        let title = format!("This update would not work: {}", problem.title);
-        return Err(Reason::Broken(title, problem.text()));
+    let outlook = app.outlook();
+    match outlook {
+        Outlook::NothingChosen => return Err(Reason::NothingChosen),
+        Outlook::Failed(problem) => return Err(Reason::Broken(problem)),
+        _ => {}
     }
     // The last list stays until there is a new one, so that it is not gone for a moment after every click.
-    let preview = app.preview.borrow();
-    let Some(preview) = &*preview else { return Err(Reason::Waiting("Finding out which packages change")) };
-    let is_exact = preview.exact.is_some();
-    let built_here = preview.exact.as_ref().map(|exact| exact.built_here.as_slice()).unwrap_or_default();
-    if !preview.changes.list.is_empty() {
-        return Ok(Content::new("Packages".into(), &preview.changes.list, built_here));
+    if let Some(preview) = &*app.preview.borrow()
+        && !preview.changes.list.is_empty()
+    {
+        let built_here = preview.exact.as_ref().map(|exact| exact.built_here.as_slice());
+        return Ok(Content::new("Packages".into(), &preview.changes.list, built_here.unwrap_or_default()));
     }
-    Err(match () {
-        () if app.is_looking_closer() => Reason::Waiting("Nix works out the exact list"),
-        () if preview.updates != app.chosen_updates() => Reason::Waiting("Finding out which packages change"),
-        () if is_exact => Reason::NothingChanges,
-        () => {
-            let why = preview.trouble.as_ref().map(Problem::text);
+    Err(match outlook {
+        Outlook::Guessing => Reason::Waiting("Finding out which packages change"),
+        Outlook::Working => Reason::Working(data.exact_took),
+        Outlook::Later => Reason::Later,
+        Outlook::Exact => Reason::NothingChanges,
+        _ => {
+            let preview = app.preview.borrow();
+            let why = preview.as_ref().and_then(|preview| preview.trouble.as_ref()).map(Problem::text);
             Reason::Unknown(why.unwrap_or_else(|| "Only Nix can tell which packages this changes.".into()))
         }
     })
