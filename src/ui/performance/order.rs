@@ -94,6 +94,11 @@ pub fn is_old(origin: &Origin) -> bool {
     matches!(origin, Origin::Old { .. })
 }
 
+/// Whether it is what the system has. Of many programs nobody knows that, because they belong to others.
+pub fn is_current(origin: &Origin) -> bool {
+    matches!(origin, Origin::Current | Origin::Rebuilt)
+}
+
 /// Bytes in a second, both ways.
 fn traffic(usage: &Usage) -> Option<f64> {
     usage.read.zip(usage.written).map(|(read, written)| read + written)

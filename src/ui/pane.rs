@@ -374,7 +374,10 @@ impl Pane {
         let Some(content) = self.imp().seen.borrow().clone() else { return };
         if let Some(words) = words {
             words.set_valign(gtk::Align::Center);
-            body.add_child(words);
+            // The same words can come again and again.
+            if words.parent().as_ref() != Some(body.upcast_ref()) {
+                body.add_child(words);
+            }
         }
         let before = body.visible_child().filter(|before| !before.is::<Soft>() && Some(before) != words);
         body.set_visible_child(words.unwrap_or(&content));

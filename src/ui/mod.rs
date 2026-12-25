@@ -3,12 +3,16 @@
 mod activity;
 mod arrangement;
 mod bar;
+mod brings;
 mod columns;
+mod countdown;
+mod counting;
 mod data;
 mod diff;
 mod dots;
 mod draft;
 mod drawings;
+mod failure;
 mod filled;
 #[cfg(debug_assertions)]
 mod film;
@@ -16,31 +20,41 @@ mod generations;
 mod head;
 mod jobs;
 mod keys;
+mod landing;
+mod lanes;
+mod latest;
 mod list;
+mod load;
 mod logo;
 mod messages;
 mod mosaic;
 mod motion;
+mod names;
+mod network;
+mod numbers;
 mod outlook;
 mod overview;
 mod page;
 mod pane;
+mod pen;
 mod performance;
 #[cfg(debug_assertions)]
 mod places;
 mod programs;
 mod pulse;
 mod rail;
+mod review;
+mod seats;
 mod seek;
 mod settings;
 mod sheets;
 mod sidebar;
+mod sources;
 mod spot;
 mod stage;
 mod storage;
 mod style;
 mod system;
-mod ticker;
 mod updates;
 mod verses;
 mod widgets;
@@ -183,6 +197,7 @@ pub struct App {
     job: RefCell<Option<jobs::Job>>,
     /// The last job that did not work, until somebody closes it.
     finished: RefCell<Option<jobs::Finished>>,
+    landing: RefCell<Option<landing::Landing>>,
     /// The word for the job that has just worked, and since when that is so.
     done: Cell<Option<(&'static str, Instant)>>,
     unseen: RefCell<Option<jobs::Unseen>>,
@@ -195,9 +210,6 @@ pub struct App {
     screen: Cell<Option<(i32, i32)>>,
     /// The form that somebody asked for when starting the program. It wins over the settings until the window closes.
     wanted: Cell<Option<WindowMode>>,
-    activity: RefCell<Option<activity::Parts>>,
-    /// The new system that has already come in on its page.
-    presented: Cell<i64>,
     /// What the computer does, for as long as somebody looks.
     performance: Rc<performance::Feed>,
     overview: overview::Known,
@@ -360,6 +372,7 @@ impl App {
             ways: RefCell::default(),
             job: RefCell::default(),
             finished: RefCell::default(),
+            landing: RefCell::default(),
             done: Cell::default(),
             unseen: RefCell::default(),
             notices: RefCell::new(
@@ -369,8 +382,6 @@ impl App {
             view: RefCell::default(),
             screen: Cell::default(),
             wanted: Cell::new(None),
-            activity: RefCell::default(),
-            presented: Cell::default(),
             performance: Rc::default(),
             overview: overview::Known::default(),
             page: Cell::new(Page::ALL[0]),

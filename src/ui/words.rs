@@ -1,8 +1,13 @@
 //! Numbers and times as people say them.
 
+use std::time::Duration;
+
 use gtk::glib;
 
-use crate::engine::check::now;
+use crate::engine::{check::now, nixlog::duration};
+
+/// So many letters and digits in a row are a revision. A date or a number of a build is shorter.
+const REVISION: usize = 20;
 
 const MEBIBYTE: u64 = 1 << 20;
 const GIBIBYTE: u64 = 1 << 30;
@@ -62,6 +67,20 @@ pub fn part_of(part: u64, whole: u64, size: fn(u64) -> String) -> String {
     }
 }
 
+/// "0.6 of 20.1 GB". Both have the unit of the larger one, so that the text keeps its width while the number moves.
+pub fn share(part: u64, whole: u64) -> String {
+    let all = size(whole);
+    let unit = all.rsplit_once(' ').map_or("", |(_, unit)| unit);
+    let one = match unit {
+        "kB" => 1e3,
+        "MB" => 1e6,
+        "GB" => 1e9,
+        "TB" => 1e12,
+        _ => return format!("{part} of {all}"),
+    };
+    format!("{:.1} of {all}", part.min(whole) as f64 / one)
+}
+
 /// "0.7 / 15.7 GiB". Both have the unit of the larger one, so that the text keeps its width while the number moves.
 pub fn memory_of(part: u64, whole: u64) -> String {
     let whole_words = memory(whole).replace(".0 ", " ");
@@ -92,6 +111,11 @@ pub fn rate(bytes: f64) -> String {
         _ => (bytes / 1e9, "GB/s"),
     };
     if number < 9.95 { format!("{number:.1} {unit}") } else { format!("{number:.0} {unit}") }
+}
+
+/// How long something took, also if that was hardly anything.
+pub fn took(time: Duration) -> String {
+    if time.as_secs() > 0 { duration(time) } else { "under 1 s".into() }
 }
 
 /// "3 hours, 12 min", for something that goes on.
@@ -173,6 +197,22 @@ pub fn short(revision: &str) -> &str {
     revision.get(..7).unwrap_or(revision)
 }
 
+/// A version as somebody reads it. Of a whole revision in it, the first letters are enough.
+pub fn version(text: &str) -> String {
+    let mut short = String::new();
+    let mut rest = text;
+    while !rest.is_empty() {
+        let is_hex = |letter: char| matches!(letter, '0'..='9' | 'a'..='f');
+        let end = rest.find(|letter| !is_hex(letter)).unwrap_or(rest.len());
+        let (run, other) = rest.split_at(end);
+        short.push_str(if run.len() >= REVISION { self::short(run) } else { run });
+        let next = other.find(is_hex).unwrap_or(other.len());
+        short.push_str(&other[..next]);
+        rest = &other[next..];
+    }
+    short
+}
+
 /// Where the second version begins to differ, at the start of a number. That part is what is new.
 pub fn first_difference(before: &str, after: &str) -> usize {
     let same = before.bytes().zip(after.bytes()).take_while(|(a, b)| a == b).count();
@@ -199,6 +239,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_version_has_no_whole_revision() {
+        assert_eq!(version("3.0.0-rd5e2256d571b3ef66fb6d9b5b64b3c5a0a6f5d10"), "3.0.0-rd5e2256");
+        assert_eq!(version("d5e2256d571b3ef66fb6d9b5b64b3c5a0a6f5d10-b1"), "d5e2256-b1");
+        for same in ["", "0-unstable-2026-05-03", "20260216120000", "26.11.20260902.3ed67ec", "5.3p15 ä"] {
+            assert_eq!(version(same), same);
+        }
+    }
+
+    #[test]
     fn numbers_have_the_right_words() {
         assert_eq!((count(6, "day"), count(2, "entry")), ("6 days".into(), "2 entries".into()));
         assert_eq!((count(1, "entry"), count(3, "entry")), ("1 entry".into(), "3 entries".into()));
@@ -211,6 +260,9 @@ mod tests {
         assert_eq!((thousands(204), thousands(1_204_000)), ("204".into(), "1,204,000".into()));
         assert_eq!(part_of(9_400_000_000, 32_000_000_000, size), "9.4 / 32.0 GB");
         assert_eq!(part_of(900_000_000, 32_000_000_000, size), "900.0 MB / 32.0 GB");
+        assert_eq!(share(6_200_000_000, 20_100_000_000), "6.2 of 20.1 GB");
+        assert_eq!(share(620_000_000, 20_100_000_000), "0.6 of 20.1 GB");
+        assert_eq!(share(5, 5), "5 of 5 bytes");
         assert_eq!(memory_of(3 << 30, 32 << 30), "3.0 / 32 GiB");
         assert_eq!(memory_of(700 << 20, 16 << 30), "0.7 / 16 GiB");
         assert_eq!(memory_of(100 << 20, 512 << 20), "100 / 512 MiB");
