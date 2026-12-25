@@ -166,7 +166,7 @@ fn words_of(reason: &Reason) -> gtk::Widget {
         Reason::Code(invitation) => code(invitation),
         Reason::NothingChosen => quiet("No folder is chosen", "Choose one to see what is in it."),
         Reason::NothingInIt => quiet("Nothing is in it", "This folder has no files."),
-        Reason::NothingBack => quiet("Nothing would change", "It looks like that already."),
+        Reason::NothingBack => quiet("Nothing would change", "The folder is the same as then."),
         Reason::Nowhere => quiet("Nothing to see here", "An earlier version has its files."),
     }
 }

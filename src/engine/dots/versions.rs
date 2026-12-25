@@ -79,7 +79,10 @@ impl Dots {
             })?;
         }
         changes.iter().for_each(|change| live.line(change.path.display().to_string(), ""));
-        let text = format!("{} is as it was then. The others get it with the next sync", path.display());
-        Ok(Done { text, is_bad: false, copies: copies.folder() })
+        Ok(Done {
+            text: format!("{} is as it was then", path.display()),
+            is_bad: false,
+            copies: copies.folder(),
+        })
     }
 }
