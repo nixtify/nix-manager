@@ -467,6 +467,15 @@ impl App {
         );
     }
 
+    /// What a report has in it, and what not.
+    pub(super) fn about_report(&self) -> &'static str {
+        if self.settings.borrow().jobs.nameless {
+            "Everything about this job. Names, addresses and passwords are left out"
+        } else {
+            "Everything about this job, with names and addresses. Only passwords are left out"
+        }
+    }
+
     /// Copies everything about the job that did not work, for somebody who helps.
     pub(super) fn copy_report(self: &Rc<Self>) {
         let Some((record, short)) = self.finished.borrow().as_ref().map(|finished| {

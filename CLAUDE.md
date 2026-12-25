@@ -18,6 +18,8 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
   - `changed.rs`: what a job has changed, by comparing before and after.
   - `store.rs`: the graph of the store, and the difference between two systems. `preview.rs` guesses the difference
     before anything is downloaded, with the list of packages from `index.rs`.
+  - `usage.rs`: how the store divides into parts that add up, and what becomes free without one thing. `links.rs` finds
+    the links that keep a build, and takes them away or back.
   - `generations.rs`, `storage.rs`, `profiles.rs`, `switches.rs`, `splash.rs`: one page each.
   - `history.rs`: the record that every job leaves, so that no result is lost. `recorder.rs` writes it while the job
     runs, `redact.rs` takes out what is secret or private, `report.rs` makes a text for somebody who helps.
@@ -57,13 +59,17 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
     last ones. `picture.rs` is what all drawings have in common, `columns.rs`, `cores.rs` and `blocks.rs` are the
     drawings, `device.rs` is a pane that can grow, `plans.rs` its maps. `order.rs` sorts the list, `ending.rs` asks
     before something is ended.
+  - `storage/`: `parts.rs` is the bar with its legend, `content.rs` what is in one part, `gains.rs` the ways to get more
+    room. `settings/`: `rows.rs` has rows that know their value in the file and say when it is wrong, `columns.rs` puts
+    panes into two columns.
   - `jobs.rs` runs everything that takes time, `outlook.rs` finds out what the chosen update would bring.
   - Drawing: `style.rs` writes the CSS, `widgets.rs` has the building blocks, `logo.rs` draws the logo of NixOS,
     `drawings.rs` the rest, `diff.rs` lists what changes, `rail.rs` draws the line of a timeline, `motion.rs` has the
     springs.
   - Only in debug builds: `film.rs` films the start, `places.rs` writes down where everything is.
 - `src/theme.rs`: colors and shape from Noctalia.
-- `src/config.rs`: settings in `~/.config/nix-manager/config.toml`.
+- `src/config.rs`: settings in `~/.config/nix-manager/config.toml`. Each value is read on its own, and the page
+  Settings says which of them mean nothing.
 - `nix/`, `data/`: packages. `nix/packages.nix` is the part of the module that reads the lists of programs,
   `nix/lists-test/` proves that nothing in a list stops a system.
 - `noctalia/nix-manager/`: plugin for Noctalia, in Luau. It only runs commands of `nix-manager`. `logo-font.py` makes its font
