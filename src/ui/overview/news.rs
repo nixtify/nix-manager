@@ -35,6 +35,8 @@ const EVERY: Duration = Duration::from_secs(1);
 /// What the module says while no job runs.
 #[derive(Debug, Default, PartialEq)]
 struct Story {
+    /// Beside the title: when somebody asked the sources, if the story comes from there.
+    aside: String,
     large: String,
     rest: String,
     detail: String,
@@ -98,18 +100,12 @@ impl News {
         }
         let (known, is_checking) = (app.data.borrow(), app.busy.checking.get());
         let story = failure(app).unwrap_or_else(|| story(&known, first, is_checking, &brings(app)));
-        let aside = match known.check.time {
-            0 => String::new(),
-            _ if known.inputs.is_empty() => String::new(),
-            _ if is_checking => "checking".into(),
-            time => words::ago(time),
-        };
         self.headline.show(&story.large, &story.rest);
         set_text(&self.detail, &story.detail);
         set_text(&self.foot, &story.foot);
         self.states.set_visible_child_name("story");
-        let Story { large, rest, detail, foot } = &story;
-        self.module.show(&aside, &format!("{large} {rest}, {detail}, {foot}"));
+        let Story { aside, large, rest, detail, foot } = &story;
+        self.module.show(aside, &format!("{large} {rest}, {detail}, {foot}"));
     }
 
     fn follow(&self, job: &Job) {
@@ -155,9 +151,9 @@ fn failure(app: &App) -> Option<Story> {
     let finished = finished.as_ref()?;
     Some(Story {
         large: spot::failed(&finished.task).into(),
-        rest: String::new(),
         detail: finished.problem.title.clone(),
         foot: words::moment(finished.time),
+        ..Story::default()
     })
 }
 
@@ -167,6 +163,7 @@ fn story(known: &Data, first: Option<Need>, is_checking: bool, brings: &str) -> 
         rest: rest.into(),
         detail: detail.into(),
         foot: foot.into(),
+        ..Story::default()
     };
     if !known.is_loaded {
         return say("Reading", "", "The state of your system", "");
@@ -198,7 +195,7 @@ fn story(known: &Data, first: Option<Need>, is_checking: bool, brings: &str) -> 
     let is_new = |state: &State| matches!(state, State::New(_));
     let is_silent = |state: &State| matches!(state, State::Failed(_));
     let some = |rest: &'static str| if summary.current == 0 { "" } else { rest };
-    match () {
+    let story = match () {
         () if known.lock_problem.is_some() => {
             say("Unknown", "", &about, "Nobody knows which sources there are")
         }
@@ -213,7 +210,14 @@ fn story(known: &Data, first: Option<Need>, is_checking: bool, brings: &str) -> 
         () if summary.silent > 0 => say("No answer", some("from some"), &names(is_silent), &about),
         () if summary.unknown > 0 => say("Not checked", some("completely"), &names(|_| true), &about),
         () => say("Up to date", "", &names(|_| true), &format!("{count}, nothing newer")),
-    }
+    };
+    let aside = match known.check.time {
+        0 => String::new(),
+        _ if known.inputs.is_empty() => String::new(),
+        _ if is_checking => "checking".into(),
+        time => words::ago(time),
+    };
+    Story { aside, ..story }
 }
 
 /// "12 packages change, +30 MB"
@@ -267,6 +271,9 @@ mod tests {
         assert_eq!(headline(&known, false), "1 update");
         // What was known before stays while somebody asks again.
         assert_eq!(headline(&known, true), "1 update");
+        assert_eq!(story(&known, None, true, "").aside, "checking");
+        // When somebody asked has nothing to do with a restart.
+        assert_eq!(story(&known, Some(Need::Restart), true, "").aside, "");
         known.inputs[0].revision = "abc".into();
         assert_eq!(headline(&known, false), "Up to date");
     }
