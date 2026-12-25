@@ -20,6 +20,7 @@ use super::{
     lock,
     nixlog::{self, Plan, Reader},
     place::{self, Place},
+    reading::Reading,
     root, run,
     store::{self, Changes},
     switches::{self, Values},
@@ -172,21 +173,25 @@ pub fn work_out(
     let mut worked = match known.filter(|worked| Path::new(&worked.recipe).exists()) {
         Some(worked) => worked,
         None => {
-            let counted = place::cache("files.json");
+            let counted = place::cache("reading.json");
             let lock_file = paths::cache_dir().join(format!("used-{key}.json"));
             util::write_atomic(&lock_file, lock_text.as_bytes(), 0o600)?;
             let mut command = place.nix(&["eval", "--raw", "--verbose", "--no-write-lock-file"]);
             command.arg("--reference-lock-file").arg(&lock_file);
             command.arg(format!("{}.drvPath", place.system()));
             let mut reader = Reader::new(live).without_tiles();
-            reader.files_expected = place::recall(&counted).unwrap_or(5000);
+            live.lock().reading = Reading::new(place::recall(&counted).unwrap_or_default());
             let recipe = nixlog::follow(command, cancel, &mut reader);
             let _ = fs::remove_file(&lock_file);
             let recipe = recipe?;
-            live.result(format!("{} files", nixlog::figure(reader.files)));
+            let (files, counts) = {
+                let state = live.lock();
+                (state.reading.all(), state.reading.counts())
+            };
+            live.result(format!("{} files", nixlog::figure(files)));
             // Without new files there was an old answer, and that says nothing about how long it takes.
-            if reader.files > 500 {
-                let _ = place::remember(&counted, &reader.files);
+            if files > 500 {
+                let _ = place::remember(&counted, &counts);
             }
             Worked { key: key.clone(), recipe: recipe.trim().to_string(), ..Worked::default() }
         }

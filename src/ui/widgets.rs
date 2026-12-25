@@ -6,7 +6,7 @@ use super::look;
 use crate::config::Style;
 
 /// Line drawings on a 24 by 24 grid. They take the color of the text around them.
-fn icon_path(name: &str) -> &'static str {
+pub fn icon_path(name: &str) -> &'static str {
     match name {
         "alert" => "M12 4l9 16h-18z M12 10v4 M12 17h0.1",
         "box" => "M4 8l8 -4l8 4v8l-8 4l-8 -4z M4 8l8 4l8 -4 M12 12v8",
@@ -159,6 +159,17 @@ pub fn icon_button(symbol: &str, tooltip: &str, action: impl Fn() + 'static) -> 
     button.update_property(&[gtk::accessible::Property::Label(tooltip)]);
     button.connect_clicked(move |_| action());
     button
+}
+
+/// A text in a place of its own. It has room for so many letters whatever it says, so nothing around it moves or is
+/// measured again when a number changes.
+pub fn fixed(letters: usize, classes: &[&str]) -> gtk::Inscription {
+    let text = gtk::Inscription::builder()
+        .nat_chars(letters as u32)
+        .text_overflow(gtk::InscriptionOverflow::EllipsizeEnd)
+        .build();
+    classes.iter().for_each(|class| text.add_css_class(class));
+    text
 }
 
 /// Writes a text only where it is another one, because GTK lays out everything around it again. Says whether it was.

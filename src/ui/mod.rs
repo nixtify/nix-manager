@@ -5,6 +5,8 @@ mod activity;
 mod arrangement;
 #[allow(dead_code, reason = "Updates is the first page that uses it")]
 mod bar;
+mod countdown;
+mod counting;
 mod data;
 mod diff;
 mod drawings;
@@ -14,12 +16,17 @@ mod film;
 mod generations;
 mod jobs;
 mod keys;
+mod lanes;
+mod latest;
 #[allow(dead_code, reason = "Updates is the first page that uses it")]
 mod list;
+mod load;
 mod logo;
 mod messages;
 mod mosaic;
 mod motion;
+mod network;
+mod numbers;
 mod overview;
 #[allow(dead_code, reason = "Updates is the first page that uses it")]
 mod page;
@@ -28,10 +35,12 @@ mod pane;
 mod programs;
 mod pulse;
 mod rail;
+mod seats;
 mod seek;
 mod settings;
 mod sheets;
 mod sidebar;
+mod sources;
 mod spot;
 mod stage;
 mod storage;
@@ -173,7 +182,6 @@ pub struct App {
     screen: Cell<Option<(i32, i32)>>,
     /// The form that somebody asked for when starting the program. It wins over the settings until the window closes.
     wanted: Cell<Option<WindowMode>>,
-    activity: RefCell<Option<activity::Parts>>,
     /// The new system that has already come in on its page.
     presented: Cell<i64>,
     search: OnceCell<programs::Search>,
@@ -344,7 +352,6 @@ impl App {
             view: RefCell::default(),
             screen: Cell::default(),
             wanted: Cell::new(None),
-            activity: RefCell::default(),
             presented: Cell::default(),
             search: OnceCell::new(),
             overview: RefCell::default(),

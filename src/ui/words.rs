@@ -54,6 +54,20 @@ pub fn part_of(part: u64, whole: u64, size: fn(u64) -> String) -> String {
     }
 }
 
+/// "0.6 of 20.1 GB". Both have the unit of the larger one, so that the text keeps its width while the number moves.
+pub fn share(part: u64, whole: u64) -> String {
+    let all = size(whole);
+    let unit = all.rsplit_once(' ').map_or("", |(_, unit)| unit);
+    let one = match unit {
+        "kB" => 1e3,
+        "MB" => 1e6,
+        "GB" => 1e9,
+        "TB" => 1e12,
+        _ => return format!("{part} of {all}"),
+    };
+    format!("{:.1} of {all}", part.min(whole) as f64 / one)
+}
+
 /// "0.7 / 15.7 GiB". Both have the unit of the larger one, so that the text keeps its width while the number moves.
 pub fn memory_of(part: u64, whole: u64) -> String {
     let unit = if whole < 1 << 30 { 1u64 << 20 } else { 1 << 30 };
@@ -179,6 +193,9 @@ mod tests {
         assert_eq!((thousands(204), thousands(1_204_000)), ("204".into(), "1,204,000".into()));
         assert_eq!(part_of(9_400_000_000, 32_000_000_000, size), "9.4 / 32.0 GB");
         assert_eq!(part_of(900_000_000, 32_000_000_000, size), "900.0 MB / 32.0 GB");
+        assert_eq!(share(6_200_000_000, 20_100_000_000), "6.2 of 20.1 GB");
+        assert_eq!(share(620_000_000, 20_100_000_000), "0.6 of 20.1 GB");
+        assert_eq!(share(5, 5), "5 of 5 bytes");
         assert_eq!(memory_of(3 << 30, 32 << 30), "3.0 / 32.0 GiB");
         assert_eq!(memory_of(700 << 20, 16 << 30), "0.7 / 16.0 GiB");
         assert_eq!(memory_of(100 << 20, 512 << 20), "100.0 / 512.0 MiB");

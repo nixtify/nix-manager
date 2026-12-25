@@ -4,6 +4,8 @@ use crate::theme::Theme;
 
 /// Size of ordinary text at 100%. The interface only takes sizes at which this is a whole number of pixels.
 pub const BODY: f32 = 14.0;
+/// Size of everything that stands beside it.
+pub const CAPTION: f32 = 13.0;
 
 // Lengths at 100% for what the style sheet cannot place.
 
@@ -353,7 +355,7 @@ scrolledwindow undershoot, scrolledwindow overshoot {{ background: none; }}
         good_tint = p.tertiary.alpha(0.1),
         body = px(BODY),
         mini = px(11.0),
-        caption = px(13.0),
+        caption = px(CAPTION),
         title = px(16.0),
         header = px(20.0),
         display = px(26.0),

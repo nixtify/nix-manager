@@ -81,6 +81,15 @@ pub enum Style {
     Open,
 }
 
+/// How much the page of a job says while it runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Detail {
+    #[default]
+    Tidy,
+    Detailed,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Ui {
@@ -93,6 +102,7 @@ pub struct Ui {
     pub size: Size,
     pub logo: Emblem,
     pub style: Style,
+    pub jobs: Detail,
 }
 
 /// Where the configuration of the system is. Empty means that the program finds it on its own.

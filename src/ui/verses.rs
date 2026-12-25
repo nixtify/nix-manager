@@ -1,9 +1,13 @@
-//! The steps of a job like the lines of a song: the one that is sung now is large and open, those that are over spring
-//! up and get small, and the next ones wait below.
+//! The steps of a job like the lines of a song, one below the other: those that are over stand small at the top with
+//! what came out of them, the one that is sung now is large with everything about it below, and the next ones wait at
+//! the bottom.
 
-use std::cell::{Cell, OnceCell, RefCell};
+use std::{
+    cell::{Cell, OnceCell, RefCell},
+    iter::successors,
+};
 
-use gtk::{gdk, glib, graphene, gsk, pango, prelude::*, subclass::prelude::*};
+use gtk::{Orientation, gdk, glib, graphene, gsk, pango, prelude::*, subclass::prelude::*};
 
 use super::{
     look, motion,
@@ -13,28 +17,129 @@ use super::{
 };
 use crate::engine::live::StepState;
 
-/// Size of the line that is sung, where there is little room as well, and how much of it the others have.
-const TITLE: (f32, f32) = (34.0, 27.0);
-const SMALL: f64 = 0.62;
-/// Room below a title before its content, between two lines, and between a line and its note.
-const INNER: f32 = 18.0;
-const OUTER: f32 = 18.0;
-const NOTE: f32 = 14.0;
-/// Where the current line stands, as a part of the height. Three lines fit above it.
-const PLACE: f64 = 0.19;
-/// How soft the edges at the top and at the bottom are, as a part of the height.
-const EDGE: f64 = 0.12;
+/// How the lines look from a certain width on: their height, and the size of letters in the large one and in the others.
+const FORMS: [(f32, Form); 4] = [
+    (560.0, Form { row: 38.0, large: 38.0, small: 21.0 }),
+    (460.0, Form { row: 34.0, large: 33.0, small: 19.0 }),
+    (400.0, Form { row: 30.0, large: 29.0, small: 18.0 }),
+    (0.0, Form { row: 27.0, large: 26.0, small: 16.0 }),
+];
+/// Below the large title, and above the next line.
+const INNER: f32 = 14.0;
+const OUTER: f32 = 14.0;
+/// Between a title and what stands beside it.
+const NOTE: f32 = 16.0;
+/// What is below a title keeps this much room. Lines that are still to come make way for it.
+const LEAST: f32 = 240.0;
+/// How soft the edge of the light on a title is, as a part of its width.
+const SOFT: f32 = 0.14;
+
+/// What a title is made of while it is not sung yet, and the light of lines that are over, of those that are to come, and
+/// of the words beside them.
+const UNSUNG: f32 = 0.34;
+const PAST: f64 = 0.6;
+const COMING: f64 = 0.38;
+const BESIDE: f32 = 0.7;
+
+/// How the content of a step leaves: in this time, and so far up.
+const LEAVES: f64 = 0.16;
+const UP: f64 = 14.0;
+/// How it comes: after this time, from so far below, its parts one after another.
+const COMES: f64 = 0.19;
+const DOWN: f64 = 46.0;
+const TURN: f64 = 0.07;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Form {
+    row: f32,
+    large: f32,
+    small: f32,
+}
+
+impl Form {
+    fn of(width: i32) -> Self {
+        FORMS.into_iter().find(|(from, _)| width as f32 >= pxf(*from)).map_or(FORMS[3].1, |(_, form)| form)
+    }
+
+    fn row(self) -> f64 {
+        f64::from(px(self.row))
+    }
+
+    /// Height of the large line.
+    fn head(self) -> f64 {
+        f64::from(px(self.large * 1.3))
+    }
+
+    /// How much smaller the letters of the others are.
+    fn scale(self) -> f64 {
+        f64::from(self.small / self.large)
+    }
+}
+
+/// How far the content of a step has come, or gone.
+#[derive(Default)]
+struct Presence {
+    is_here: Cell<bool>,
+    /// Seconds since it began to come or to go.
+    passed: Cell<f64>,
+    /// Its parts, with how much light each of them had so far.
+    parts: RefCell<Vec<(Spring, f64)>>,
+    is_still: Cell<bool>,
+}
+
+impl Presence {
+    fn is_visible(&self) -> bool {
+        self.is_here.get() || self.passed.get() < LEAVES
+    }
+
+    fn turn(&self, is_here: bool) {
+        if self.is_here.replace(is_here) != is_here {
+            self.passed.set(0.0);
+            self.parts.borrow_mut().clear();
+            self.is_still.set(false);
+        }
+    }
+
+    fn settle(&self) {
+        self.passed.set(f64::MAX);
+        self.is_still.set(true);
+    }
+
+    fn step(&self, count: usize, seconds: f64) -> bool {
+        if self.is_still.get() {
+            return false;
+        }
+        self.passed.set(self.passed.get() + seconds);
+        let passed = self.passed.get();
+        let moves = if self.is_here.get() {
+            let mut parts = self.parts.borrow_mut();
+            parts.resize_with(count, Default::default);
+            let mut moves = false;
+            for (at, (spring, light)) in parts.iter_mut().enumerate() {
+                moves |= passed < COMES + TURN * at as f64 || spring.step(1.0, seconds, 170.0, 0.28);
+                *light = spring.at().clamp(*light, 1.0);
+            }
+            moves
+        } else {
+            passed < LEAVES
+        };
+        self.is_still.set(!moves);
+        moves
+    }
+}
 
 struct Verse {
     title: pango::Layout,
     note: pango::Layout,
     body: gtk::Box,
+    /// Where the body is, from the top, and how tall.
+    area: Cell<(i32, i32)>,
+    presence: Presence,
     state: Cell<StepState>,
     /// How much of the line is sung already.
     part: Cell<f64>,
+    /// The middle of the line, from the top.
     place: Spring,
-    /// Where it really is, because lines push each other away.
-    top: Cell<f64>,
     /// 1 for the large one, 0 for all others.
     size: Spring,
     sung: Spring,
@@ -48,12 +153,10 @@ mod imp {
     pub struct Verses {
         pub(super) verses: OnceCell<Vec<Verse>>,
         pub(super) current: Cell<usize>,
-        /// Whether the lines come in from below at first, or simply stand there.
-        pub(super) arrives: Cell<bool>,
+        pub(super) form: Cell<Form>,
         /// Whether every line has a place already.
         pub(super) is_settled: Cell<bool>,
         pub(super) moves: Cell<bool>,
-        pub(super) heights: RefCell<Vec<i32>>,
     }
 
     #[glib::object_subclass]
@@ -77,9 +180,9 @@ mod imp {
     }
 
     impl WidgetImpl for Verses {
-        fn measure(&self, orientation: gtk::Orientation, _: i32) -> (i32, i32, i32, i32) {
+        fn measure(&self, orientation: Orientation, _: i32) -> (i32, i32, i32, i32) {
             match orientation {
-                gtk::Orientation::Horizontal => (px(200.0), px(520.0), -1, -1),
+                Orientation::Horizontal => (px(200.0), px(520.0), -1, -1),
                 _ => (px(160.0), px(480.0), -1, -1),
             }
         }
@@ -101,42 +204,44 @@ glib::wrapper! {
 }
 
 impl Verses {
-    /// One line for each title. After the last one, there is room for the result.
-    pub fn new(titles: &[&str], arrives: bool) -> Self {
+    /// One line for each title, and one for what comes after them: another step that waits for somebody, or the result.
+    pub fn new(titles: &[&str], next: &str) -> Self {
         let verses: Self = glib::Object::new();
         verses.set_overflow(gtk::Overflow::Hidden);
-        let size = if super::narrow() { TITLE.1 } else { TITLE.0 };
-        let line = |text: &str, size: f32, weight: pango::Weight| {
+        let line = |text: &str| {
             let layout = verses.create_pango_layout(Some(text));
-            let mut font = verses.pango_context().font_description().unwrap_or_default();
-            font.set_absolute_size(f64::from(pxf(size)).round() * f64::from(pango::SCALE));
-            font.set_weight(weight);
-            layout.set_font_description(Some(&font));
             layout.set_ellipsize(pango::EllipsizeMode::End);
             layout.set_single_paragraph_mode(true);
             layout
         };
-        let list = titles.iter().chain([&""]).map(|title| {
+        let list = titles.iter().chain([&next]).map(|title| {
             let body = column(18.0);
             body.set_parent(&verses);
             body.set_child_visible(false);
             body.set_accessible_role(gtk::AccessibleRole::ListItem);
             Verse {
-                title: line(title, size, pango::Weight::Ultrabold),
-                note: line("", BODY, pango::Weight::Medium),
+                title: line(title),
+                note: line(""),
                 body,
+                area: Cell::default(),
+                presence: Presence::default(),
                 state: Cell::new(StepState::Waiting),
                 part: Cell::default(),
                 place: Spring::default(),
-                top: Cell::default(),
                 size: Spring::default(),
                 sung: Spring::default(),
                 light: Spring::default(),
             }
         });
         let _ = verses.imp().verses.set(list.collect());
-        verses.imp().arrives.set(arrives);
         verses
+    }
+
+    fn font(&self, size: f32, weight: pango::Weight) -> pango::FontDescription {
+        let mut font = self.pango_context().font_description().unwrap_or_default();
+        font.set_absolute_size(f64::from(pxf(size)).round() * f64::from(pango::SCALE));
+        font.set_weight(weight);
+        font
     }
 
     fn verses(&self) -> &[Verse] {
@@ -148,28 +253,21 @@ impl Verses {
         &self.verses()[step].body
     }
 
-    /// How high the details of a step can be.
-    pub fn room(&self) -> i32 {
-        let title = self.verses().first().map_or(0, |verse| verse.title.pixel_size().1);
-        self.height() - title - px(INNER)
-    }
-
     /// What is known about a step: its state, how much of it is done, and a few words beside its title. Without a part
     /// the whole line is lit.
     pub fn tell(&self, step: usize, state: StepState, part: Option<f64>, note: &str) {
         let verse = &self.verses()[step];
-        let part = match state {
+        verse.part.set(match state {
             StepState::Waiting => 0.0,
             StepState::Active => part.unwrap_or(1.0),
             _ => 1.0,
-        };
-        let is_new = verse.state.replace(state) != state;
-        let has_moved = (verse.part.replace(part) - part).abs() > 0.001;
+        });
         if verse.note.text() != note {
             verse.note.set_text(note);
             self.queue_draw();
         }
-        if is_new {
+        let before = verse.state.replace(state);
+        if before != state {
             let word = match state {
                 StepState::Waiting => "not begun",
                 StepState::Active => "now",
@@ -180,14 +278,20 @@ impl Verses {
             let name = format!("{}, {word}", verse.title.text());
             verse.body.update_property(&[gtk::accessible::Property::Label(&name)]);
             let is_over = |verse: &Verse| matches!(verse.state.get(), StepState::Done | StepState::Skipped);
-            let steps = &self.verses()[..self.verses().len() - 1];
-            let next = steps.iter().position(|verse| !is_over(verse));
-            // At the very end, what came out of it is the last line.
-            let has_end = !self.verses()[steps.len()].title.text().is_empty();
-            let last = if has_end { steps.len() } else { steps.len().saturating_sub(1) };
-            self.imp().current.set(next.unwrap_or(last));
+            // Between the end of the job and the last line, its last step stays.
+            let steps = self.verses().len() - 1;
+            let next = self.verses()[..steps].iter().position(|verse| !is_over(verse));
+            self.go_to(next.unwrap_or(steps.saturating_sub(1)));
         }
-        if is_new || has_moved {
+        // A light that moves by a pixel needs no spring, and a job of an hour no pictures in between.
+        let away = (verse.part.get() - verse.sung.at()).abs();
+        if away == 0.0 {
+            return;
+        }
+        if away * f64::from(verse.title.pixel_size().0) < f64::from(pxf(3.0)) && !self.imp().moves.get() {
+            verse.sung.jump(verse.part.get());
+            self.queue_draw();
+        } else {
             self.wake();
         }
     }
@@ -196,44 +300,51 @@ impl Verses {
     pub fn close(&self, text: &str) {
         let last = self.verses().len() - 1;
         let verse = &self.verses()[last];
-        if verse.title.text() != text {
+        if verse.title.text() != text || self.imp().current.get() != last {
             verse.title.set_text(text);
             verse.part.set(1.0);
+            verse.state.set(StepState::Done);
             verse.body.update_property(&[gtk::accessible::Property::Label(text)]);
-            self.imp().current.set(last);
-            self.wake();
+            self.go_to(last);
         }
     }
 
-    /// Where every line belongs at the end of all movement.
-    fn goals(&self, width: i32, height: i32) -> Vec<f64> {
-        let current = self.imp().current.get();
-        let mut heights = self.imp().heights.borrow_mut();
-        heights.clear();
-        let mut places = Vec::new();
-        let (mut at, mut own) = (0.0, 0.0);
+    fn go_to(&self, current: usize) {
+        self.imp().current.set(current);
         for (index, verse) in self.verses().iter().enumerate() {
-            verse.title.set_width(width * pango::SCALE);
-            let is_current = index == current;
-            let title = f64::from(verse.title.pixel_size().1);
-            let mut tall = 0;
-            if is_current || verse.size.at() > 0.0 {
-                let (least, wanted, ..) = verse.body.measure(gtk::Orientation::Vertical, width);
-                // What does not fit is left to the content, because only that knows what matters.
-                tall = wanted.min(height - title as i32 - px(INNER)).max(least);
-            }
-            heights.push(tall);
-            places.push(at);
-            if is_current {
-                own = title + if tall > 0 { f64::from(px(INNER) + tall) } else { 0.0 };
-            }
-            at += f64::from(px(OUTER)) + if is_current { own } else { title * SMALL };
+            verse.presence.turn(index == current);
         }
-        // The current one always stands at the same place, but its content must not run out at the bottom.
-        let height = f64::from(height);
-        let wanted = (height * PLACE).min(height - own).max(0.0).round();
-        let before = places.get(current).copied().unwrap_or(0.0);
-        places.iter().map(|place| place - before + wanted).collect()
+        self.queue_allocate();
+        self.wake();
+    }
+
+    /// The middle of every line, and the place for the content of the one that is sung.
+    fn goals(&self, height: i32) -> (Vec<Option<f64>>, (i32, i32)) {
+        let (form, current) = (self.imp().form.get(), self.imp().current.get());
+        let (row, height) = (form.row(), f64::from(height));
+        let count = self.verses().iter().filter(|verse| !verse.title.text().is_empty()).count().max(current + 1);
+        let top = row * current as f64 + form.head() + f64::from(px(INNER));
+        let spare = ((height - top - f64::from(px(LEAST + OUTER))) / row).max(0.0) as usize;
+        let coming = (count - 1 - current).min(spare);
+        let place = |index: usize| match index {
+            _ if index < current => Some(row * (index as f64 + 0.5)),
+            _ if index == current => Some(row * current as f64 + form.head() / 2.0),
+            _ if index <= current + coming => {
+                Some(height - row * ((current + coming - index) as f64 + 0.5))
+            }
+            _ => None,
+        };
+        let end = height - if coming > 0 { row * coming as f64 + f64::from(px(OUTER)) } else { 0.0 };
+        ((0..self.verses().len()).map(place).collect(), (top as i32, (end - top).max(0.0) as i32))
+    }
+
+    fn light(&self, index: usize, is_shown: bool) -> f64 {
+        match index.cmp(&self.imp().current.get()) {
+            _ if !is_shown => 0.0,
+            std::cmp::Ordering::Less => PAST,
+            std::cmp::Ordering::Equal => 1.0,
+            std::cmp::Ordering::Greater => COMING,
+        }
     }
 
     fn wake(&self) {
@@ -251,44 +362,40 @@ impl Verses {
         motion::run(self, |verses, seconds| {
             let moves = verses.move_on(seconds);
             verses.imp().moves.set(moves);
-            verses.queue_allocate();
             verses.queue_draw();
+            if !moves {
+                // What has left is not needed any more.
+                verses.queue_allocate();
+            }
             moves
         });
     }
 
-    fn light(&self, index: usize) -> f64 {
-        match index.abs_diff(self.imp().current.get()) {
-            0 => 1.0,
-            far => (0.58 - far as f64 * 0.1).max(0.16),
-        }
-    }
-
     /// Puts every line where it belongs, without any movement.
     fn settle(&self) {
-        let goals = self.goals(self.width(), self.height());
+        let (goals, _) = self.goals(self.height());
         let current = self.imp().current.get();
         for (index, (verse, goal)) in self.verses().iter().zip(goals).enumerate() {
-            verse.place.jump(goal);
+            verse.place.jump(goal.unwrap_or(f64::from(self.height())));
             verse.size.jump(f64::from(u8::from(index == current)));
-            verse.light.jump(self.light(index));
+            verse.light.jump(self.light(index, goal.is_some()));
             verse.sung.jump(verse.part.get());
+            verse.presence.settle();
         }
     }
 
     fn move_on(&self, seconds: f64) -> bool {
-        let goals = self.goals(self.width(), self.height());
+        let (goals, _) = self.goals(self.height());
         let current = self.imp().current.get();
         let mut moves = false;
         for (index, (verse, goal)) in self.verses().iter().zip(goals).enumerate() {
-            let far = index.abs_diff(current) as f64;
-            // Lines further away follow a little later, like beads on a string.
-            let pull = 170.0 / (1.0 + far * 0.3);
+            let place = goal.unwrap_or(f64::from(self.height()));
             for is_moving in [
-                verse.place.step(goal, seconds, pull, 0.32),
-                verse.size.step(f64::from(u8::from(index == current)), seconds, 190.0, 0.36),
-                verse.light.step(self.light(index), seconds, 120.0, 0.0),
+                verse.place.step(place, seconds, 190.0, 0.16),
+                verse.size.step(f64::from(u8::from(index == current)), seconds, 190.0, 0.2),
+                verse.light.step(self.light(index, goal.is_some()), seconds, 120.0, 0.0),
                 verse.sung.step(verse.part.get(), seconds, 60.0, 0.0),
+                verse.presence.step(children(&verse.body).count(), seconds),
             ] {
                 moves |= is_moving;
             }
@@ -296,138 +403,127 @@ impl Verses {
         moves
     }
 
-    /// Lines that are thrown past each other push instead, starting from the one that is sung.
-    fn push(&self) {
-        let (verses, current) = (self.verses(), self.imp().current.get());
-        let least = f64::from(px(4.0));
-        verses.iter().for_each(|verse| verse.top.set(verse.place.at()));
-        for pair in verses[..=current].windows(2).rev() {
-            pair[0].top.set(pair[0].top.get().min(pair[1].top.get() - Self::title_height(&pair[0]) - least));
-        }
-        for pair in verses[current..].windows(2) {
-            pair[1].top.set(pair[1].top.get().max(pair[0].top.get() + Self::title_height(&pair[0]) + least));
-        }
-    }
-
-    fn title_height(verse: &Verse) -> f64 {
-        f64::from(verse.title.pixel_size().1) * (SMALL + (1.0 - SMALL) * verse.size.at())
-    }
-
     fn arrange(&self, width: i32, height: i32) {
         let own = self.imp();
-        // Content can be higher than it was, so its size is asked for again.
-        let goals = self.goals(width, height);
+        let form = Form::of(width);
+        if own.form.replace(form) != form {
+            let title = self.font(form.large, pango::Weight::Ultrabold);
+            let note = self.font(BODY, pango::Weight::Medium);
+            for verse in self.verses() {
+                verse.title.set_font_description(Some(&title));
+                verse.note.set_font_description(Some(&note));
+            }
+            own.is_settled.set(false);
+        }
+        let (goals, area) = self.goals(height);
+        for (index, verse) in self.verses().iter().enumerate() {
+            verse.title.set_width(width * pango::SCALE);
+            if index == own.current.get() {
+                verse.area.set(area);
+            }
+            let is_visible = verse.presence.is_visible();
+            verse.body.set_child_visible(is_visible);
+            if is_visible {
+                let (top, tall) = verse.area.get();
+                let least = verse.body.measure(Orientation::Horizontal, -1).0;
+                let needed = verse.body.measure(Orientation::Vertical, width.max(least)).0;
+                let place = gsk::Transform::new().translate(&graphene::Point::new(0.0, top as f32));
+                verse.body.allocate(width.max(least), tall.max(needed), -1, Some(place));
+            }
+        }
         if !own.is_settled.replace(true) {
+            let is_new = self.verses().iter().all(|verse| verse.light.at() == 0.0);
             self.settle();
-            if own.arrives.get() && look().animations {
-                for (index, verse) in self.verses().iter().enumerate() {
-                    verse.place.jump(verse.place.at() + f64::from(height) * (0.3 + 0.12 * index as f64));
-                    verse.size.jump(0.0);
-                    verse.light.jump(0.0);
-                }
+            if is_new && look().animations {
+                let verse = &self.verses()[own.current.get()];
+                (verse.presence.passed.set(0.0), verse.presence.is_still.set(false));
                 self.wake();
             }
-        } else if !own.moves.get()
-            && self.verses().iter().zip(&goals).any(|(verse, goal)| (verse.place.at() - goal).abs() > 0.5)
-        {
-            self.wake();
-        }
-        self.push();
-        for (verse, tall) in self.verses().iter().zip(own.heights.borrow().iter()) {
-            let shown = verse.size.at();
-            let is_visible = shown > 0.02 && *tall > 0;
-            verse.body.set_child_visible(is_visible);
-            if !is_visible {
-                continue;
+        } else if !own.moves.get() {
+            let is_right = |(verse, goal): (&Verse, &Option<f64>)| goal.is_none_or(|goal| verse.place.at() == goal);
+            if !self.verses().iter().zip(&goals).all(is_right) {
+                // The window has another height. Nothing springs because of that.
+                self.settle();
             }
-            verse.body.set_opacity((shown * 1.6 - 0.6).clamp(0.0, 1.0));
-            let top = verse.top.get() + Self::title_height(verse) + f64::from(px(INNER));
-            // It folds out from its title. At rest it stands on whole pixels, so that text stays sharp.
-            let is_still = (shown - 1.0).abs() < 0.001;
-            let place = gsk::Transform::new()
-                .translate(&graphene::Point::new(0.0, if is_still { top.round() } else { top } as f32));
-            let place = if is_still { place } else { place.scale(1.0, (0.7 + 0.3 * shown) as f32) };
-            let least = verse.body.measure(gtk::Orientation::Horizontal, -1).0;
-            verse.body.allocate(width.max(least), *tall, -1, Some(place));
         }
-    }
-
-    /// Lines come and go softly, but the current one is never touched by that.
-    fn soften(&self, snapshot: &gtk::Snapshot) {
-        let (width, height) = (self.width() as f32, f64::from(self.height()));
-        let current = self.imp().current.get();
-        let Some(verse) = self.verses().get(current) else { return };
-        let tall = self.imp().heights.borrow().get(current).copied().unwrap_or(0);
-        let start = verse.top.get().max(0.0);
-        let end = start + Self::title_height(verse) + f64::from(px(INNER) + tall);
-        let top = (height * EDGE).min(start) / height;
-        let bottom = (height * EDGE).min((height - end).max(0.0)) / height;
-        let (clear, solid) = (gdk::RGBA::new(0.0, 0.0, 0.0, 0.0), gdk::RGBA::BLACK);
-        let edge = |is_soft: bool| if is_soft { clear } else { solid };
-        let stops = [
-            gsk::ColorStop::new(0.0, edge(top > 0.0)),
-            gsk::ColorStop::new(top as f32, solid),
-            gsk::ColorStop::new((1.0 - bottom) as f32, solid),
-            gsk::ColorStop::new(1.0, edge(bottom > 0.0)),
-        ];
-        let whole = graphene::Rect::new(0.0, 0.0, width, height as f32);
-        let (from, to) = (graphene::Point::zero(), graphene::Point::new(0.0, height as f32));
-        snapshot.append_linear_gradient(&whole, &from, &to, &stops);
     }
 
     fn draw(&self, snapshot: &gtk::Snapshot) {
         if self.height() == 0 {
             return;
         }
-        snapshot.push_mask(gsk::MaskMode::Alpha);
-        self.soften(snapshot);
-        snapshot.pop();
+        let form = self.imp().form.get();
+        // What stands beside the small lines begins at the same place in all of them.
+        let widest = self.verses().iter().map(|verse| verse.title.pixel_size().0).max().unwrap_or(0);
+        let beside = f64::from(widest) * form.scale() + f64::from(px(NOTE));
         for verse in self.verses() {
-            self.write(verse, snapshot);
+            self.write(verse, form, beside, snapshot);
         }
-        for (index, verse) in
-            self.verses().iter().enumerate().filter(|(_, verse)| verse.body.is_child_visible())
-        {
-            // The details open and close like a curtain: only as far as the next line has made room for them.
-            let next = self.verses().get(index + 1).filter(|next| !next.title.text().is_empty());
-            let end = next.map_or(self.height() as f64, |next| next.top.get() - f64::from(px(OUTER)) / 3.0);
-            let start = verse.top.get() + Self::title_height(verse);
-            let room =
-                graphene::Rect::new(0.0, start as f32, self.width() as f32, (end - start).max(0.0) as f32);
-            snapshot.push_clip(&room);
-            self.snapshot_child(&verse.body, snapshot);
-            snapshot.pop();
+        for verse in self.verses().iter().filter(|verse| verse.body.is_child_visible()) {
+            self.show(verse, snapshot);
         }
-        snapshot.pop();
     }
 
-    fn write(&self, verse: &Verse, snapshot: &gtk::Snapshot) {
+    /// Draws the content of a step, wherever it is on its way.
+    fn show(&self, verse: &Verse, snapshot: &gtk::Snapshot) {
+        let presence = &verse.presence;
+        if presence.is_still.get() && presence.is_here.get() {
+            self.snapshot_child(&verse.body, snapshot);
+            return;
+        }
+        let move_by = |far: f64| graphene::Point::new(0.0, motion::whole(self, f64::from(pxf(1.0)) * far) as f32);
+        if !presence.is_here.get() {
+            let gone = (presence.passed.get() / LEAVES).min(1.0);
+            snapshot.save();
+            snapshot.translate(&move_by(-UP * gone));
+            snapshot.push_opacity(1.0 - gone);
+            self.snapshot_child(&verse.body, snapshot);
+            snapshot.pop();
+            snapshot.restore();
+            return;
+        }
+        for (child, (spring, light)) in children(&verse.body).zip(presence.parts.borrow().iter()) {
+            snapshot.save();
+            snapshot.translate(&graphene::Point::new(0.0, verse.area.get().0 as f32));
+            snapshot.translate(&move_by(DOWN * (1.0 - spring.at())));
+            if *light < 1.0 {
+                snapshot.push_opacity(*light);
+                verse.body.snapshot_child(&child, snapshot);
+                snapshot.pop();
+            } else {
+                verse.body.snapshot_child(&child, snapshot);
+            }
+            snapshot.restore();
+        }
+    }
+
+    fn write(&self, verse: &Verse, form: Form, beside: f64, snapshot: &gtk::Snapshot) {
         let palette = &look().palette;
         let line = |x: f32, y: f32| graphene::Point::new(x, y);
         let light = verse.light.at().clamp(0.0, 1.0) as f32;
-        let scale = (SMALL + (1.0 - SMALL) * verse.size.at()) as f32;
+        let size = verse.size.at();
+        let scale = (form.scale() + (1.0 - form.scale()) * size) as f32;
         let (wide, tall) = verse.title.pixel_size();
-        let place = verse.top.get() as f32;
-        if place > self.height() as f32 || place + (tall as f32) * scale < 0.0 {
+        let top = motion::whole(self, verse.place.at() - f64::from(tall as f32 * scale) / 2.0) as f32;
+        if light <= 0.0 || wide == 0 {
             return;
         }
         snapshot.save();
-        snapshot.translate(&line(0.0, place));
+        snapshot.translate(&line(0.0, top));
         snapshot.save();
         snapshot.scale(scale, scale);
         let is_failed = verse.state.get() == StepState::Failed;
         let color = if is_failed { palette.error } else { palette.on_surface };
         // The part that is not sung yet is dim, and the edge between them is soft.
-        let sung = verse.sung.at().clamp(0.0, 1.0) as f32;
-        let sung = if verse.state.get() == StepState::Active { sung } else { 1.0 };
-        snapshot.append_layout(&verse.title, &color.rgba(light * if sung < 1.0 { 0.36 } else { 1.0 }));
+        let is_active = verse.state.get() == StepState::Active;
+        let sung = if is_active { verse.sung.at().clamp(0.0, 1.0) as f32 } else { 1.0 };
+        snapshot.append_layout(&verse.title, &color.rgba(light * if sung < 1.0 { UNSUNG } else { 1.0 }));
         if sung > 0.0 && sung < 1.0 {
             let area = graphene::Rect::new(0.0, 0.0, wide as f32, tall as f32);
-            let soft = 0.14;
-            let edge = sung * (1.0 + soft);
+            let edge = sung * (1.0 + SOFT);
             snapshot.push_mask(gsk::MaskMode::Alpha);
             let stops = [
-                gsk::ColorStop::new((edge - soft).clamp(0.0, 1.0), gdk::RGBA::BLACK),
+                gsk::ColorStop::new((edge - SOFT).clamp(0.0, 1.0), gdk::RGBA::BLACK),
                 gsk::ColorStop::new(edge.clamp(0.001, 1.0), gdk::RGBA::new(0.0, 0.0, 0.0, 0.0)),
             ];
             snapshot.append_linear_gradient(&area, &line(0.0, 0.0), &line(wide as f32, 0.0), &stops);
@@ -438,13 +534,43 @@ impl Verses {
         snapshot.restore();
         // On the same line as the title, as far as there is room.
         let base = |layout: &pango::Layout| layout.baseline() as f32 / pango::SCALE as f32;
-        let start = (wide as f32 * scale + pxf(NOTE)).round();
+        let large = f64::from(wide) + f64::from(px(NOTE));
+        let start = (beside + (large - beside) * size).round() as f32;
         let left = self.width() as f32 - start;
-        if left > pxf(48.0) && !verse.note.text().is_empty() {
+        if left > pxf(40.0) && !verse.note.text().is_empty() {
             verse.note.set_width(left as i32 * pango::SCALE);
             snapshot.translate(&line(start, (base(&verse.title) * scale - base(&verse.note)).round()));
-            snapshot.append_layout(&verse.note, &palette.on_surface_variant.rgba(light.sqrt()));
+            let color = palette.on_surface_variant;
+            snapshot.append_layout(&verse.note, &color.rgba(light.max(BESIDE * light.ceil())));
         }
         snapshot.restore();
+    }
+}
+
+fn children(body: &gtk::Box) -> impl Iterator<Item = gtk::Widget> {
+    successors(body.first_child(), WidgetExt::next_sibling)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn content_comes_one_after_another() {
+        let presence = Presence::default();
+        presence.turn(true);
+        presence.step(2, COMES + 0.01);
+        assert!(presence.parts.borrow()[0].0.at() > 0.0);
+        assert_eq!(presence.parts.borrow()[1].0.at(), 0.0);
+        while presence.step(2, 0.02) {}
+        assert!(presence.parts.borrow().iter().all(|(spring, light)| (spring.at(), *light) == (1.0, 1.0)));
+        presence.turn(false);
+        assert!(presence.is_visible() && presence.step(2, LEAVES / 2.0));
+        assert!(!presence.step(2, LEAVES) && !presence.is_visible());
+    }
+
+    #[test]
+    fn the_title_fits_its_width() {
+        assert_eq!([900, 560, 500, 420, 100].map(|width| Form::of(width).large), [38.0, 38.0, 33.0, 29.0, 26.0]);
     }
 }

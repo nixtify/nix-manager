@@ -13,7 +13,7 @@ use anyhow::Result;
 use gtk::{gio, glib, prelude::*};
 
 use super::{
-    App, activity,
+    App,
     data::Data,
     look,
     messages::Notice,
@@ -31,6 +31,7 @@ use crate::{
         lists::Change,
         live::Live,
         lock::Origin,
+        past::Past,
         place,
         prepare::{self, Order, Prepared},
         preview::{self, Preview},
@@ -93,6 +94,12 @@ pub struct Unseen {
     _hold: gio::ApplicationHoldGuard,
 }
 
+/// Looks up in the history how long all of this took the last times. The job does not wait for that.
+fn remember(live: &Live, task: &Task) {
+    let (live, task) = (live.clone(), task.clone());
+    std::thread::spawn(move || live.remember(Past::read(&History::open(), &task)));
+}
+
 impl App {
     pub(super) fn is_working(&self) -> bool {
         self.job.borrow().is_some()
@@ -121,6 +128,7 @@ impl App {
             page => page,
         };
         let recorder = Recorder::start(History::open(), subject.clone(), &live);
+        remember(&live, &subject.task);
         self.job.replace(Some(Job {
             title: subject.title,
             cancel: cancel.clone(),
@@ -141,9 +149,7 @@ impl App {
             let Some(app) = app.upgrade().filter(|app| app.is_working()) else {
                 return glib::ControlFlow::Break;
             };
-            app.update_spot();
-            activity::update(&app);
-            app.show_bar();
+            app.changed_on(&[Page::Activity], What::BEAT);
             glib::ControlFlow::Continue
         });
         let (sender, receiver) = async_channel::bounded(1);
@@ -219,8 +225,7 @@ impl App {
         if let Some(job) = &*self.job.borrow() {
             job.end.replace(Some(text.into()));
         }
-        activity::update(self);
-        self.show_bar();
+        self.changed_on(&[Page::Activity], What::BEAT);
         let start = Instant::now();
         while start.elapsed() < REST
             && look().animations

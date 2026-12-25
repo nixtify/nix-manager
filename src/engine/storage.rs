@@ -1,6 +1,6 @@
 //! What takes how much room, and how to get some of it back.
 
-use std::{collections::BTreeMap, ffi::CString, path::Path, process::Command, time::Instant};
+use std::{collections::BTreeMap, ffi::CString, path::Path, process::Command};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -190,14 +190,17 @@ impl Store {
     }
 }
 
-pub const CLEAN_STEPS: [(&str, &str); 2] = [("Look around", "search"), ("Delete", "delete")];
+pub const LOOK_AROUND: &str = "Look around";
+pub const DELETE: &str = "Delete";
+pub const LINK: &str = "Link the same files";
+pub const CLEAN_STEPS: [(&str, &str); 2] = [(LOOK_AROUND, "search"), (DELETE, "delete")];
 pub const REMOVE: &str = "Remove";
 pub const REMOVE_STEPS: [(&str, &str); 2] = [(super::prepare::PASSWORD, "lock"), (REMOVE, "delete")];
-pub const OPTIMISE_STEPS: [(&str, &str); 1] = [("Link the same files", "link")];
+pub const OPTIMISE_STEPS: [(&str, &str); 1] = [(LINK, "link")];
 
 /// Deletes everything that nothing needs. The answer is how many bytes that gave back.
 pub fn collect(expected: u64, live: &Live, cancel: &Cancel) -> Result<u64> {
-    live.step("Look around", "Finding out what is still needed");
+    live.step(LOOK_AROUND, "Finding out what is still needed");
     let before = disk();
     // The disk itself only notices much later that something is gone.
     let store = Graph::everything().ok();
@@ -211,27 +214,25 @@ pub fn collect(expected: u64, live: &Live, cancel: &Cancel) -> Result<u64> {
     let mut count = 0_u64;
     let mut reader = Reader::new(live).without_tiles();
     let mut freed = None;
-    let shown = live;
     let outcome = run::follow(command, &live.log, cancel, |line| {
         if let Some((_, rest)) = line.split_once("\"msg\":\"deleting '")
             && let Some((path, _)) = rest.split_once('\'')
         {
             if count == 0 {
-                live.step("Delete", "Deleting what nothing needs");
+                live.step(DELETE, "Deleting what nothing needs");
             }
             count += 1;
             let mut live = live.lock();
+            let size = store.as_ref().map_or(0, |store| store.size_of(path));
             let item = live.item(path, ItemKind::Delete);
-            (item.state, item.ended) = (ItemState::Done, Some(Instant::now()));
-            let name = format!("{} {}", item.name, item.version);
-            gone += store.as_ref().map_or(0, |store| store.size_of(path));
-            live.received = gone;
+            item.end(ItemState::Done);
+            item.size = size;
+            gone += size;
+            live.receive(gone);
             if expected > 0 {
                 live.to_receive = expected;
                 live.fraction = Some((gone as f64 / expected as f64).min(0.98));
             }
-            drop(live);
-            shown.line(name.trim(), "");
         } else {
             if line.contains("determining live/dead paths") {
                 live.line("Everything that is in use", "found");
@@ -269,7 +270,7 @@ fn freed_bytes(text: &str) -> Option<u64> {
 
 /// Replaces files with the same content by links to one of them.
 pub fn optimise(live: &Live, cancel: &Cancel) -> Result<u64> {
-    live.step("Link the same files", "Looking for files that are there twice");
+    live.step(LINK, "Looking for files that are there twice");
     let before = disk().context("Cannot read the size of the disk")?;
     let mut command = run::nix(&["store", "optimise", "--verbose", "--log-format", "internal-json"]);
     run::clean(&mut command);
@@ -280,7 +281,9 @@ pub fn optimise(live: &Live, cancel: &Cancel) -> Result<u64> {
             live.fraction = (all > 0).then(|| done as f64 / all as f64);
             live.counted = (done as usize, all as usize);
         } else if let Some(size) = nixlog::linked(line) {
-            live.lock().received += size;
+            let mut live = live.lock();
+            let all = live.received + size;
+            live.receive(all);
         } else if let Some(path) =
             line.split_once("optimising path '").and_then(|(_, rest)| rest.split('\'').next())
         {

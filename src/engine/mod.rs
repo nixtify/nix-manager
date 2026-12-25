@@ -4,6 +4,7 @@ pub mod battery;
 pub mod check;
 pub mod clients;
 pub mod commits;
+pub mod course;
 #[allow(dead_code, reason = "The page for it comes next")]
 pub mod details;
 pub mod edit;
@@ -29,6 +30,7 @@ pub mod nvml;
 pub mod origin;
 #[allow(dead_code, reason = "The page for it comes next")]
 pub mod performance;
+pub mod past;
 pub mod place;
 pub mod prepare;
 pub mod preview;
@@ -37,6 +39,7 @@ pub mod processor;
 pub mod profiles;
 pub mod program;
 pub mod pull;
+pub mod reading;
 pub mod recorder;
 pub mod redact;
 pub mod report;

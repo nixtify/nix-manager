@@ -14,7 +14,7 @@ use super::{
 };
 use crate::{
     NAME, TITLE,
-    config::{Appearance, Corners, Emblem, Programs, Settings, Side, Size, Style, WindowMode},
+    config::{Appearance, Corners, Detail, Emblem, Programs, Settings, Side, Size, Style, WindowMode},
     paths,
     theme::{self, Source},
 };
@@ -39,6 +39,7 @@ pub fn fill(app: &Rc<App>, content: &gtk::Box) {
         (4, window_section(app)),
         (4, configuration_section(app)),
         (2, updates_section(app)),
+        (1, jobs_section(app)),
     ];
     page.append(&columns(parts.map(|(size, part)| (size, part.upcast())).into()));
     let about = line(16.0);
@@ -322,5 +323,15 @@ fn updates_section(app: &Rc<App>) -> gtk::Box {
             if is_on { changing.look_closer() } else { changing.stop_looking_ahead() }
         }),
     );
+    page
+}
+
+fn jobs_section(app: &Rc<App>) -> gtk::Box {
+    let page = column(0.0);
+    let section = Section::new(&page, "Jobs");
+    let list = &[("Tidy", Detail::Tidy), ("Detailed", Detail::Detailed)];
+    let detail = options(app, list, app.settings.borrow().ui.jobs, |settings, value| settings.ui.jobs = value);
+    let words = "Detailed adds sizes, what is done, and more about the network";
+    section.add(&setting("While a job runs", words, &detail));
     page
 }

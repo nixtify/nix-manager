@@ -92,7 +92,7 @@ impl Page {
             Self::Programs => programs::fill,
             Self::System => system::fill,
             Self::Settings => settings::fill,
-            Self::Activity => activity::fill,
+            Self::Activity => return Rc::new(activity::Activity::new(app)),
         };
         Rc::new(Filled::new(app, self, fill))
     }
@@ -111,10 +111,12 @@ impl What {
     pub const CHOICE: Self = Self(1 << 1);
     /// What the chosen update would bring.
     pub const PREVIEW: Self = Self(1 << 2);
-    /// A job has started or ended. How far it is comes many times in a second, and is in its `Live`.
+    /// A job has started or ended.
     pub const JOB: Self = Self(1 << 3);
     /// Colors. Only text that has a color written into it needs to know, everything else takes them by itself.
     pub const LOOK: Self = Self(1 << 4);
+    /// A job goes on. This comes many times in a second, and how far it is stands in its `Live`.
+    pub const BEAT: Self = Self(1 << 5);
     pub const ALL: Self = Self(u8::MAX);
 
     /// Whether at least one of these is among them.

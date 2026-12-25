@@ -1,22 +1,25 @@
 //! The page of a job: what is being done right now, why it did not work, and the new system before it takes over.
 
-use std::{rc::Rc, time::Duration};
+use std::{
+    cell::RefCell,
+    rc::{Rc, Weak},
+};
 
 use gtk::prelude::*;
 
 use super::{
-    App,
+    App, Look,
     bar::{Action, Bar},
     diff,
-    jobs::Finished,
-    motion,
-    page::Page,
+    jobs::{Finished, Job},
+    look, motion,
+    page::{Living, Page, What},
     sheets,
     stage::Stage,
     system,
     widgets::{
-        Section, badge, card, clear, column, describe, empty, icon, label, line, paragraph, px, scrolled,
-        set_text, split, titled,
+        Section, badge, card, clear, column, empty, icon, label, line, paragraph, px, scrolled,
+        split, titled,
     },
     words,
 };
@@ -24,75 +27,139 @@ use crate::engine::{
     history::Task,
     live::{ItemKind, ItemState, State, Step, StepState},
     nixlog::duration,
-    prepare::Prepared,
+    prepare::{COMPARE, Prepared},
     store::{self, Kind},
 };
 
 /// Width of the column that says what a new system brings.
 const SIDE: f32 = 330.0;
 
-/// What changes on the page while a job runs. Everything else stays.
-pub struct Parts {
-    stage: Stage,
-    /// What a music player has below the lyrics: how far it is.
-    gauge: gtk::Box,
-    time: gtk::Label,
-    bar: gtk::ProgressBar,
-    part: gtk::Label,
+/// The page. It shows one thing at a time, and builds that once.
+pub struct Activity {
+    app: Weak<App>,
+    whole: gtk::Box,
+    shows: RefCell<Shows>,
+    bar: RefCell<Bar>,
+    /// What everything in it was drawn for.
+    look: RefCell<Rc<Look>>,
 }
 
-pub fn fill(app: &Rc<App>, content: &gtk::Box) {
-    if app.is_working() {
-        running(app, content);
-        update(app);
-        return;
-    }
-    clear(content);
-    app.activity.replace(None);
-    let prepared = app.data.borrow().prepared.clone();
-    match (&*app.finished.borrow(), prepared) {
-        (Some(finished), _) => failed(app, content, finished),
-        (None, Some(prepared)) => review(app, content, &prepared),
-        (None, None) => {
-            content.append(&empty("flake", "Nothing is going on", "Large jobs show here what they are doing"))
+enum Shows {
+    Nothing,
+    Running(Stage),
+    /// A failure, by the time when it happened.
+    Failed(i64),
+    /// A new system that waits, by the time when it was built, and whether the configuration is still the same.
+    Review(i64, bool),
+}
+
+impl Activity {
+    pub fn new(app: &Rc<App>) -> Self {
+        let whole = column(16.0);
+        whole.add_css_class("page");
+        Self {
+            app: Rc::downgrade(app),
+            whole,
+            shows: RefCell::new(Shows::Nothing),
+            bar: RefCell::default(),
+            look: RefCell::new(look()),
         }
     }
-}
 
-fn running(app: &Rc<App>, content: &gtk::Box) {
-    let job = app.job.borrow();
-    let Some(job) = &*job else { return };
-    let mut parts = app.activity.borrow_mut();
-    let old = parts.take().filter(|parts| {
-        parts.stage.fits(&job.live) && content.first_child().as_ref() == Some(parts.stage.frame.upcast_ref())
-    });
-    let new = old.unwrap_or_else(|| {
-        clear(content);
-        let time: Duration = job.live.lock().steps.iter().filter_map(Step::time).sum();
-        let new = Parts::new(Stage::new(&job.live, time < Duration::from_secs(1)));
-        content.append(&new.stage.frame);
-        new
-    });
-    parts.replace(new);
-}
-
-impl Parts {
-    fn new(stage: Stage) -> Self {
-        let gauge = line(14.0);
-        let [time, part] = [0.0, 1.0].map(|side| {
-            let label = label("", &["mono", "quiet"]);
-            label.set_xalign(side);
-            label
-        });
-        time.set_width_chars(6);
-        part.set_width_chars(5);
-        let bar = gtk::ProgressBar::builder().hexpand(true).valign(gtk::Align::Center).build();
-        describe(&bar, "How much of the whole job is done");
-        for part in [time.upcast_ref::<gtk::Widget>(), bar.upcast_ref(), part.upcast_ref()] {
-            gauge.append(part);
+    fn run(&self, app: &Rc<App>, job: &Job, is_other: bool) {
+        let mut shows = self.shows.borrow_mut();
+        if is_other || !matches!(&*shows, Shows::Running(stage) if stage.is_for(&job.live)) {
+            let stage = Stage::new(&job.live);
+            clear(&self.whole);
+            self.whole.append(&stage.frame);
+            *shows = Shows::Running(stage);
         }
-        Self { stage, gauge, time, bar, part }
+        let Shows::Running(stage) = &*shows else { return };
+        let state = job.live.lock();
+        stage.show(&state, app.settings.borrow().ui.jobs);
+        self.bar.replace(progress(app, job, &state));
+        drop(state);
+        if let Some(end) = &*job.end.borrow() {
+            stage.close(end);
+        }
     }
+
+    /// Builds the page if it is about something else now.
+    fn write(&self, app: &Rc<App>, is_other: bool) {
+        let (finished, prepared) = (app.finished.borrow(), app.data.borrow().prepared.clone());
+        let is_current = app.data.borrow().is_current;
+        let next = match (&*finished, &prepared) {
+            (Some(finished), _) => Shows::Failed(finished.time),
+            (None, Some(prepared)) => Shows::Review(prepared.created, is_current),
+            (None, None) => Shows::Nothing,
+        };
+        let is_same = match (&*self.shows.borrow(), &next) {
+            (Shows::Failed(before), Shows::Failed(now)) => before == now,
+            (Shows::Review(before, was_current), Shows::Review(now, is_current)) => {
+                (before, was_current) == (now, is_current)
+            }
+            (Shows::Nothing, Shows::Nothing) => self.whole.first_child().is_some(),
+            _ => false,
+        };
+        self.shows.replace(next);
+        if is_same && !is_other {
+            return;
+        }
+        clear(&self.whole);
+        let bar = match (&*finished, &prepared) {
+            (Some(finished), _) => failed(app, &self.whole, finished),
+            (None, Some(prepared)) => {
+                let content = column(16.0);
+                let bar = review(app, &content, prepared);
+                self.whole.append(&scrolled(&content));
+                bar
+            }
+            (None, None) => {
+                let text = "Large jobs show here what they are doing";
+                self.whole.append(&empty("flake", "Nothing is going on", text));
+                Bar::default()
+            }
+        };
+        self.bar.replace(bar);
+    }
+}
+
+impl Living for Activity {
+    fn widget(&self) -> gtk::Widget {
+        self.whole.clone().upcast()
+    }
+
+    fn update(&self, _: What) {
+        let Some(app) = self.app.upgrade() else { return };
+        let look = look();
+        let is_other = !Rc::ptr_eq(&self.look.replace(Rc::clone(&look)), &look);
+        match &*app.job.borrow() {
+            Some(job) => self.run(&app, job, is_other),
+            None => self.write(&app, is_other),
+        }
+    }
+
+    fn bar(&self) -> Bar {
+        self.bar.borrow().clone()
+    }
+}
+
+/// What a running job is called, how long it has been running, and a way to stop it.
+fn progress(app: &Rc<App>, job: &Job, state: &State) -> Bar {
+    let end = job.end.borrow();
+    let time = duration(state.steps.iter().filter_map(Step::time).sum());
+    // A new system still has to be switched on, and that is the last line of the page.
+    let all = state.steps.len() + usize::from(state.steps.last().is_some_and(|step| step.name == COMPARE));
+    let at = state.steps.iter().position(|step| step.state == StepState::Active);
+    let step = match at {
+        _ if end.is_some() => format!("Done in {time}"),
+        Some(at) if all > 1 => format!("Step {} of {all}, {time}", at + 1),
+        _ => time,
+    };
+    let stopping = Rc::clone(app);
+    let stop = Action::new("stop", "Stop", move || stopping.stop());
+    let can_stop = !job.cancel.is_cancelled() && !state.is_critical && end.is_none();
+    Bar::new(&job.title, step).action(stop.ready(can_stop))
 }
 
 /// What is being done right now, in one line.
@@ -114,51 +181,6 @@ pub fn sentence(state: &State) -> String {
         }
     }
     state.now.clone()
-}
-
-/// Brings the page and its bar in line with the job. Runs many times in a second, so it only touches what is
-/// different.
-pub fn update(app: &Rc<App>) {
-    let job = app.job.borrow();
-    let Some(job) = &*job else { return };
-    let mut state = job.live.lock();
-    state.beat();
-    let parts = app.activity.borrow();
-    let Some(parts) = &*parts else { return };
-    if app.page.get() != Page::Activity {
-        return;
-    }
-    if !parts.stage.fits(&job.live) {
-        // The window has another shape now, or other colors.
-        let app = Rc::clone(app);
-        gtk::glib::idle_add_local_once(move || app.refresh());
-        return;
-    }
-    let end = job.end.borrow();
-    let all = state.steps.len();
-    let at = state.steps.iter().position(|step| step.state == StepState::Active).unwrap_or(all.max(1) - 1);
-    let step = match all {
-        _ if end.is_some() => "Done".into(),
-        1 => state.now.clone(),
-        _ => format!("Step {} of {all}", at + 1),
-    };
-    set_text(&parts.time, &duration(state.steps.iter().filter_map(Step::time).sum()));
-    set_text(&parts.part, &format!("{} %", (state.progress() * 100.0).floor()));
-    // GTK draws an empty bar much too high.
-    parts.bar.set_fraction(state.progress().max(0.01));
-    let is_narrow = super::narrow();
-    parts.time.set_visible(!is_narrow);
-    parts.bar.set_visible(!is_narrow);
-    let stopping = Rc::clone(app);
-    let stop = Action::new("stop", "Stop", move || stopping.stop());
-    let can_stop = !job.cancel.is_cancelled() && !state.is_critical && end.is_none();
-    let bar = Bar::new(&job.title, step).with(&parts.gauge).action(stop.ready(can_stop));
-    app.dock(if is_narrow { bar.part(state.progress()) } else { bar });
-    parts.stage.show(&state);
-    drop(state);
-    if let Some(end) = &*end {
-        parts.stage.close(end);
-    }
 }
 
 fn dismiss(app: &Rc<App>, page: Page) {
@@ -186,16 +208,16 @@ pub fn notice(symbol: &str, title: &str, text: &str, is_bad: bool) -> gtk::Box {
 }
 
 /// The song stops at the line where it broke, and that line says why.
-fn failed(app: &Rc<App>, content: &gtk::Box, finished: &Finished) {
+fn failed(app: &Rc<App>, content: &gtk::Box, finished: &Finished) -> Bar {
     let Finished { title, task, problem, live, from, .. } = finished;
-    let stage = Stage::new(live, false);
+    let stage = Stage::new(live);
     let (at, name, has_items) = {
         let mut state = live.lock();
         let failed = state.steps.iter().position(|step| step.state == StepState::Failed).unwrap_or(0);
         if let Some(step) = state.steps.get_mut(failed) {
             step.state = StepState::Failed;
         }
-        stage.show(&state);
+        stage.show(&state, app.settings.borrow().ui.jobs);
         (
             failed,
             state.steps.get(failed).map(|step| step.name.clone()).unwrap_or_default(),
@@ -232,17 +254,16 @@ fn failed(app: &Rc<App>, content: &gtk::Box, finished: &Finished) {
     let copying = Rc::clone(app);
     let copy = Action::new("copy", "Copy", move || copying.copy_report());
     if *task == Task::Unknown {
-        app.dock(bar.action(copy.best()));
-        return;
+        return bar.action(copy.best());
     }
     let (trying, task) = (Rc::clone(app), task.clone());
     let again = Action::new("refresh", "Try again", move || trying.again(task.clone()));
     // A moment after the start, the program does not know yet what there is to try.
-    app.dock(bar.action(copy).action(again.best().ready(app.data.borrow().is_loaded)));
+    bar.action(copy).action(again.best().ready(app.data.borrow().is_loaded))
 }
 
 /// The new system is built. This says what it brings, before anything happens.
-fn review(app: &Rc<App>, content: &gtk::Box, prepared: &Prepared) {
+fn review(app: &Rc<App>, content: &gtk::Box, prepared: &Prepared) -> Bar {
     let is_current = app.data.borrow().is_current;
     let head = column(4.0);
     let title = if prepared.is_same { "Nothing changes" } else { "Your new system is ready" };
@@ -321,7 +342,7 @@ fn review(app: &Rc<App>, content: &gtk::Box, prepared: &Prepared) {
         motion::rise(&side, 1);
         motion::rise(&list, 3);
     }
-    app.dock(answers(app, prepared, is_current));
+    answers(app, prepared, is_current)
 }
 
 /// How many packages are different, and what that means for the disk.

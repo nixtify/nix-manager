@@ -1,0 +1,98 @@
+//! What a job says in numbers. Each has a place of its own that fits the longest one, so nothing moves while they change,
+//! and all of them change together, at most once in a second.
+
+use std::{
+    cell::Cell,
+    time::{Duration, Instant},
+};
+
+use gtk::{Align, prelude::*};
+
+use super::widgets::{column, fixed, line};
+
+/// Numbers that change more often than this cannot be read.
+const CALM: Duration = Duration::from_secs(1);
+/// How thick the bar of blocks below them is.
+pub const THICK: f32 = 14.0;
+
+/// The one number that matters, with two lines of words beside it. Every part has its place, whatever it says.
+pub struct Head {
+    pub row: gtk::Box,
+    number: gtk::Inscription,
+    first: gtk::Inscription,
+    second: gtk::Inscription,
+}
+
+impl Head {
+    /// `widest` is the longest number that will stand there.
+    pub fn new(widest: &str) -> Self {
+        let row = line(18.0);
+        let number = fixed(widest.chars().count(), &["percent"]);
+        let words = column(1.0);
+        words.set_valign(Align::Center);
+        let (first, second) = (fixed(24, &["heading"]), fixed(24, &["dim", "version"]));
+        for part in [&first, &second] {
+            part.set_hexpand(true);
+            words.append(part);
+        }
+        row.append(&number);
+        row.append(&words);
+        Self { row, number, first, second }
+    }
+
+    pub fn show(&self, number: &str, first: &str, second: &str) {
+        self.number.set_visible(!number.is_empty());
+        self.number.set_text(Some(number));
+        self.first.set_text(Some(first));
+        self.second.set_text(Some(second));
+    }
+}
+
+pub fn percent(part: f64) -> String {
+    format!("{} %", (part * 100.0).floor())
+}
+
+/// Numbers with a name below them, side by side, each in a place of its own.
+pub struct Figures {
+    pub row: gtk::Box,
+    pairs: [(gtk::Inscription, gtk::Inscription); 3],
+}
+
+impl Figures {
+    pub fn new() -> Self {
+        let row = line(16.0);
+        row.set_homogeneous(true);
+        let pairs = [0; 3].map(|_| {
+            let pair = column(0.0);
+            let (number, name) = (fixed(12, &["figure"]), fixed(12, &["caption"]));
+            pair.append(&number);
+            pair.append(&name);
+            row.append(&pair);
+            (number, name)
+        });
+        Self { row, pairs }
+    }
+
+    pub fn show(&self, figures: &[(String, &str)]) {
+        for (at, (number, name)) in self.pairs.iter().enumerate() {
+            let figure = figures.get(at);
+            number.set_text(figure.map(|figure| figure.0.as_str()));
+            name.set_text(figure.map(|figure| figure.1));
+        }
+    }
+}
+
+/// Says when it is time to change what people read. Between two of these moments only drawings move.
+#[derive(Default)]
+pub struct Beat(Cell<Option<Instant>>);
+
+impl Beat {
+    /// Whether it is time again. Something that is new counts at once.
+    pub fn is_due(&self, is_new: bool) -> bool {
+        let is_due = is_new || self.0.get().is_none_or(|last| last.elapsed() >= CALM);
+        if is_due {
+            self.0.set(Some(Instant::now()));
+        }
+        is_due
+    }
+}
