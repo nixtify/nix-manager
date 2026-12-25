@@ -1,7 +1,7 @@
 //! Everything that takes time: reading the system, looking for updates, and the jobs that change something.
 
 use std::{
-    cell::{Ref, RefCell},
+    cell::RefCell,
     collections::BTreeMap,
     rc::Rc,
     sync::Arc,
@@ -37,13 +37,11 @@ use crate::{
         lock::Origin,
         place,
         prepare::{self, Order, Prepared},
-        preview::{self, Preview},
         profiles, pull,
         recorder::{Ending, Recorder, Ticket},
         redact::{self, Person},
         report,
         root::{self, Done},
-        status,
         storage::{self, Store},
         switches::Values,
     },
@@ -137,10 +135,9 @@ impl App {
             from,
             hold: self.gtk.hold(),
         }));
+        self.changed(What::JOB);
         if is_large {
             self.go(Page::Activity);
-        } else {
-            self.changed(What::JOB);
         }
         let app = Rc::downgrade(self);
         glib::timeout_add_local(BEAT, move || {
@@ -470,7 +467,7 @@ impl App {
             move |text: Result<String>| match text {
                 Ok(text) => {
                     copy_text(&text);
-                    app.tell("Copied. Names, addresses and passwords are left out", false);
+                    app.answer("Copied");
                 }
                 Err(error) => app.tell(format!("The report cannot be written: {error}"), true),
             },
@@ -656,136 +653,6 @@ impl App {
                 app.load(false);
             },
         );
-    }
-
-    /// The sources that the next update takes, each with its new revision.
-    pub(super) fn chosen_updates(&self) -> BTreeMap<String, String> {
-        let choices = self.choices.borrow();
-        self.data.borrow().news().into_iter().filter(|(name, _)| !choices.left_out.contains(name)).collect()
-    }
-
-    /// What is known about the update as it is chosen right now. While somebody ticks sources, what was known before
-    /// stays in `preview` until there is something newer.
-    pub(super) fn fitting_preview(&self) -> Option<Ref<'_, Preview>> {
-        let updates = self.chosen_updates();
-        let fits = |preview: &&Preview| preview.updates == updates;
-        Ref::filter_map(self.preview.borrow(), |preview| preview.as_ref().filter(fits)).ok()
-    }
-
-    /// Finds out which packages the chosen update brings: at once as a guess, and then exactly.
-    pub(super) fn look_ahead(self: &Rc<Self>) {
-        let updates = self.chosen_updates();
-        if self.fitting_preview().is_some() {
-            return;
-        }
-        self.stop_looking_ahead();
-        self.busy.problem.replace(None);
-        if updates.is_empty() || self.is_working() {
-            self.preview.replace(None);
-            self.changed_on(&[Page::Overview, Page::Updates], What::PREVIEW);
-            return;
-        }
-        let nothing = |updates: &BTreeMap<String, String>, error: &anyhow::Error| Preview {
-            updates: updates.clone(),
-            trouble: Some(Problem::of(error)),
-            ..Preview::default()
-        };
-        let inputs = self.data.borrow().inputs.clone();
-        let installed = self.slow.borrow().installed.clone();
-        let app = Rc::clone(self);
-        let wanted = updates.clone();
-        background(
-            move || {
-                let installed = match installed {
-                    Some(installed) => installed,
-                    None => Arc::new(preview::installed()?),
-                };
-                let guess = preview::guess(&installed, &inputs, &updates);
-                let guess = guess.unwrap_or_else(|error| nothing(&updates, &error));
-                Ok((Some(installed), guess))
-            },
-            move |result| {
-                // Nix can work it out, even if there is nothing to guess from.
-                let (installed, guess) = result.unwrap_or_else(|error| (None, nothing(&wanted, &error)));
-                app.slow.borrow_mut().installed = installed;
-                if app.chosen_updates() != wanted {
-                    app.look_ahead();
-                    return;
-                }
-                app.show_preview(guess);
-                app.changed_on(&[Page::Overview, Page::Updates], What::PREVIEW);
-                if app.settings.borrow().updates.exact {
-                    app.look_closer();
-                }
-            },
-        );
-    }
-
-    /// There are newer lists of packages, so it is worth to guess again.
-    fn forget_guess(&self) {
-        let mut preview = self.preview.borrow_mut();
-        if let Some(guess) = preview.as_mut().filter(|preview| preview.exact.is_none()) {
-            guess.updates.clear();
-        }
-    }
-
-    fn show_preview(&self, preview: Preview) {
-        let is_whole = preview.updates.len() == self.data.borrow().news().len();
-        if is_whole && (preview.exact.is_some() || !preview.changes.list.is_empty()) {
-            status::remember(&preview.updates, preview.changes.list.len());
-        }
-        self.preview.replace(Some(preview));
-    }
-
-    /// Lets Nix work out the exact list.
-    pub(super) fn look_closer(self: &Rc<Self>) {
-        let updates = self.chosen_updates();
-        let Some(place) = self.data.borrow().place.clone() else { return };
-        let installed = self.slow.borrow().installed.clone();
-        let is_known = self.fitting_preview().is_some_and(|preview| preview.exact.is_some());
-        if is_known || updates.is_empty() || self.is_working() || self.busy.ahead.borrow().is_some() {
-            return;
-        }
-        let cancel = Cancel::default();
-        self.busy.ahead.replace(Some(cancel.clone()));
-        self.changed_on(&[Page::Updates], What::PREVIEW);
-        let app = Rc::clone(self);
-        let (wanted, stopped) = (updates.clone(), cancel.clone());
-        let guess = self.fitting_preview().map(|preview| preview.clone()).unwrap_or_default();
-        background(
-            move || {
-                let installed = installed.map_or_else(|| preview::installed().map(Arc::new), Ok)?;
-                let mut exact = preview::exact(&place, &installed, &updates, &Live::default(), &cancel)?;
-                exact.add_what_is_here(&guess);
-                Ok(exact)
-            },
-            move |result| {
-                if stopped.is_cancelled() {
-                    return;
-                }
-                app.busy.ahead.replace(None);
-                if app.chosen_updates() == wanted {
-                    match result {
-                        Ok(exact) => app.show_preview(exact),
-                        // The update would fail in the same way, so it is good to know that early.
-                        Err(error) => {
-                            app.busy.problem.replace(Some(Problem::of(&error)));
-                        }
-                    }
-                }
-                app.changed_on(&[Page::Overview, Page::Updates], What::PREVIEW);
-            },
-        );
-    }
-
-    pub(super) fn is_looking_closer(&self) -> bool {
-        self.busy.ahead.borrow().is_some()
-    }
-
-    pub(super) fn stop_looking_ahead(&self) {
-        if let Some(cancel) = self.busy.ahead.take() {
-            cancel.cancel();
-        }
     }
 
     /// Reads the whole store, to know what takes how much room.

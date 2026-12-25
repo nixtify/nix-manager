@@ -1,8 +1,12 @@
 //! The left side of the page: the search, the filters, and the list with what somebody has or with what was found.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Duration,
+};
 
-use gtk::prelude::*;
+use gtk::{glib, prelude::*};
 
 use super::{
     super::{
@@ -10,7 +14,7 @@ use super::{
         list::List,
         pane::Pane,
         seek::Seek,
-        widgets::{Wrap, button, column, empty, label, line, set_text, spinner},
+        widgets::{button, column, empty, label, line, set_text, spinner, strip},
         words,
     },
     choose,
@@ -23,6 +27,8 @@ use crate::engine::explain::Problem;
 
 /// How many results are listed. A better word helps more than a longer list.
 const RESULTS: usize = 500;
+/// Between what was found and choosing the first of it.
+const PAUSE: Duration = Duration::from_millis(180);
 
 /// Why the list is empty.
 #[derive(Clone, Debug, PartialEq)]
@@ -39,7 +45,9 @@ pub struct Listing {
     app: Rc<App>,
     known: Rc<Knowledge>,
     seek: Seek,
-    chips: Wrap,
+    /// Somebody has typed something, and what was found for that is not chosen yet.
+    is_typed: Rc<Cell<bool>>,
+    chips: gtk::Box,
     filters: [(Filter, gtk::ToggleButton); 4],
     count: gtk::Label,
     /// What the list was made for last.
@@ -50,7 +58,7 @@ pub struct Listing {
 impl Listing {
     pub fn new(app: &Rc<App>, known: &Rc<Knowledge>, foot: &Rc<Foot>) -> Self {
         let pane = Pane::new("Programs");
-        let (aside, chips, count) = (line(0.0), Wrap::new(2.0), label("", &["dim"]));
+        let (aside, chips, count) = (line(0.0), line(2.0), label("", &["dim"]));
         chips.add_css_class("filters");
         let filters = Filter::ALL.map(|filter| {
             let chip = gtk::ToggleButton::builder().tooltip_text(filter.hint()).css_classes(["all"]).build();
@@ -59,12 +67,19 @@ impl Listing {
             chips.append(&chip);
             (filter, chip)
         });
-        aside.append(&chips);
+        let chips_place = strip(&chips);
+        chips.bind_property("visible", &chips_place, "visible").sync_create().build();
+        aside.append(&chips_place);
         aside.append(&count);
         pane.set_aside(&aside);
-        let typing = Rc::clone(app);
+        let is_typed = Rc::new(Cell::new(false));
+        let (typing, typed) = (Rc::clone(app), Rc::clone(&is_typed));
         let seek = Seek::new("Search all packages", move |text| {
-            choose(&typing, |choice| choice.sought = text.into());
+            // The window writes here as well, when it shows what was looked for before.
+            if typing.choices.borrow().programs.sought != text {
+                typed.set(true);
+                choose(&typing, |choice| choice.sought = text.into());
+            }
         });
         pane.add_row(&seek.widget);
         let turning = Rc::clone(foot);
@@ -86,6 +101,7 @@ impl Listing {
             app: Rc::clone(app),
             known: Rc::clone(known),
             seek,
+            is_typed,
             chips,
             filters,
             count,
@@ -121,18 +137,26 @@ impl Listing {
             None => {
                 let mut items: Vec<Item> = all.into_iter().filter(|item| filter.takes(item)).collect();
                 item::group(&mut items);
-                self.choose_first(&items);
+                self.choose_first(&items, filter);
                 Some(items)
             }
         };
         // While somebody still waits for an answer, it is the old list.
         if let Some(items) = items {
+            let first = items.first().map(|item| item.key.clone());
             self.list.set(items);
             // Whoever types is ahead of what was found.
             let answered = self.known.now().found.as_ref().map(|(words, _)| words.clone());
-            let shown = (answered.unwrap_or_default(), filter);
+            let answered = answered.unwrap_or_default();
+            if is_search && answered == sought && self.is_typed.take() {
+                self.choose_soon(answered.clone(), first);
+            }
+            let shown = (answered, filter);
             if self.shown.replace(shown.clone()) != shown {
                 self.list.start();
+                if !is_search {
+                    self.list.reveal();
+                }
             }
         }
         self.say(reason);
@@ -177,11 +201,27 @@ impl Listing {
         }
     }
 
-    /// There is always something to look at.
-    fn choose_first(&self, items: &[Item]) {
+    /// Chooses the best of what was found, if nobody types or clicks for a moment.
+    fn choose_soon(&self, sought: String, first: Option<Key>) {
+        let (app, before) = (Rc::clone(&self.app), self.app.choices.borrow().programs.chosen.clone());
+        glib::timeout_add_local_once(PAUSE, move || {
+            let is_same = {
+                let choice = &app.choices.borrow().programs;
+                choice.sought == sought && choice.chosen == before
+            };
+            if is_same && first.is_some() && first != before {
+                choose(&app, |choice| (choice.chosen, choice.shows_start) = (first, false));
+            }
+        });
+    }
+
+    /// There is always something to look at, and it belongs to what is listed when somebody chooses another filter.
+    fn choose_first(&self, items: &[Item], filter: Filter) {
         let has_lists = self.app.data.borrow().home.lists().is_some();
         let choice = &mut self.app.choices.borrow_mut().programs;
-        if choice.chosen.is_none() && has_lists {
+        let is_other = self.shown.borrow().1 != filter && filter != Filter::All;
+        let is_there = items.iter().any(|item| Some(&item.key) == choice.chosen.as_ref());
+        if choice.chosen.is_none() && has_lists || is_other && !is_there {
             choice.chosen = items.first().map(|item| item.key.clone());
         }
     }

@@ -207,9 +207,8 @@ mod real {
             time(&format!("{name} {weight:?}"));
         }
         assert!(weight::Weight::recall(&place, "mpv").is_some());
-        let system = store::target(generations::RUNNING).unwrap();
         for name in ["firefox", "nano", "glibc", "nothing"] {
-            time(&format!("{name} {:?}", store::reason(&system, name).unwrap()));
+            time(&format!("{name} {:?}", store::reason(generations::RUNNING, name).unwrap()));
         }
         time(&format!("{:?}", lists::Home::find(&place)));
     }

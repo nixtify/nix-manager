@@ -4,16 +4,20 @@ use std::collections::BTreeMap;
 
 use super::{
     super::App,
-    facts::{Facts, Question},
-    item::{Key, is_nixpkgs, version},
+    facts::{Facts, Here, Package, Question},
+    item::{self, Key, is_nixpkgs, version},
+    known::Knowledge,
 };
 use crate::engine::{
     check,
     details::{Caution, Part},
+    draft::Wish,
+    generations,
     index::Found,
     listfile::plain_name,
-    lists::{Home, Line, Lists, State},
+    lists::{self, Home, Line, Lists, State},
     profiles::Entry,
+    store::split_name,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -30,13 +34,14 @@ pub enum Standing {
 
 #[derive(Clone, PartialEq)]
 pub struct Subject {
-    pub key: Key,
     pub name: String,
     pub found: Option<Found>,
     pub standing: Standing,
     /// The version that is here, or nothing.
     pub version: Option<String>,
-    pub question: Option<Question>,
+    pub question: Question,
+    /// The list of packages is there, and has nothing with this name.
+    pub is_unknown: bool,
     /// Whether NixOS would install it, as far as its licence goes.
     pub is_allowed: bool,
     /// The other place that has it as well.
@@ -44,9 +49,10 @@ pub struct Subject {
 }
 
 impl Subject {
-    pub fn new(app: &App, key: &Key, found: Option<Found>) -> Self {
+    pub fn new(app: &App, key: &Key, known: &Knowledge) -> Self {
         let (data, choices, slow) = (app.data.borrow(), app.choices.borrow(), app.slow.borrow());
         let lists = data.home.lists();
+        let found = item::package(key, &data.programs).and_then(|name| known.about(&name));
         let (name, standing) = match key {
             Key::Package(name) => {
                 (name.clone(), standing(lists, name, choices.draft.now().programs.get(name)))
@@ -61,7 +67,6 @@ impl Subject {
                 (name.clone(), entry.map_or(Standing::Free, mine))
             }
         };
-        let is_mine = matches!(standing, Standing::Mine { .. });
         let entry = found.as_ref().map(Found::entry);
         let in_system = slow.installed.as_ref().zip(entry.as_ref());
         let in_system = in_system.and_then(|(installed, entry)| version(installed, entry.name));
@@ -75,14 +80,24 @@ impl Subject {
                 .any(|entry| is_nixpkgs(entry) && plain_name(entry.short()).as_ref() == Some(&name)),
             _ => false,
         };
+        let here = match (&standing, &entry) {
+            (Standing::Mine { entry, .. }, _) => {
+                entry.paths.first().map(|path| Here { root: path.clone(), name: split_name(path).0.into() })
+            }
+            (_, Some(entry)) if in_system.is_some() => {
+                Some(Here { root: generations::RUNNING.into(), name: entry.name.into() })
+            }
+            _ => None,
+        };
         Self {
-            question: entry.as_ref().map(|entry| Question {
-                channel: app.channel(),
-                attribute: entry.attribute.into(),
-                name: entry.name.into(),
-                is_free: entry.is_free,
-                is_installed: in_system.is_some() || is_mine,
-            }),
+            question: Question {
+                package: entry.as_ref().map(|entry| Package {
+                    channel: app.channel(),
+                    attribute: entry.attribute.into(),
+                    is_free: entry.is_free,
+                }),
+                here,
+            },
             is_allowed: entry
                 .as_ref()
                 .is_none_or(|entry| lists.map_or(entry.is_free, |lists| lists.allows(entry))),
@@ -90,7 +105,7 @@ impl Subject {
                 Standing::Mine { entry, .. } => Some(entry.version.clone()),
                 _ => in_system,
             },
-            key: key.clone(),
+            is_unknown: found.is_none() && known.now().index.is_some(),
             name,
             found: found.clone(),
             standing,
@@ -99,7 +114,7 @@ impl Subject {
     }
 }
 
-fn standing(lists: Option<&Lists>, name: &str, wish: Option<&crate::engine::draft::Wish>) -> Standing {
+fn standing(lists: Option<&Lists>, name: &str, wish: Option<&Wish>) -> Standing {
     let known = lists.and_then(|lists| lists.programs.iter().find(|program| program.name == name));
     match (wish, known) {
         (Some(wish), known) => match (&wish.line, known) {
@@ -118,6 +133,8 @@ fn standing(lists: Option<&Lists>, name: &str, wish: Option<&crate::engine::draf
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Warning {
     pub text: String,
+    /// What to do about it.
+    pub advice: &'static str,
     pub line: Option<String>,
     pub is_bad: bool,
 }
@@ -136,8 +153,13 @@ impl Subject {
     /// What somebody should know about it here.
     pub fn warnings(&self, facts: &Facts) -> Vec<Warning> {
         let mut warnings = Vec::new();
-        if let Standing::Listed { state: State::LeftOut(reason), .. } = &self.standing {
-            warnings.push(Warning::bad(format!("It is on, but your system goes without it: it {reason}.")));
+        let left_out = match &self.standing {
+            Standing::Listed { state: State::LeftOut(reason), .. } => Some(reason),
+            _ => None,
+        };
+        if let Some(reason) = left_out {
+            let text = format!("Left out of your system, because it {reason}.");
+            warnings.push(Warning { advice: lists::way_on(reason), ..Warning::bad(text) });
         }
         if self.is_twice {
             let text =
@@ -151,7 +173,7 @@ impl Subject {
             warnings.extend(bad);
             warnings.extend(details.problems.iter().map(Warning::new));
         }
-        if entry.is_blocked && details.is_some_and(|details| details.holes.is_empty()) {
+        if left_out.is_none() && entry.is_blocked && details.is_some_and(|details| details.holes.is_empty()) {
             warnings.push(Warning::bad("It is marked as broken, so Nix does not build it."));
         }
         let is_new = matches!(self.standing, Standing::Free | Standing::Mine { .. });

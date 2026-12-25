@@ -14,7 +14,7 @@ mod subject;
 
 use std::{collections::HashSet, rc::Rc};
 
-use gtk::prelude::*;
+use gtk::{glib, prelude::*};
 
 use super::{
     App,
@@ -24,11 +24,11 @@ use super::{
     mosaic::Plan,
     page::{Living, Page, What},
     pane::Pane,
+    sheets,
     widgets::{Slot, column, label, line},
     words,
 };
 use crate::engine::{
-    index::Found,
     listfile::plain_name,
     lists::{Home, State},
 };
@@ -149,9 +149,13 @@ impl Programs {
         let click = gtk::GestureClick::new();
         let own = Rc::downgrade(self);
         click.connect_released(move |_, _, _, _| {
-            if let Some(own) = own.upgrade().filter(|own| own.panes.is_folded()) {
-                own.panes.choose(DETAILS);
-            }
+            // The list has not chosen the row yet, and could not without being seen.
+            let own = own.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(own) = own.upgrade().filter(|own| own.panes.is_folded()) {
+                    own.panes.choose(DETAILS);
+                }
+            });
         });
         self.listing.list.widget.add_controller(click);
     }
@@ -181,32 +185,22 @@ impl Programs {
         self.head.set_busy(self.app.busy.checking.get());
     }
 
-    /// What the index says about the program that is chosen.
-    fn found(&self, key: &Key) -> Option<Found> {
-        let name = match key {
-            Key::Package(name) => name.clone(),
-            Key::Mine(name) => {
-                let data = self.app.data.borrow();
-                let entry = data.programs.iter().find(|entry| entry.name == *name)?;
-                item::is_nixpkgs(entry).then(|| plain_name(entry.short())).flatten()?
-            }
-        };
-        self.known.about(&name)
-    }
-
     fn show_side(&self, is_new: bool) {
         let choice = self.app.choices.borrow().programs.clone();
         let (home, is_loaded) = {
             let data = self.app.data.borrow();
             (data.home.clone(), data.is_loaded)
         };
-        let subject = choice.chosen.as_ref().map(|key| Subject::new(&self.app, key, self.found(key)));
+        let subject = choice.chosen.as_ref().map(|key| Subject::new(&self.app, key, &self.known));
         let has_lists = home.lists().is_some();
         // Without a list, how to get one is what matters until somebody looks at a program.
         let shows_start = is_loaded && !has_lists && (choice.shows_start || subject.is_none());
         let subject = subject.filter(|_| !shows_start);
         let shows_file = choice.shows_file && has_lists && subject.is_some();
-        self.file_button.set_visible(has_lists);
+        // The line of the frame goes on where there is no button.
+        if let Some(place) = self.file_button.parent() {
+            place.set_visible(has_lists);
+        }
         self.file_button.set_sensitive(subject.is_some());
         self.file_button.set_active(shows_file);
         self.start.widget.set_visible(shows_start);
@@ -220,7 +214,7 @@ impl Programs {
         self.hint.show("Choose a program to see more about it", |place, text| {
             place.append(&label(text, &["dim"]));
         });
-        let facts = self.asking.about(subject.as_ref().and_then(|subject| subject.question.clone()));
+        let facts = self.asking.about(subject.as_ref().map(|subject| subject.question.clone()));
         match subject {
             Some(subject) => self.show_subject(&subject, &facts, shows_file, is_new),
             None => self.side.set_title("Details"),
@@ -272,14 +266,22 @@ impl Living for Programs {
 
     fn bar(&self) -> Bar {
         let app = &self.app;
+        let data = app.data.borrow();
+        let mut files = data.home.lists().into_iter().flat_map(|lists| &lists.files);
+        if let Some(problem) = files.find_map(|list| list.problem.as_ref()) {
+            // Nothing can be written before that is right again.
+            let opening = Rc::clone(app);
+            let open = Action::new("folder", "Open", move || opening.open_configuration());
+            let hint = "Opens the folder of your configuration (Ctrl+O)";
+            return Bar::new(&problem.title, problem.text()).action(open.hint(hint));
+        }
         if let Some(bar) = app.draft_bar(Page::Programs) {
             return bar;
         }
-        let data = app.data.borrow();
         let names: Vec<String> = data.program_news.keys().cloned().collect();
         if !names.is_empty() {
-            let title = format!("{} can be updated", words::count(names.len(), "program"));
-            let (updating, detail) = (Rc::clone(app), names.join(", "));
+            let (title, detail) = (words::count(names.len(), "update"), names.join(", "));
+            let updating = Rc::clone(app);
             let update =
                 Action::new("download", "Update all", move || updating.update_programs(names.clone()));
             return Bar::new(title, detail).action(update.best().ready(!app.is_working()));
@@ -287,8 +289,23 @@ impl Living for Programs {
         let Home::Lists(lists) = &data.home else { return Bar::default() };
         let is_here = |state: &State| *state == State::Built;
         let built = lists.programs.iter().filter(|one| one.line.is_on && is_here(&one.state)).count();
-        let files: Vec<&str> = lists.files.iter().map(|list| list.name.as_str()).collect();
-        Bar::new(format!("{} in your system", words::count(built, "program")), files.join(", "))
+        let title = format!("{} in your system", words::count(built, "program"));
+        let Some(last) = data.last_change.clone() else {
+            let files: Vec<&str> = lists.files.iter().map(|list| list.name.as_str()).collect();
+            return Bar::new(title, files.join(", "));
+        };
+        let what = if last.what.is_empty() { "Changed".into() } else { last.what.join(", ") };
+        let detail = format!("Yours: {what}, {}", words::ago(last.time));
+        let going = Rc::clone(app);
+        let undo = Action::new("restore", "Undo", move || {
+            let (app, before) = (Rc::clone(&going), last.before);
+            let text = format!("Your own programs are as they were before: {what}.");
+            sheets::ask(&going, "Take the last change back?", &text, "Undo", move || {
+                app.restore_programs(before);
+            });
+        });
+        let undo = undo.quiet().hint("Takes the last change of your own programs back");
+        Bar::new(title, detail).action(undo.ready(!app.is_working()))
     }
 
     fn shown(&self, is_shown: bool) {

@@ -108,7 +108,7 @@ impl Row for Line {
 fn words(sign: &Sign) -> (String, String) {
     match sign {
         Sign::None => Default::default(),
-        Sign::NotBuilt => ("not built yet".into(), "Your system has it after the next rebuild".into()),
+        Sign::NotBuilt => ("not built".into(), "Your system has it after the next rebuild".into()),
         Sign::Leaves => ("goes away".into(), "The next rebuild takes it out of your system".into()),
         Sign::LeftOut(reason) => ("left out".into(), format!("It {reason}")),
         Sign::News(Some(version)) => (format!("→ {version}"), "There is something newer".into()),

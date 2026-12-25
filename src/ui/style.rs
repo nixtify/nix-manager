@@ -35,6 +35,8 @@ pub fn sheet(theme: &Theme, scale: f32) -> String {
     let card_border = if theme.borders { p.outline.to_string() } else { "transparent".into() };
     let speed = if theme.animations { "120ms ease-out" } else { "0ms" };
     let turn = if theme.animations { "900ms" } else { "0ms" };
+    // A row that can hold a button of the height of a row, with its border.
+    let held = format!("{}px", (ROW * scale).round() + 2.0);
     let font =
         theme.font.as_ref().map(|name| format!("font-family: \"{name}\", sans-serif;")).unwrap_or_default();
 
@@ -114,13 +116,15 @@ shelf:focus-visible > .chosen {{ outline-color: {secondary}; }}
 shelf.choosing > :hover {{ background: {low}; }}
 /* The edge is a shadow, so that it takes no room from the text. */
 shelf.choosing > .chosen {{ background: {container}; box-shadow: inset {edge} 0 0 0 {on_surface}; }}
+/* A card has that color already. */
+pane:not(.console) shelf.choosing > .chosen {{ background: {surface}; }}
 .tabs button {{ background: transparent; border-color: transparent; color: {variant}; min-height: {row}; }}
 .tabs button:hover {{ background: {hover}; color: {on_hover}; }}
 .tabs button:checked {{ background: {container}; border-color: {outline}; color: {on_surface}; }}
 .source {{ border-bottom: 1px solid {outline}; padding: {space_xs} 0; }}
 .source.still {{ color: {variant}; }}
 .group {{ padding: {space_l} 0 {space_s} 0; }}
-.takes {{ min-height: {row}; margin-top: {space_m}; border-top: 1px solid {outline}; padding: {space_s} 0; }}
+.takes {{ min-height: {held}; margin-top: {space_m}; border-top: 1px solid {outline}; padding: {space_s} 0; }}
 .chevron {{ transition: transform {speed}; }}
 .chevron.down {{ transform: rotate(90deg); }}
 @keyframes turn {{ to {{ transform: rotate(1turn); }} }}
@@ -263,7 +267,7 @@ flowbox, flowboxchild {{ padding: 0; margin: 0; background: transparent; }}
 .links {{ padding: {space_s} 0; }}
 .fact-line {{ min-height: {row}; }}
 .warning {{ border-left: {edge} solid {on_surface}; padding: 0 0 0 {space_m}; margin: {space_m} 0 0 0; }}
-.warning.wrong {{ border-color: {error}; color: {error}; }}
+.warning.wrong {{ border-color: {error}; }}
 .prose {{ margin-top: {space_m}; }}
 .foot {{ border-top: 1px solid {outline}; padding: {space_m} 0; }}
 .step {{ margin-top: {space_l}; }}
@@ -390,7 +394,7 @@ scrolledwindow undershoot, scrolledwindow overshoot {{ background: none; }}
         fade = px(56.0),
         control = px(34.0),
         control_l = px(42.0),
-        row = px(26.0),
+        row = px(ROW),
         r_sm = radius(3.0),
         r_md = radius(6.0),
         r_lg = radius(9.0),

@@ -481,7 +481,7 @@ pub fn compare(before: &str, after: &str) -> Result<Changes> {
 }
 
 /// Why a package is a part of a system.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Reason {
     /// The shortest way to it, without the system itself: `system-path`, `firefox`, `ffmpeg`. The first one is
     /// `system-path` for everything that stands in the configuration as a program.
@@ -496,7 +496,8 @@ pub struct Reason {
 /// Finds out why a package is in a system, and what removing it brings. It is meant by the name of its entry in the
 /// index and not by its attribute, because the store knows nothing else. `None` if it is not there.
 pub fn reason(system: &str, package: &str) -> Result<Option<Reason>> {
-    Ok(Graph::of(&[system])?.reason(system, package))
+    let system = target(system).with_context(|| format!("{system} does not lead into the store"))?;
+    Ok(Graph::of(&[&system])?.reason(&system, package))
 }
 
 /// Follows a link into the store.

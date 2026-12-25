@@ -526,6 +526,17 @@ pub fn separator() -> gtk::Separator {
     gtk::Separator::new(Orientation::Horizontal)
 }
 
+/// Something in one row that is moved sideways where there is no room for all of it.
+pub fn strip(child: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
+    gtk::ScrolledWindow::builder()
+        .child(child)
+        .hscrollbar_policy(gtk::PolicyType::External)
+        .vscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_width(true)
+        .propagate_natural_height(true)
+        .build()
+}
+
 pub fn scrolled(child: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
     gtk::ScrolledWindow::builder()
         .child(child)

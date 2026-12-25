@@ -1,6 +1,9 @@
 //! The text of a list, for everybody who wants to see what is written for them.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use gtk::{glib, prelude::*};
 
@@ -77,11 +80,14 @@ impl File {
             let (text, place) = markup(&lines, program);
             if self.widget.label() != text {
                 self.widget.set_markup(&text);
-                let widget = self.widget.downgrade();
-                glib::idle_add_local_once(move || {
-                    if let Some(widget) = widget.upgrade() {
-                        reveal(&widget, place);
+                // The new text has its place one picture later.
+                let is_laid_out = Cell::new(false);
+                self.widget.add_tick_callback(move |widget, _| {
+                    if !is_laid_out.replace(widget.height() > 0) || !widget.is_mapped() {
+                        return glib::ControlFlow::Continue;
                     }
+                    reveal(widget, place);
+                    glib::ControlFlow::Break
                 });
             }
         }

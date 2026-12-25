@@ -16,7 +16,7 @@ use super::{
 use crate::engine::{
     draft::Wanted,
     explain::Problem,
-    lists::{self, Program, State},
+    lists::{self, Lists},
     switches::{Catalog, Effect},
 };
 
@@ -101,16 +101,19 @@ impl App {
             let bar = Bar::new("A new system is ready", "It is built and waits for you");
             return Some(bar.action(review.best().ready(!self.is_working())));
         }
-        let written = data.home.lists().map_or(0, |lists| {
-            let is_new = |program: &&Program| program.state == State::NotBuilt;
-            lists.programs.iter().filter(is_new).count() + lists.leaving.len()
-        });
-        let (count, detail) = match (wanted.count(), data.pending() + written) {
+        // Somebody has written these into the files already.
+        let lists = data.home.lists().into_iter();
+        let written = lists.flat_map(Lists::not_built).filter(|name| !wanted.programs.contains_key(*name));
+        let switches = data.pending().filter(|name| !wanted.switches.contains_key(*name));
+        let written = written.count() + switches.count();
+        let detail = match (wanted.count(), written) {
             (0, 0) => return None,
-            (0, count) => (count, "Already in your configuration".to_string()),
-            (count, _) => (count, in_words(wanted, page, data.catalog.as_ref())),
+            (0, _) => "Already in your configuration".to_string(),
+            (_, 0) => in_words(wanted, page, data.catalog.as_ref()),
+            _ => format!("{}, {written} already in the files", in_words(wanted, page, data.catalog.as_ref())),
         };
-        let mut bar = Bar::new(format!("{}, not built yet", words::count(count, "change")), detail);
+        let count = words::count(wanted.count() + written, "change");
+        let mut bar = Bar::new(format!("{count}, not built"), detail);
         if wanted.count() > 0 {
             let app = Rc::clone(self);
             let undo = Action::new("restore", "Undo", move || {

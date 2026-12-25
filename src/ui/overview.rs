@@ -284,7 +284,7 @@ impl Need {
             _ if is_full => Self::Storage,
             _ if !data.news().is_empty() => Self::Updates,
             _ if data.remote.as_ref().is_some_and(|remote| !remote.waiting.is_empty()) => Self::Configuration,
-            _ if data.pending() > 0 => Self::Configuration,
+            _ if data.pending().next().is_some() => Self::Configuration,
             _ => Self::Look,
         }
     }
@@ -840,7 +840,7 @@ fn configuration(app: &Rc<App>, first: Need) -> gtk::Button {
         let top = [figure(large, "").upcast(), data(detail).upcast()];
         return way(title, "", &top, None, is_first, go(Page::Settings));
     };
-    let pending = known.pending();
+    let pending = known.pending().count();
     let mut page = if known.catalog.is_some() { Page::System } else { Page::Settings };
     // What waits for somebody comes first, and what is only good to know fills the rest.
     let mut lines: Vec<(&str, String)> = Vec::new();

@@ -2,10 +2,11 @@
 //! of the downloads for the index, but lies in a file of its own, because a search reads its whole file every time.
 
 use std::{
+    cmp::Ordering,
     collections::HashMap,
     fmt::Write,
-    fs,
-    io::{BufRead, BufReader},
+    fs::File,
+    io::{self, BufRead, BufReader, Read, Seek, SeekFrom},
     path::PathBuf,
 };
 
@@ -167,7 +168,7 @@ fn file(channel: &str) -> PathBuf {
 /// Whether there are details for this revision.
 pub(super) fn has(channel: &str, revision: &str) -> bool {
     let mut line = String::new();
-    let read = fs::File::open(file(channel)).and_then(|file| BufReader::new(file).read_line(&mut line));
+    let read = File::open(file(channel)).and_then(|file| BufReader::new(file).read_line(&mut line));
     read.is_ok() && line.trim_end() == head(revision)
 }
 
@@ -175,18 +176,39 @@ fn head(revision: &str) -> String {
     format!("{FORMAT}\t{revision}")
 }
 
-fn find(text: &str, attribute: &str) -> Option<Details> {
-    let start = format!("\n{attribute}\t");
-    let after = &text[text.find(&start)? + start.len()..];
-    let is_known = text.starts_with(FORMAT);
-    is_known.then(|| serde_json::from_str(after.lines().next()?).ok())?
+/// The lines are sorted by their name, so this looks into the middle of what is left again and again. Reading all of it
+/// would take long enough to be seen.
+fn find(source: impl Read + Seek, attribute: &str) -> io::Result<Option<Details>> {
+    let mut source = BufReader::new(source);
+    let mut line = Vec::new();
+    source.read_until(b'\n', &mut line)?;
+    if !line.starts_with(FORMAT.as_bytes()) {
+        return Ok(None);
+    }
+    // Its line begins somewhere from `low` to before `high`.
+    let (mut low, mut high) = (line.len() as u64, source.seek(SeekFrom::End(0))?);
+    while low < high {
+        let middle = low.midpoint(high);
+        source.seek(SeekFrom::Start(middle - 1))?;
+        let start = middle - 1 + source.skip_until(b'\n')? as u64;
+        line.clear();
+        source.read_until(b'\n', &mut line)?;
+        let (name, details) =
+            line.split_at(line.iter().position(|byte| *byte == b'\t').unwrap_or(line.len()));
+        match name.cmp(attribute.as_bytes()) {
+            _ if line.is_empty() => high = middle,
+            Ordering::Less => low = start + line.len() as u64,
+            Ordering::Greater => high = middle,
+            Ordering::Equal => return Ok(serde_json::from_slice(details).ok()),
+        }
+    }
+    Ok(None)
 }
 
 impl Details {
-    /// Reads the details of one package from the file, which takes up to a few hundredths of a second.
-    /// `None` until the index was updated.
+    /// Looks up the details of one package. `None` until the index was updated.
     pub fn read(channel: &str, attribute: &str) -> Option<Self> {
-        find(&fs::read_to_string(file(channel)).ok()?, attribute)
+        find(File::open(file(channel)).ok()?, attribute).ok()?
     }
 
     /// The web page with the file that makes it.
@@ -318,8 +340,16 @@ impl Writer {
         }
     }
 
+    /// They arrive like that, but nobody promises it.
+    fn sorted(&self) -> String {
+        let (head, rest) = self.text.split_once('\n').unwrap_or_default();
+        let mut lines: Vec<&str> = rest.lines().collect();
+        lines.sort_by_key(|line| line.split('\t').next());
+        [head].into_iter().chain(lines).flat_map(|line| [line, "\n"]).collect()
+    }
+
     pub(super) fn save(&self, channel: &str) -> Result<()> {
-        util::write_atomic(&file(channel), self.text.as_bytes(), 0o600)
+        util::write_atomic(&file(channel), self.sorted().as_bytes(), 0o600)
     }
 }
 
@@ -364,7 +394,9 @@ mod tests {
         writer.add("strange", &strange);
         assert!(!writer.text.contains("example.org\"") && !writer.text.contains("A B"));
 
-        let details = find(&writer.text, "mpv").unwrap();
+        let text = writer.sorted();
+        let find = |text: &str, name: &str| find(io::Cursor::new(text), name).unwrap();
+        let details = find(&text, "mpv").unwrap();
         let wanted = Details {
             licence: "MIT".into(),
             program: "mpv".into(),
@@ -382,9 +414,27 @@ mod tests {
         let page = "https://github.com/NixOS/nixpkgs/blob/abc/pkgs/by-name/mp/mpv/package.nix#L177";
         assert_eq!(details.source("abc").as_deref(), Some(page));
         assert_eq!(details.cautions(&entry("mpv", "")), [Caution::Module("programs.mpv".into())]);
-        assert_eq!(find(&writer.text, "mpv-x"), Some(Details::default()));
-        assert_eq!(find(&writer.text, "strange").unwrap().program, "a");
-        assert_eq!((find(&writer.text, "vlc"), find("other 1\tabc\nmpv\t{}\n", "mpv")), (None, None));
+        assert_eq!(find(&text, "mpv-x"), Some(Details::default()));
+        assert_eq!(find(&text, "strange").unwrap().program, "a");
+        assert_eq!((find(&text, "vlc"), find("other 1\tabc\nmpv\t{}\n", "mpv")), (None, None));
+    }
+
+    #[test]
+    fn every_line_is_found() {
+        let mut writer = Writer::new("abc", HashMap::new());
+        for number in (0..200).rev() {
+            let mut meta = Meta::default();
+            meta.main_program = Value::String("x".repeat(number % 7 * 40));
+            writer.add(&format!("p{number}"), &meta);
+        }
+        let text = writer.sorted();
+        for number in 0..200 {
+            let found = find(io::Cursor::new(&text), &format!("p{number}")).unwrap();
+            assert_eq!(found.unwrap().program.len(), number % 7 * 40);
+        }
+        for name in ["", "a", "p1x", "z"] {
+            assert_eq!(find(io::Cursor::new(&text), name).unwrap(), None);
+        }
     }
 
     #[test]

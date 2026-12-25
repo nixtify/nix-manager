@@ -33,6 +33,22 @@ const FIRST_LINES: &str = "\
 /// Longer than any list that a person made.
 const LONGEST: u64 = 1 << 20;
 const NO_SWITCH: &str = "is neither true nor false";
+
+/// What to do about a program that the system goes without. The reasons come from `nix/packages.nix`.
+pub fn way_on(reason: &str) -> &'static str {
+    let says = |words: &[&str]| words.iter().any(|word| reason.contains(word));
+    match () {
+        () if reason == NO_SWITCH => "Switch it on or off here, and its line is right again.",
+        () if says(&["not in Nixpkgs", "another name"]) => "Search for its new name, or remove it.",
+        () if says(&["not a package"]) => {
+            "It holds other packages. Add the one that you want, and remove this."
+        }
+        () if says(&["not free"]) => "Allow its licence, or remove it.",
+        () if says(&["security holes"]) => "Look for another program. An update can bring it back.",
+        () if says(&["kind of computer"]) => "Remove it, or keep it only for a computer that can run it.",
+        () => "Switch it off for now. An update can bring it back.",
+    }
+}
 /// More news of one kind are only counted.
 const NEWS: usize = 3;
 
@@ -193,6 +209,12 @@ impl Lists {
     pub fn find(&self, attribute: &str) -> Option<&Program> {
         let name = listfile::plain_name(attribute)?;
         self.programs.iter().find(|program| program.name == name)
+    }
+
+    /// What the next build brings or takes away, because somebody has written that into a list.
+    pub fn not_built(&self) -> impl Iterator<Item = &String> {
+        let is_new = |program: &&Program| program.state == State::NotBuilt;
+        self.programs.iter().filter(is_new).map(|program| &program.name).chain(&self.leaving)
     }
 
     /// Whether NixOS would install the package, as far as its licence goes. `Action::Allow` with the name of the entry

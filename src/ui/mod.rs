@@ -1,6 +1,7 @@
 //! The interface: one process that keeps working while its window is closed.
 
 mod activity;
+mod ahead;
 mod arrangement;
 mod bar;
 mod columns;
@@ -61,10 +62,10 @@ use signal_hook::{
 use crate::{
     ID, NAME,
     config::{Emblem, Settings, Style, Ui, WindowMode},
-    engine::{draft::Draft, explain::Problem, preview::Preview, status, status::Status, store::Kind},
+    engine::{draft::Draft, preview::Preview, status, status::Status},
     theme::{self, Palette, Theme},
-    util::Cancel,
 };
+use ahead::Ahead;
 use bar::Bar;
 use data::{Data, Slow};
 use messages::Notice;
@@ -123,11 +124,8 @@ struct Choices {
     draft: Draft,
     /// What somebody looks at and looks for on the page Programs.
     programs: programs::Choice,
-    shows_all: bool,
-    /// The only kind of change that is shown.
-    filter: Option<Kind>,
-    /// What is typed to find a package among the changes, and the title of the list that this is for.
-    sought: (String, String),
+    /// What somebody looks for in the lists of changes, by the title of the list.
+    changes: BTreeMap<String, diff::Choice>,
     /// The source whose news are shown.
     source: Option<String>,
     /// What somebody looks for among the packages of the update.
@@ -145,10 +143,8 @@ struct Busy {
     /// Something has changed since the reading began.
     load_again: Cell<bool>,
     comparing: Cell<bool>,
-    /// The search for the exact list of packages.
-    ahead: RefCell<Option<Cancel>>,
-    /// Why it found nothing.
-    problem: RefCell<Option<Problem>>,
+    /// The question to Nix what an update would bring.
+    ahead: RefCell<Ahead>,
 }
 
 pub struct App {

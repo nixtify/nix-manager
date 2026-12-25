@@ -260,9 +260,12 @@ fn field(
         }
         entry.remove_css_class(UNSAVED);
         let text = entry.text().trim().to_string();
+        let source = |app: &App| app.settings.borrow().programs.source.clone();
+        let before = source(&changing);
         changing.change(|settings| set(settings, text));
         changing.preview.replace(None);
-        changing.load(false);
+        // Nobody knows yet what there is.
+        if source(&changing) == before { changing.load(false) } else { changing.check() }
     });
     row
 }
@@ -319,7 +322,10 @@ fn updates_section(app: &Rc<App>) -> gtk::Box {
         updates.exact,
         Box::new(move |is_on| {
             changing.change(|settings| settings.updates.exact = is_on);
-            if is_on { changing.look_closer() } else { changing.stop_looking_ahead() }
+            if !is_on {
+                changing.stop_looking_ahead();
+            }
+            changing.look_ahead();
         }),
     );
     page

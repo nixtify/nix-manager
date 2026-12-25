@@ -14,11 +14,12 @@ use crate::{
         lock::{self, Input},
         place::{self, Place},
         prepare::Prepared,
-        profiles::{self, Entry, Version},
+        preview,
+        profiles::{self, Entry, LastChange},
         pull::Remote,
         storage::{self, Disk, Usage},
         store::Packages,
-        switches::{self, Catalog, Values},
+        switches::{self, Catalog, Value, Values},
     },
 };
 
@@ -28,6 +29,8 @@ pub struct Data {
     pub place: Option<Place>,
     pub generations: Vec<Generation>,
     pub inputs: Vec<Input>,
+    /// How many seconds Nix needed the last time to work out what an update brings.
+    pub exact_took: Option<u64>,
     /// Why nobody knows which sources there are.
     pub lock_problem: Option<Problem>,
     pub check: Check,
@@ -43,7 +46,7 @@ pub struct Data {
     pub usage: Usage,
     pub programs: Vec<Entry>,
     pub program_news: BTreeMap<String, Option<String>>,
-    pub history: Vec<Version>,
+    pub last_change: Option<LastChange>,
     pub prepared: Option<Prepared>,
     /// Whether the configuration is still the one that `prepared` was built from.
     pub is_current: bool,
@@ -67,6 +70,7 @@ impl Data {
         let of_git = place.as_ref().filter(|place| place.is_git());
         Self {
             is_loaded: true,
+            exact_took: preview::exact_took(),
             ignored: settings.updates.ignored.clone(),
             health: Health::read(),
             generations: generations::system(),
@@ -78,7 +82,7 @@ impl Data {
             disk: storage::disk(),
             usage: place::recall(&place::cache("usage.json")).unwrap_or_default(),
             program_news: profiles::news(&programs, &check),
-            history: profiles::history(),
+            last_change: profiles::last_change(),
             is_current: prepared.as_ref().is_some_and(Prepared::is_current),
             needs_restart: generations::needs_restart(generations::RUNNING),
             prepared,
@@ -143,12 +147,12 @@ impl Data {
     }
 
     /// Switches in the file that the running system does not have yet.
-    pub fn pending(&self) -> usize {
-        let Some(catalog) = &self.catalog else { return 0 };
-        self.switches
-            .iter()
-            .filter(|(key, value)| catalog.current.get(*key).is_some_and(|now| now != *value))
-            .count()
+    pub fn pending(&self) -> impl Iterator<Item = &String> {
+        let is_other = |key: &str, value: &Value| {
+            let now = self.catalog.as_ref().and_then(|catalog| catalog.current.get(key));
+            now.is_some_and(|now| now != value)
+        };
+        self.switches.iter().filter(move |(key, value)| is_other(key, value)).map(|(key, _)| key)
     }
 }
 

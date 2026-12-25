@@ -80,6 +80,12 @@ impl<R: Row> List<R> {
         self.widget.scroll_to(0.0);
     }
 
+    /// Brings the chosen row into view, now or as soon as it is in the list.
+    pub fn reveal(&self) {
+        self.widget.imp().is_sought.set(true);
+        self.widget.seek();
+    }
+
     /// Takes the keyboard, and chooses the first row if none of them is chosen.
     pub fn enter(&self) {
         self.widget.grab_focus();

@@ -14,8 +14,10 @@ use crate::engine::{
 };
 
 /// The group of the programs that are in no list.
-const MINE: &str = "Only for you";
+const MINE: &str = "Yours";
 const LEAVING: &str = "Taken out";
+/// Where everything is that nobody here has.
+const NIXPKGS: &str = "In Nixpkgs";
 
 /// Which program somebody means. The same package can be in the configuration and once more in the profile.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -182,7 +184,7 @@ impl Sources<'_> {
     /// What a search has found. What is there already comes first.
     pub fn found(&self, found: &[Found], most: usize) -> Vec<Item> {
         let mut items: Vec<Item> = found.iter().take(most).map(|one| self.result(one)).collect();
-        items.sort_by_key(|item| item.place.is_empty());
+        items.sort_by_key(|item| item.place == NIXPKGS);
         group(&mut items);
         items
     }
@@ -204,6 +206,7 @@ impl Sources<'_> {
             item.place = "In your system".into();
             return item.with(Some(found), self.installed);
         }
+        item.place = NIXPKGS.into();
         item.with(Some(found), None)
     }
 
@@ -240,6 +243,17 @@ impl Sources<'_> {
             _ => Sign::None,
         };
         Item { place: MINE.into(), sign, ..item.with(known, None) }
+    }
+}
+
+/// How a list would call it. Nothing for a program that does not come from Nixpkgs.
+pub fn package(key: &Key, mine: &[Entry]) -> Option<String> {
+    match key {
+        Key::Package(name) => Some(name.clone()),
+        Key::Mine(name) => {
+            let entry = mine.iter().find(|entry| entry.name == *name).filter(|entry| is_nixpkgs(entry))?;
+            plain_name(entry.short())
+        }
     }
 }
 

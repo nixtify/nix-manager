@@ -54,14 +54,14 @@ impl Entry {
     }
 }
 
-/// One of the states a profile was in.
+/// The step between the profile as it is and the one before.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Version {
-    pub number: u32,
-    pub created: i64,
-    pub is_current: bool,
-    /// What was different to the one before, such as "Added mpv".
-    pub changes: Vec<String>,
+pub struct LastChange {
+    /// The number of the one before, for `go_back`.
+    pub before: u32,
+    pub time: i64,
+    /// Such as "Added mpv".
+    pub what: Vec<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -150,32 +150,18 @@ pub fn read() -> Vec<Entry> {
     read_manifest(&link()).unwrap_or_default()
 }
 
-/// The states this profile was in, newest first.
-pub fn history() -> Vec<Version> {
+/// What was changed last, if there is something to go back to.
+pub fn last_change() -> Option<LastChange> {
     let link = link();
-    let (Some(folder), Some(name)) = (link.parent(), link.file_name()) else { return Vec::new() };
-    let current = store::target(&link);
-    let links = generations::links(folder, &name.to_string_lossy());
-    let states: Vec<BTreeMap<String, String>> = links
-        .iter()
-        .take(31)
-        .map(|(_, _, link)| {
-            let entries = read_manifest(link).unwrap_or_default();
-            entries.into_iter().map(|entry| (entry.name, entry.version)).collect()
-        })
-        .collect();
-    let empty = BTreeMap::new();
-    links
-        .iter()
-        .take(30)
-        .enumerate()
-        .map(|(at, (number, created, link))| Version {
-            number: *number,
-            created: *created,
-            is_current: store::target(link) == current,
-            changes: differences(states.get(at + 1).unwrap_or(&empty), &states[at]),
-        })
-        .collect()
+    let links = generations::links(link.parent()?, &link.file_name()?.to_string_lossy());
+    let current = Some(store::target(&link)?);
+    let mut links = links.iter().skip_while(|(.., link)| store::target(link) != current);
+    let ((_, time, new), (before, _, old)) = (links.next()?, links.next()?);
+    let state = |link: &Path| -> BTreeMap<String, String> {
+        let entries = read_manifest(link).unwrap_or_default();
+        entries.into_iter().map(|entry| (entry.name, entry.version)).collect()
+    };
+    Some(LastChange { before: *before, time: *time, what: differences(&state(old), &state(new)) })
 }
 
 /// GitHub's address has the whole revision in it, that of a channel only the start:
@@ -194,10 +180,6 @@ fn differences(before: &BTreeMap<String, String>, after: &BTreeMap<String, Strin
     let mut found = Vec::new();
     for (name, version) in after {
         match before.get(name) {
-            // The first state of all has nothing before it, so everything would be new.
-            None if before.is_empty() && after.len() > 1 => {
-                return vec![format!("Started with {} programs", after.len())];
-            }
             None => found.push(format!("Added {name}")),
             Some(old) if old != version => found.push(format!("{name} {old} → {version}")),
             _ => {}

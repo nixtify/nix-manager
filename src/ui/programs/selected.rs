@@ -8,7 +8,8 @@ use super::{
     super::{
         App,
         widgets::{
-            Slot, column, copy_text, icon, icon_button, label, line, paragraph, px, set_text, whole_on_hover,
+            Slot, column, copy_text, icon, icon_button, label, line, paragraph, px, set_text, spinner,
+            whole_on_hover,
         },
         words,
     },
@@ -56,6 +57,8 @@ pub struct Selected {
     licence: Fact,
     command: Fact,
     size: Fact,
+    /// Turns while nobody knows the size.
+    asking: gtk::Spinner,
     retry: gtk::Button,
     why: Fact,
     people: Fact,
@@ -74,6 +77,8 @@ impl Selected {
         let retry = icon_button("refresh", "Ask Nix again", retry);
         retry.add_css_class("small");
         size.widget.append(&retry);
+        let asking = spinner();
+        size.widget.insert_child_after(&asking, size.widget.first_child().as_ref());
         let text = paragraph("", &["dim", "prose"]);
         text.set_selectable(true);
         text.set_can_focus(false);
@@ -95,6 +100,7 @@ impl Selected {
             licence,
             command,
             size,
+            asking,
             retry,
             why,
             people,
@@ -120,7 +126,7 @@ impl Selected {
         let links = links.filter(|(_, page)| page.starts_with("http")).collect();
         self.links.show(links, |place, links| self.write_links(place, links));
 
-        for fact in [&self.licence, &self.command, &self.size, &self.people] {
+        for fact in [&self.licence, &self.command, &self.people] {
             fact.widget.set_visible(entry.is_some());
         }
         self.version.show(&version(subject, facts.weight.known()));
@@ -129,9 +135,10 @@ impl Selected {
             (None, Answer::Asking) => String::new(),
             _ => UNKNOWN.to_string(),
         };
-        let licence = |licence: &str| match entry.as_ref().is_none_or(|entry| entry.is_free) {
+        let is_free = entry.as_ref().is_none_or(|entry| entry.is_free);
+        let licence = |licence: &str| match is_free || licence.to_lowercase().starts_with("unfree") {
             true => licence.to_string(),
-            false => format!("not free, {licence}"),
+            false => format!("{licence}, not free"),
         };
         self.licence.show(&soft(details.map(|details| licence(&details.licence))));
         self.command.show(&soft(details.map(|details| details.program.clone())));
@@ -142,20 +149,16 @@ impl Selected {
                 .collect::<Vec<_>>()
                 .join(", ")
         })));
-        let is_here = subject.version.is_some() && !matches!(subject.standing, Standing::Mine { .. });
-        self.why.widget.set_visible(is_here);
-        let has_failed = !is_here && matches!(facts.weight, Answer::Failed(_));
+        let is_here = subject.question.here.is_some();
+        // That it is in a list stands below, with everything about its line.
+        self.why.widget.set_visible(is_here && !matches!(subject.standing, Standing::Listed { .. }));
+        self.why.show(&why(subject, &facts.reason));
+        let size = if is_here { takes(&facts.reason) } else { brings(&facts.weight) };
+        self.size.widget.set_visible(is_here || entry.is_some());
+        self.asking.set_visible(size.is_none());
+        self.size.show(size.as_deref().unwrap_or("calculating"));
+        let has_failed = if is_here { facts.reason.has_failed() } else { facts.weight.has_failed() };
         self.retry.set_visible(has_failed);
-        if is_here {
-            self.size.show(&takes(&facts.reason));
-            self.why.show(&why(subject, &facts.reason));
-        } else if let Standing::Mine { entry, .. } = &subject.standing {
-            self.why.widget.set_visible(true);
-            self.why.show(&format!("you, from {}", entry.source));
-            self.size.widget.set_visible(false);
-        } else {
-            self.size.show(&brings(&facts.weight));
-        }
 
         self.warnings.show(subject.warnings(facts), |place, warnings| self.write_warnings(place, warnings));
         set_text(&self.text, &prose(details.map(|details| details.description.as_str()).unwrap_or_default()));
@@ -185,7 +188,10 @@ impl Selected {
             if warning.is_bad {
                 whole.add_css_class("wrong");
             }
-            whole.append(&paragraph(&warning.text, &[]));
+            whole.append(&paragraph(&warning.text, if warning.is_bad { &["bad"] } else { &[] }));
+            if !warning.advice.is_empty() {
+                whole.append(&paragraph(warning.advice, &[]));
+            }
             if let Some(text) = &warning.line {
                 whole.append(&to_copy(&self.app, text));
             }
@@ -215,10 +221,10 @@ pub fn to_copy(app: &Rc<App>, text: &str) -> gtk::Box {
 fn about(subject: &Subject) -> String {
     match (&subject.found, &subject.standing) {
         (Some(found), _) => found.entry().description.into(),
-        (None, Standing::Listed { .. } | Standing::Leaving(_)) => {
-            "The list of packages knows nothing with this name".into()
-        }
-        _ => String::new(),
+        // The reason for that says the same.
+        (None, Standing::Listed { state: State::LeftOut(_), .. } | Standing::Mine { .. }) => String::new(),
+        (None, _) if subject.is_unknown => "There is no package with this name".into(),
+        (None, _) => String::new(),
     }
 }
 
@@ -242,27 +248,28 @@ fn version(subject: &Subject, weight: Option<&Weight>) -> String {
     }
 }
 
-/// How much something needs that is here.
-fn takes(reason: &Answer<Reason>) -> String {
-    match reason {
-        Answer::Asking => String::new(),
+/// How much something needs that is here, or nothing as long as nobody knows it.
+fn takes(reason: &Answer<Reason>) -> Option<String> {
+    Some(match reason {
+        Answer::Asking => return None,
         Answer::Known(reason) => match reason.freed {
             Some(freed) => {
                 format!("{}, removing it frees {}", words::size(reason.size), words::size(freed))
             }
             None => words::size(reason.size),
         },
-        Answer::Nothing | Answer::Failed(_) => UNKNOWN.into(),
-    }
+        Answer::Nothing => UNKNOWN.into(),
+        Answer::Failed(Problem { title, .. }) => title.clone(),
+    })
 }
 
-/// What comes with something that is not here.
-fn brings(weight: &Answer<Weight>) -> String {
+/// What comes with something that is not here, or nothing as long as nobody knows it.
+fn brings(weight: &Answer<Weight>) -> Option<String> {
     let weight = match weight {
-        Answer::Asking => return "Nix works it out".into(),
+        Answer::Asking => return None,
         Answer::Known(weight) => weight,
-        Answer::Nothing => return UNKNOWN.into(),
-        Answer::Failed(Problem { title, .. }) => return title.clone(),
+        Answer::Nothing => return Some(UNKNOWN.into()),
+        Answer::Failed(Problem { title, .. }) => return Some(title.clone()),
     };
     let mut parts = Vec::new();
     if weight.download > 0 {
@@ -272,14 +279,12 @@ fn brings(weight: &Answer<Weight>) -> String {
     if weight.builds > 0 {
         parts.push(format!("{} to build here", words::count(weight.builds, "package")));
     }
-    if parts.is_empty() { "nothing to download, it is on the disk".into() } else { parts.join(", ") }
+    Some(if parts.is_empty() { "nothing to download, it is on the disk".into() } else { parts.join(", ") })
 }
 
 fn why(subject: &Subject, reason: &Answer<Reason>) -> String {
-    if let Standing::Listed { line, state: State::Built } = &subject.standing
-        && line.is_on
-    {
-        return format!("you, it is in {}", line.list);
+    if let Standing::Mine { entry, .. } = &subject.standing {
+        return format!("you, from {}", entry.source);
     }
     let way = match reason {
         Answer::Known(reason) => &reason.way,
@@ -326,7 +331,7 @@ fn prose(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{super::facts::Question, *};
 
     #[test]
     fn descriptions_are_easy_to_read() {
@@ -342,7 +347,8 @@ mod tests {
     #[test]
     fn what_comes_with_it() {
         let weight = |download, builds| {
-            brings(&Answer::Known(Weight { download, unpacked: 2 * download, builds, ..Weight::default() }))
+            let weight = Weight { download, unpacked: 2 * download, builds, ..Weight::default() };
+            brings(&Answer::Known(weight)).unwrap()
         };
         assert_eq!(weight(0, 0), "nothing to download, it is on the disk");
         assert_eq!(weight(0, 1), "1 package to build here");
@@ -352,12 +358,12 @@ mod tests {
     #[test]
     fn why_it_is_here() {
         let subject = Subject {
-            key: super::super::item::Key::Package("ffmpeg".into()),
             name: "ffmpeg".into(),
             found: None,
             standing: Standing::Free,
             version: Some("8.0".into()),
-            question: None,
+            question: Question { package: None, here: None },
+            is_unknown: false,
             is_allowed: true,
             is_twice: false,
         };

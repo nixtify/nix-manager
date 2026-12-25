@@ -19,7 +19,6 @@ use crate::{
     engine::{
         details::Details,
         explain::Problem,
-        generations,
         store::{self, Reason},
         weight::Weight,
     },
@@ -49,21 +48,17 @@ impl<T> Answer<T> {
             _ => None,
         }
     }
-}
 
-impl<T> Answer<T> {
+    pub fn has_failed(&self) -> bool {
+        matches!(self, Self::Failed(_))
+    }
+
     fn of(answer: Option<anyhow::Result<T>>) -> Self {
         match answer {
             Some(Ok(answer)) => Self::Known(answer),
             Some(Err(error)) => Self::Failed(Problem::of(&error)),
             None => Self::Nothing,
         }
-    }
-}
-
-impl<T> From<Option<T>> for Answer<T> {
-    fn from(answer: Option<T>) -> Self {
-        answer.map_or(Self::Nothing, Self::Known)
     }
 }
 
@@ -76,23 +71,41 @@ pub struct Facts {
     pub reason: Answer<Reason>,
 }
 
-/// A package of the index.
+/// What to find out about.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Question {
-    pub channel: String,
-    pub attribute: String,
-    /// How the store calls it.
-    pub name: String,
-    pub is_free: bool,
-    pub is_installed: bool,
+    /// Nothing for something that is not in the index.
+    pub package: Option<Package>,
+    pub here: Option<Here>,
 }
 
-/// What is known about a package, and when each part of it was asked for.
+/// A package of the index.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Package {
+    pub channel: String,
+    pub attribute: String,
+    pub is_free: bool,
+}
+
+/// Something that is installed: a path that needs it, and how the store calls it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Here {
+    pub root: String,
+    pub name: String,
+}
+
+/// An answer, and in which round it was given.
+#[derive(Default)]
+struct Part<T> {
+    answer: Answer<T>,
+    round: Option<u32>,
+}
+
 #[derive(Default)]
 struct Known {
-    facts: Facts,
-    read: Option<u32>,
-    weighed: Option<u32>,
+    details: Part<Details>,
+    weight: Part<Weight>,
+    reason: Part<Reason>,
 }
 
 pub struct Asking {
@@ -133,32 +146,50 @@ impl Asking {
 
     /// What is known by now. Everything else follows, and `App::changed_on` says so.
     pub fn about(self: &Rc<Self>, question: Option<Question>) -> Facts {
-        let is_other = *self.question.borrow() != question;
-        if is_other {
+        if *self.question.borrow() != question {
             self.stop();
             self.question.replace(question.clone());
+            if let Some(question) = &question {
+                self.ask(question);
+            }
         }
-        let Some(question) = question else { return Facts::default() };
         let answers = self.answers.borrow();
-        let known = answers.get(&question);
-        if is_other {
-            let round = Some(self.round.get());
-            if known.is_none_or(|known| known.read != round) {
-                self.after(PAUSE, question.clone(), Self::read);
-            }
-            if !question.is_installed && known.is_none_or(|known| known.weighed != round) {
-                self.after(LONG_PAUSE, question.clone(), Self::weigh);
-            }
-        }
-        known.map(|known| known.facts.clone()).unwrap_or_default()
+        let known = question.and_then(|question| answers.get(&question));
+        known
+            .map(|known| Facts {
+                details: known.details.answer.clone(),
+                weight: known.weight.answer.clone(),
+                reason: known.reason.answer.clone(),
+            })
+            .unwrap_or_default()
     }
 
-    /// Asks for the weight again, because that did not work.
+    /// Asks for everything that nobody has asked for in this round.
+    fn ask(self: &Rc<Self>, question: &Question) {
+        let round = Some(self.round.get());
+        let rounds = self
+            .answers
+            .borrow()
+            .get(question)
+            .map_or([None; 3], |known| [known.details.round, known.weight.round, known.reason.round]);
+        let [has_details, has_weight, has_reason] = rounds.map(|known| known == round);
+        if !has_details {
+            self.read(question.clone());
+        }
+        match &question.here {
+            Some(_) if !has_reason => self.after(PAUSE, question.clone(), Self::look),
+            None if !has_weight => self.after(LONG_PAUSE, question.clone(), Self::weigh),
+            _ => {}
+        }
+    }
+
+    /// Asks for the size again, because that did not work.
     pub fn retry(self: &Rc<Self>) {
         let question = self.question.borrow().clone();
         if let Some(question) = question {
-            self.answer(&question, |known| known.facts.weight = Answer::Asking);
-            self.weigh(question);
+            let nothing = || (Part::default(), Part::default());
+            self.answer(&question, |known| (known.weight, known.reason) = nothing());
+            self.ask(&question);
         }
     }
 
@@ -176,59 +207,66 @@ impl Asking {
         self.app.changed_on(&[Page::Programs], What::PREVIEW);
     }
 
-    /// Everything that is on the disk.
+    /// What is on the disk. That is there before anybody sees that it was missing.
     fn read(self: &Rc<Self>, question: Question) {
         let (own, place) = (Rc::clone(self), self.app.data.borrow().place.clone());
-        let (asked, round) = (question.clone(), self.round.get());
+        let (package, round) = (question.package.clone(), Some(self.round.get()));
         background(
             move || {
-                let details = Details::read(&asked.channel, &asked.attribute);
-                let look = || store::reason(generations::RUNNING, &asked.name).transpose();
-                let reason = asked.is_installed.then(look).flatten();
-                let weight = place.and_then(|place| Weight::recall(&place, &asked.attribute));
-                Ok((details, reason, weight))
+                let Some(package) = package else { return Ok((None, None)) };
+                let weight = place.and_then(|place| Weight::recall(&place, &package.attribute));
+                Ok((Details::read(&package.channel, &package.attribute), weight))
             },
             move |known| {
-                let (details, reason, weight) = match known {
-                    Ok((details, reason, weight)) => (details.into(), Answer::of(reason), weight),
-                    Err(error) => {
-                        let problem = Problem::of(&error);
-                        (Answer::Failed(problem.clone()), Answer::Failed(problem), None)
-                    }
+                let (details, weight) = match known {
+                    Ok((details, weight)) => (details.map_or(Answer::Nothing, Answer::Known), weight),
+                    Err(error) => (Answer::Failed(Problem::of(&error)), None),
                 };
                 own.answer(&question, |known| {
-                    (known.facts.details, known.facts.reason, known.read) = (details, reason, Some(round));
-                    if let (Some(weight), Answer::Asking) = (weight, &known.facts.weight) {
-                        known.facts.weight = Answer::Known(weight);
+                    known.details = Part { answer: details, round };
+                    if let (Some(weight), Answer::Asking) = (weight, &known.weight.answer) {
+                        known.weight.answer = Answer::Known(weight);
                     }
                 });
             },
         );
     }
 
+    /// The store knows how large something is and what needs it.
+    fn look(self: &Rc<Self>, question: Question) {
+        let Some(here) = question.here.clone() else { return };
+        let (own, round) = (Rc::clone(self), Some(self.round.get()));
+        background(
+            move || store::reason(&here.root, &here.name),
+            move |reason| {
+                let answer = Answer::of(reason.transpose());
+                own.answer(&question, |known| known.reason = Part { answer, round });
+            },
+        );
+    }
+
     /// Nix knows the rest, but takes a moment. While a job runs it has other things to do.
     fn weigh(self: &Rc<Self>, question: Question) {
+        let Some(package) = question.package.clone() else { return };
         let place = self.app.data.borrow().place.clone();
         let Some(place) = place.filter(|_| !self.app.is_working()) else {
             self.answer(&question, |known| {
-                if known.facts.weight == Answer::Asking {
-                    known.facts.weight = Answer::Nothing;
+                if known.weight.answer == Answer::Asking {
+                    known.weight.answer = Answer::Nothing;
                 }
             });
             return;
         };
         let cancel = Cancel::default();
         self.cancel.replace(cancel.clone());
-        let (own, asked, stops) = (Rc::clone(self), question.clone(), cancel.clone());
-        let round = self.round.get();
+        let (own, round, stops) = (Rc::clone(self), Some(self.round.get()), cancel.clone());
         background(
-            move || Weight::ask(&place, &asked.attribute, asked.is_free, &stops),
+            move || Weight::ask(&place, &package.attribute, package.is_free, &stops),
             move |weight| {
                 // Whoever comes back later gets another try.
                 if !cancel.is_cancelled() {
-                    own.answer(&question, |known| {
-                        (known.facts.weight, known.weighed) = (Answer::of(Some(weight)), Some(round));
-                    });
+                    let answer = Answer::of(Some(weight));
+                    own.answer(&question, |known| known.weight = Part { answer, round });
                 }
             },
         );

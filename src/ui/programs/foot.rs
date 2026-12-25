@@ -109,7 +109,7 @@ impl Act {
                 ("", "Only for you", "Installs it at once, for your user and without the configuration")
             }
             Self::Uninstall => ("delete", "Remove", "Removes it at once. Your files and its settings stay"),
-            Self::SetUp => ("", "How to add it to your configuration", "Shows what is missing for that"),
+            Self::SetUp => ("plus", "Add to your configuration", "Shows what is missing for that"),
         }
     }
 
@@ -264,12 +264,7 @@ impl Foot {
             }
             Standing::Free => {
                 let add = if subject.is_sensible(facts) { Act::Add } else { Act::AddAnyway };
-                let add = if has_lists { add } else { Act::SetUp };
-                if has_lists {
-                    [Some(add), Some(Act::Alone), None]
-                } else {
-                    [Some(Act::Alone), Some(add), None]
-                }
+                [Some(if has_lists { add } else { Act::SetUp }), Some(Act::Alone), None]
             }
         };
         for (button, act) in self.buttons.iter().zip(acts) {
@@ -461,11 +456,7 @@ impl Foot {
 
     /// Switches a program of the list on or off.
     pub fn turn(&self, key: &Key) {
-        let found = match key {
-            Key::Package(name) => self.known.about(name),
-            Key::Mine(_) => return,
-        };
-        let subject = Subject::new(&self.app, key, found);
+        let subject = Subject::new(&self.app, key, &self.known);
         self.change(subject, |line| line.is_on = !line.is_on);
     }
 }
