@@ -21,6 +21,8 @@ use crate::{engine::pull::Remote, paths};
 
 /// So many lines about the state of the folder, or the commits would have no room.
 const LINES: usize = 3;
+/// So many commits have room in any case, also before they are known.
+const COMMITS: usize = 3;
 
 /// What the module says.
 #[derive(Debug, PartialEq)]
@@ -110,7 +112,7 @@ fn reading(has_commits: bool) -> Story {
         path: "Reading".into(),
         branch: String::new(),
         lines: names.iter().map(|name| (*name, String::new())).collect(),
-        commits: vec![Default::default(); if has_commits { LINES } else { 0 }],
+        commits: vec![Default::default(); if has_commits { COMMITS } else { 0 }],
     }
 }
 
@@ -183,7 +185,7 @@ fn write(place: &gtk::Box, story: &Story) {
 
 /// The last commits, as many as there is room for.
 fn rows(commits: &[[String; 3]]) -> Rows {
-    let rows = Rows::new(3, 0);
+    let rows = Rows::new(COMMITS, 0);
     rows.set_vexpand(true);
     for [id, title, age] in commits {
         let row = line(12.0);
