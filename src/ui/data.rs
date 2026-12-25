@@ -16,9 +16,10 @@ use crate::{
         preview,
         profiles::{self, Entry, Version},
         pull::Remote,
-        storage::{self, Disk, Usage},
+        storage::{self, Disk},
         store::Packages,
         switches::{self, Catalog, Values},
+        usage::{Store, Usage},
     },
 };
 
@@ -146,7 +147,7 @@ impl Data {
 #[derive(Default)]
 pub struct Slow {
     pub installed: Option<Arc<Packages>>,
-    pub store: Option<Arc<storage::Store>>,
+    pub store: Option<Arc<Store>>,
     /// The list of packages that was searched last, and its channel.
     pub index: Option<(String, Arc<Index>)>,
 }

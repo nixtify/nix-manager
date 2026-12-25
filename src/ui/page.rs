@@ -10,7 +10,7 @@ use gtk::prelude::*;
 
 use super::{
     App, activity, bar::Bar, filled::Filled, generations, overview::Overview, programs, settings, spot,
-    storage, system, updates::Updates,
+    storage::Storage, system, updates::Updates,
 };
 use crate::config::WindowMode;
 
@@ -101,7 +101,7 @@ impl Page {
             Self::Overview => return Rc::new(Overview::new(app)),
             Self::Updates => return Rc::new(Updates::new(app)),
             Self::Generations => generations::fill,
-            Self::Storage => storage::fill,
+            Self::Storage => return Rc::new(Storage::new(app)),
             Self::Programs => programs::fill,
             Self::System => system::fill,
             Self::Settings => settings::fill,
