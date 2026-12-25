@@ -466,7 +466,7 @@ impl App {
             move |text: Result<String>| match text {
                 Ok(text) => {
                     copy_text(&text);
-                    app.tell("Copied. Names, addresses and passwords are left out", false);
+                    app.answer("Copied");
                 }
                 Err(error) => app.tell(format!("The report cannot be written: {error}"), true),
             },
