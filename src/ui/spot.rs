@@ -58,6 +58,7 @@ impl Name {
             Task::AddProgram { .. } => ("download", "Installing", "Installed", "Install failed"),
             Task::RestorePrograms { .. } => ("restore", "Restoring", "Restored", "Restore failed"),
             Task::SetSplash { .. } => ("monitor", "Changing", "Changed", "Change failed"),
+            Task::Dots(_) => ("branch", "Syncing dots", "Dots synced", "Dots failed"),
             Task::Unknown => ("flake", "Working", "Done", "Job failed"),
         };
         Self { symbol, running, done, failed }
