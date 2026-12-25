@@ -120,7 +120,7 @@ impl Program {
             rows.append(&row);
             Need { row, meter, text }
         };
-        let needs = ROWS.iter().map(need).collect();
+        let needs: Vec<Need> = ROWS.iter().map(need).collect();
         left.append(&rows);
         let note = paragraph("", &["remark"]);
         let course = Picture::new(Columns::new(|palette| palette.primary, false), 64.0, say.clone());
@@ -147,7 +147,8 @@ impl Program {
         whole.set_margin_bottom(px(8.0));
         pane.add_row(&whole);
         let turned = whole.clone();
-        course.when_resized(with_width_of(&pane, move |width| {
+        // These blocks are always there, whatever else there is no room for.
+        needs[0].meter.when_resized(with_width_of(&pane, move |width| {
             let is_wide = width >= px(BESIDE);
             turned.set_orientation(if is_wide {
                 gtk::Orientation::Horizontal
