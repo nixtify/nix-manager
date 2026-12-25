@@ -1,6 +1,7 @@
 //! The interface: one process that keeps working while its window is closed.
 
 mod activity;
+mod ahead;
 mod arrangement;
 mod bar;
 mod data;
@@ -60,10 +61,10 @@ use signal_hook::{
 use crate::{
     ID, NAME,
     config::{Emblem, Settings, Style, Ui, WindowMode},
-    engine::{explain::Problem, preview::Preview, status, status::Status, store::Kind, switches::Values},
+    engine::{preview::Preview, status, status::Status, store::Kind, switches::Values},
     theme::{self, Palette, Theme},
-    util::Cancel,
 };
+use ahead::Ahead;
 use bar::Bar;
 use data::{Data, Slow};
 use messages::Notice;
@@ -144,10 +145,8 @@ struct Busy {
     weighing: Cell<bool>,
     loading: Cell<bool>,
     comparing: Cell<bool>,
-    /// The search for the exact list of packages.
-    ahead: RefCell<Option<Cancel>>,
-    /// Why it found nothing.
-    problem: RefCell<Option<Problem>>,
+    /// The question to Nix what an update would bring.
+    ahead: RefCell<Ahead>,
 }
 
 pub struct App {

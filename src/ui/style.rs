@@ -35,6 +35,8 @@ pub fn sheet(theme: &Theme, scale: f32) -> String {
     let card_border = if theme.borders { p.outline.to_string() } else { "transparent".into() };
     let speed = if theme.animations { "120ms ease-out" } else { "0ms" };
     let turn = if theme.animations { "900ms" } else { "0ms" };
+    // A row that can hold a button of the height of a row, with its border.
+    let held = format!("{}px", (ROW * scale).round() + 2.0);
     let font =
         theme.font.as_ref().map(|name| format!("font-family: \"{name}\", sans-serif;")).unwrap_or_default();
 
@@ -120,7 +122,7 @@ shelf.choosing > .chosen {{ background: {container}; box-shadow: inset {edge} 0 
 .source {{ border-bottom: 1px solid {outline}; padding: {space_xs} 0; }}
 .source.still {{ color: {variant}; }}
 .group {{ padding: {space_l} 0 {space_s} 0; }}
-.takes {{ min-height: {row}; margin-top: {space_m}; border-top: 1px solid {outline}; padding: {space_s} 0; }}
+.takes {{ min-height: {held}; margin-top: {space_m}; border-top: 1px solid {outline}; padding: {space_s} 0; }}
 .chevron {{ transition: transform {speed}; }}
 .chevron.down {{ transform: rotate(90deg); }}
 @keyframes turn {{ to {{ transform: rotate(1turn); }} }}
@@ -370,7 +372,7 @@ scrolledwindow undershoot, scrolledwindow overshoot {{ background: none; }}
         fade = px(56.0),
         control = px(34.0),
         control_l = px(42.0),
-        row = px(26.0),
+        row = px(ROW),
         r_sm = radius(3.0),
         r_md = radius(6.0),
         r_lg = radius(9.0),

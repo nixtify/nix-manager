@@ -17,7 +17,7 @@ use super::{
         pane::Pane,
         rail::{self, Shape, rail},
         widgets::{
-            Slot, Wrap, background, badge, button, column, describe, icon, icon_button, label, line,
+            Slot, Wrap, background, badge, button, column, describe, icon, icon_button, label, leave, line,
             paragraph, px, row, set_class, set_text, spinner, text_button,
         },
         words,
@@ -129,7 +129,7 @@ impl Sources {
         rows.retain(|name, source| {
             let is_there = inputs.iter().any(|(input, _)| input.name == *name);
             if !is_there {
-                super::super::widgets::leave(&source.whole);
+                leave(&source.whole);
             }
             is_there
         });
@@ -357,7 +357,7 @@ impl Source {
     fn put(&self, place: &gtk::Box, above: Option<&gtk::Box>) {
         let above: Option<&gtk::Widget> = above.map(|above| above.upcast_ref());
         if self.whole.parent().as_ref() != Some(place.upcast_ref()) {
-            super::super::widgets::leave(&self.whole);
+            leave(&self.whole);
             place.insert_child_after(&self.whole, above);
         } else if self.whole.prev_sibling().as_ref() != above {
             place.reorder_child_after(&self.whole, above);
