@@ -185,8 +185,8 @@ noctalia msg plugins enable nixtify/nix-manager
   the folder `config/` of its repository and pushes it. Other commits go along only after a yes, and what is replaced is
   kept in `~/.local/state/nix-manager/dots`.
 
-It never writes anything else into your configuration, and never commits or pushes anything else. New commits of the configuration are
-shown, and fetched only when you ask.
+It never writes anything else into your configuration, and never commits or pushes anything else. New commits of the
+configuration are shown, and fetched only when you ask.
 
 ## Admin rights
 
