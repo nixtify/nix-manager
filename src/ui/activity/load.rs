@@ -11,7 +11,7 @@ use super::{
         widgets::{label, set_text},
         words,
     },
-    countdown::{self, Countdown},
+    countdown::{self, ALMOST, Countdown},
     lanes::Lanes,
     numbers::{Figure, Figures, Head, THICK, percent},
 };
@@ -114,12 +114,12 @@ impl Load {
     /// How long it will still take, as far as anybody can know. Something that was never built here can take a second or
     /// an hour.
     fn left(&self, state: &State) -> String {
-        let (left, what) = match state.past.left(state) {
-            Some(left) => (Some(left), "left"),
-            None => (past::loading(state), "to download"),
+        let (left, what, almost) = match state.past.left(state) {
+            Some(left) => (Some(left), "left", ALMOST),
+            None => (past::loading(state), "to download", "Nearly all is downloaded"),
         };
         let shown = self.countdown.borrow_mut().tell(left, Instant::now());
-        shown.map(|left| countdown::words(left, what)).unwrap_or_default()
+        shown.map(|left| countdown::words(left, what, almost)).unwrap_or_default()
     }
 }
 

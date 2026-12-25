@@ -30,6 +30,9 @@ impl Sources {
         let speed = label("", &["mono", "quiet"]);
         pane.set_aside(&speed);
         pane.add_row(&names);
+        // Without an update there are no sources to talk about.
+        pane.set_visible(false);
+        blocks.area.set_visible(false);
         for part in [head.row.upcast_ref::<gtk::Widget>(), blocks.area.upcast_ref(), pane.upcast_ref()] {
             whole.append(part);
         }
@@ -38,11 +41,10 @@ impl Sources {
 
     pub fn show(&self, state: &State, step: &Step, reads: bool) {
         self.blocks.show(state.step_fraction().unwrap_or(0.0));
-        if !reads {
+        let has_sources = !step.lines.is_empty();
+        if !reads && has_sources == self.pane.get_visible() {
             return;
         }
-        // Without an update there are no sources to talk about.
-        let has_sources = !step.lines.is_empty();
         self.pane.set_visible(has_sources);
         self.blocks.area.set_visible(has_sources);
         self.names.set_rows(step.lines.len());

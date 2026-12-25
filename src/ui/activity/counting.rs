@@ -10,7 +10,7 @@ use gtk::prelude::*;
 
 use super::{
     super::{drawings::Blocks, pane::Pane, words},
-    countdown::{self, Countdown},
+    countdown::{self, ALMOST, Countdown},
     names::{Entry, Names},
     numbers::{Head, THICK, percent},
 };
@@ -107,7 +107,7 @@ impl Counting {
         let left = state.past.step(&step.name).zip(step.time());
         let left = left.and_then(|(usual, spent)| usual.checked_sub(spent));
         let shown = self.countdown.borrow_mut().tell(left, Instant::now());
-        shown.map_or_else(|| state.now.clone(), |left| countdown::words(left, "left"))
+        shown.map_or_else(|| state.now.clone(), |left| countdown::words(left, "left", ALMOST))
     }
 
     /// Takes what the step has said since the last time, as far as anybody can read it.

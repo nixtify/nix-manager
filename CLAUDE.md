@@ -72,7 +72,9 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
   - `storage/`: `parts.rs` is the bar with its legend, `content.rs` what is in one part, `gains.rs` the ways to get more
     room. `settings/`: `rows.rs` has rows that know their value in the file and say when it is wrong, `halves.rs` puts
     panes into two columns. `system/`: `facts.rs` has what the switches are called and need, `rows.rs` shows them.
-  - `jobs.rs` runs everything that takes time, `outlook.rs` finds out what the chosen update would bring.
+  - `jobs.rs` runs a job from its start to its end. In `jobs/`, `orders.rs` has everything that somebody can ask for,
+    `finding.rs` reads the system and looks for updates, `records.rs` shows jobs that are over. `outlook.rs` finds out
+    what the chosen update would bring.
   - Drawing: `style.rs` writes the CSS, `widgets.rs` has the building blocks, `logo.rs` draws the logo of NixOS and
     `logo/shape.rs` knows its shape, `drawings.rs` draws the rest, `diff.rs` lists what changes, `rail.rs` draws the
     line of a timeline, `motion.rs` has the springs, and timers that rest while nobody can see what they move.

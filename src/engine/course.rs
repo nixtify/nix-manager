@@ -34,6 +34,14 @@ impl Course {
         self.marks.last().map_or(0, |mark| mark.0)
     }
 
+    /// Bytes per second from the start until the last of it was there.
+    pub fn average(&self) -> Option<f64> {
+        self.marks
+            .last()
+            .filter(|(_, seconds)| *seconds > 0.0)
+            .map(|(all, seconds)| *all as f64 / f64::from(*seconds))
+    }
+
     /// Bytes per second between the two marks where it was the fastest.
     pub fn fastest(&self) -> f64 {
         self.marks.windows(2).map(speed).fold(0.0, f64::max)
