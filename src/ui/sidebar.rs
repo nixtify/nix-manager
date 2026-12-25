@@ -69,7 +69,8 @@ impl Sidebar {
 
     /// A row of symbols, and the name of the page that is open.
     pub fn strip(app: &Rc<App>) -> Self {
-        let widget = line(4.0);
+        // With all pages and the longest name in it, there is no room to spare.
+        let widget = line(0.0);
         widget.add_css_class("strip");
         widget.set_widget_name("sidebar");
         let mut buttons: Vec<(Page, gtk::ToggleButton)> = Vec::new();
