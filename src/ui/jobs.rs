@@ -27,6 +27,7 @@ use crate::{
         changed::Changed,
         check::{Check, now},
         dots,
+        draft::Draft,
         explain::{ASK_FOR_HELP, Problem, guarded},
         generations,
         history::{self, End, History, Record, Subject, Task},
@@ -609,7 +610,12 @@ impl App {
             let exists = |number: &u32| data.generations.iter().any(|one| one.number == *number);
             self.choices.borrow_mut().marked.retain(exists);
         }
+        let is_other_place = data.place != self.data.borrow().place;
         self.data.replace(data);
+        if is_other_place && let Some(place) = &self.data.borrow().place {
+            self.choices.borrow_mut().draft = Draft::recall(place);
+        }
+        self.settle_draft();
         self.refresh();
     }
 
@@ -679,7 +685,6 @@ impl App {
             },
             // What is new for the programs depends on these lists, and so does the guess.
             move |result| {
-                app.slow.borrow_mut().index = None;
                 app.forget_guess();
                 if let Err(error) = result {
                     let title = Problem::of(&error).title;
@@ -795,7 +800,6 @@ impl App {
             programs: order.programs.clone(),
             despite: despite.clone(),
         };
-        let switches = order.switches.clone();
         self.start(
             Subject { title, task, sources },
             &prepare::STEPS,
@@ -804,8 +808,6 @@ impl App {
                 prepare::prepare(&order, &|question| despite.contains(&question.doubt), live, cancel)
             },
             move |app, prepared| {
-                // What somebody chose in the meantime still waits.
-                app.choices.borrow_mut().draft.retain(|key, value| switches.get(key) != Some(value));
                 let text = if prepared.is_same { "Nothing changes" } else { "The new system is ready" };
                 let mut data = app.data.borrow_mut();
                 (data.prepared, data.is_current) = (Some(prepared), true);

@@ -11,12 +11,11 @@ use super::{
         data::Data,
         mosaic::Rows,
         page::Page,
-        widgets::{Slot, column, label, line, px, separator},
+        widgets::{Slot, column, label, line, px, separator, whole_on_hover},
         words,
     },
     Need,
     module::{Headline, Module, data, ends, is_console},
-    whole_on_hover,
 };
 use crate::{engine::pull::Remote, paths};
 
@@ -106,7 +105,7 @@ fn story(known: &Data, has_commits: bool) -> Story {
 /// What waits for somebody comes first, and what is only good to know fills the rest.
 fn lines(known: &Data, has_last_commit: bool) -> Vec<(&'static str, String)> {
     let (mut waiting, mut calm) = (Vec::new(), Vec::new());
-    let pending = known.pending();
+    let pending = known.pending().count();
     if pending > 0 {
         waiting.push(("Switches", format!("{pending} not in use yet")));
     }

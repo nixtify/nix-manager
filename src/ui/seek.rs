@@ -1,6 +1,6 @@
 //! The search of a list: a line at the top of its pane, as flat as in a terminal.
 
-use gtk::{glib, prelude::*};
+use gtk::{gdk, glib, prelude::*};
 
 use super::{
     App,
@@ -35,6 +35,27 @@ impl Seek {
         });
         widget.append(&entry);
         Self { widget, entry }
+    }
+
+    /// Runs when somebody is done with typing: `open` for Enter, and `go` for the key that leads down into the list.
+    pub fn when_done(&self, open: impl Fn() + 'static, go: impl Fn() + 'static) {
+        self.entry.connect_activate(move |_| open());
+        let keys = gtk::EventControllerKey::new();
+        keys.connect_key_pressed(move |_, key, _, _| {
+            if matches!(key, gdk::Key::Down | gdk::Key::KP_Down) {
+                go();
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        self.entry.add_controller(keys);
+    }
+
+    /// Says something else about what there is to find.
+    pub fn name(&self, words: &str) {
+        if self.entry.placeholder_text().as_deref() != Some(words) {
+            self.entry.set_placeholder_text(Some(words));
+        }
     }
 
     /// Shows what was typed before. Nothing happens while somebody types just that.

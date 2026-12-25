@@ -14,15 +14,18 @@ use super::{
     live::Live,
     nixlog::{self, Reader},
     place::{self, Place},
-    prepare,
+    prepare, store,
 };
 use crate::util::{Cancel, Fingerprint};
 
 /// The recipe, and the parts of the package that come into the system.
 const QUESTION: &str = r#"package: [ package.drvPath (package.meta.outputsToInstall or [ "out" ]) ]"#;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Weight {
+    /// The version that these sources have. The index knows only the newest one.
+    pub version: String,
     /// Bytes that are not here yet, packed and unpacked.
     pub download: u64,
     pub unpacked: u64,
@@ -62,7 +65,7 @@ impl Answers {
 impl Weight {
     /// The last answer, if it still fits.
     pub fn recall(place: &Place, attribute: &str) -> Option<Self> {
-        Answers::recall(place).programs.get(attribute).map(|known| known.weight)
+        Answers::recall(place).programs.remove(attribute).map(|known| known.weight)
     }
 
     /// Asks Nix about a package of the index. The second time is quick, and sees what has arrived since. Only one of
@@ -77,12 +80,13 @@ impl Weight {
         let target = format!("{}^{}", known.recipe, known.outputs.join(","));
         let plan = prepare::dry_run(&target, &Live::default(), cancel, false)?;
         known.weight = Self {
+            version: store::split_name(&known.recipe).1.into(),
             download: plan.download,
             unpacked: plan.unpacked,
             fetches: plan.fetches.len(),
             builds: plan.builds.len(),
         };
-        let weight = known.weight;
+        let weight = known.weight.clone();
         let mut answers = Answers::recall(place);
         answers.programs.insert(attribute.into(), known);
         place::remember(&file(), &answers)?;

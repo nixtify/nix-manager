@@ -10,7 +10,7 @@ use gtk::{gdk, prelude::*};
 
 use super::{
     App, activity, bar::Bar, dots::DotsPage, filled::Filled, generations::Generations, overview::Overview,
-    performance::Performance, programs, settings::SettingsPage, spot, storage::Storage, system,
+    performance::Performance, programs::Programs, settings::SettingsPage, spot, storage::Storage, system,
     updates::Updates,
 };
 use crate::config::WindowMode;
@@ -112,11 +112,11 @@ impl Page {
         let fill = match self {
             Self::Overview => return Rc::new(Overview::new(app)),
             Self::Updates => return Rc::new(Updates::new(app)),
+            Self::Programs => return Programs::new(app),
             Self::Dots => return Rc::new(DotsPage::new(app)),
             Self::Performance => return Performance::new(app),
             Self::Generations => return Rc::new(Generations::new(app)),
             Self::Storage => return Rc::new(Storage::new(app)),
-            Self::Programs => programs::fill,
             Self::System => system::fill,
             Self::Settings => return Rc::new(SettingsPage::new(app)),
             Self::Activity => activity::fill,

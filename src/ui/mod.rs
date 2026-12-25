@@ -3,9 +3,11 @@
 mod activity;
 mod arrangement;
 mod bar;
+mod columns;
 mod data;
 mod diff;
 mod dots;
+mod draft;
 mod drawings;
 mod filled;
 #[cfg(debug_assertions)]
@@ -46,7 +48,7 @@ mod window;
 mod words;
 
 use std::{
-    cell::{Cell, OnceCell, RefCell},
+    cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
     process::ExitCode,
     rc::Rc,
@@ -63,8 +65,7 @@ use crate::{
     ID, NAME,
     config::{Emblem, Mistakes, Settings, Style, Ui, WindowMode},
     engine::{
-        explain::Problem, links::Removed, preview::Preview, status, status::Status, switches::Values,
-        usage::Part,
+        draft::Draft, explain::Problem, links::Removed, preview::Preview, status, status::Status, usage::Part,
     },
     theme::{self, Palette, Theme},
 };
@@ -123,10 +124,10 @@ struct Choices {
     marked: BTreeSet<u32>,
     /// The generation whose changes are shown, with these changes once they are known.
     opened: Option<u32>,
-    /// Switches that are not in the file yet.
-    draft: Values,
-    /// What is typed into the search for programs.
-    query: String,
+    /// Switches and programs that are not in the configuration yet.
+    draft: Draft,
+    /// What somebody looks at and looks for on the page Programs.
+    programs: programs::Choice,
     /// What somebody looks for in the lists of changes, by the title of the list.
     changes: BTreeMap<String, diff::Choice>,
     /// The source whose news are shown.
@@ -197,7 +198,6 @@ pub struct App {
     activity: RefCell<Option<activity::Parts>>,
     /// The new system that has already come in on its page.
     presented: Cell<i64>,
-    search: OnceCell<programs::Search>,
     /// What the computer does, for as long as somebody looks.
     performance: Rc<performance::Feed>,
     overview: overview::Known,
@@ -371,7 +371,6 @@ impl App {
             wanted: Cell::new(None),
             activity: RefCell::default(),
             presented: Cell::default(),
-            search: OnceCell::new(),
             performance: Rc::default(),
             overview: overview::Known::default(),
             page: Cell::new(Page::ALL[0]),
@@ -519,9 +518,14 @@ impl App {
         } else if before.ui != after.ui {
             self.look_changed(&before.ui, &after.ui);
         }
-        if (&before.configuration, &before.programs) != (&after.configuration, &after.programs) {
+        if before.configuration != after.configuration {
             self.preview.replace(None);
             self.load(false);
+        }
+        if before.programs != after.programs {
+            // Nobody knows yet what there is.
+            self.preview.replace(None);
+            self.check();
         }
         if before.updates.exact != after.updates.exact {
             if !after.updates.exact {

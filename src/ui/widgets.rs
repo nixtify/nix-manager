@@ -536,6 +536,17 @@ pub fn separator() -> gtk::Separator {
     gtk::Separator::new(Orientation::Horizontal)
 }
 
+/// Something in one row that is moved sideways where there is no room for all of it.
+pub fn strip(child: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
+    gtk::ScrolledWindow::builder()
+        .child(child)
+        .hscrollbar_policy(gtk::PolicyType::External)
+        .vscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_width(true)
+        .propagate_natural_height(true)
+        .build()
+}
+
 pub fn scrolled(child: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
     gtk::ScrolledWindow::builder()
         .child(child)
@@ -726,12 +737,6 @@ pub fn columns(parts: Vec<(usize, gtk::Widget)>) -> gtk::Box {
     whole
 }
 
-/// Text that a screen reader says and a pointer shows, for something that has no words of its own.
-pub fn describe(widget: &impl IsA<gtk::Widget>, text: &str) {
-    widget.set_tooltip_text(Some(text));
-    widget.upcast_ref::<gtk::Widget>().update_property(&[gtk::accessible::Property::Label(text)]);
-}
-
 /// Shows the whole text to a pointer where there was no room for it.
 pub fn whole_on_hover(label: &gtk::Label) {
     label.set_has_tooltip(true);
@@ -739,6 +744,12 @@ pub fn whole_on_hover(label: &gtk::Label) {
         tooltip.set_text(Some(&label.text()));
         label.layout().is_ellipsized()
     });
+}
+
+/// Text that a screen reader says and a pointer shows, for something that has no words of its own.
+pub fn describe(widget: &impl IsA<gtk::Widget>, text: &str) {
+    widget.set_tooltip_text(Some(text));
+    widget.upcast_ref::<gtk::Widget>().update_property(&[gtk::accessible::Property::Label(text)]);
 }
 
 /// Runs blocking work on another thread and continues here with its result. That always comes, also if the work has a bug.

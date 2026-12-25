@@ -3,7 +3,7 @@
 
 use std::{
     cmp::Ordering,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fmt::{self, Write},
     fs,
     io::{BufReader, Read},
@@ -20,7 +20,9 @@ use serde::{
 use serde_json::Value;
 
 use super::{
-    details, modules, place, run,
+    details,
+    listfile::plain_name,
+    modules, place, run,
     store::{Change, Changes, Kind, Packages},
 };
 use crate::util;
@@ -45,6 +47,37 @@ pub struct Entry<'a> {
 pub struct Index {
     pub revision: String,
     text: String,
+}
+
+/// One package of an index, for somebody who keeps it. It holds on to the whole list, which is there anyway.
+#[derive(Clone)]
+pub struct Found {
+    index: Arc<Index>,
+    /// Where its line starts.
+    start: usize,
+}
+
+impl Found {
+    fn new(index: &Arc<Index>, entry: &Entry) -> Self {
+        let start = entry.attribute.as_ptr() as usize - index.text.as_ptr() as usize;
+        Self { index: Arc::clone(index), start }
+    }
+
+    pub fn entry(&self) -> Entry<'_> {
+        let line = self.index.text[self.start..].lines().next();
+        line.and_then(entry).expect("it was read from this line before")
+    }
+
+    /// The revision of Nixpkgs that the list was made from.
+    pub fn revision(&self) -> &str {
+        &self.index.revision
+    }
+}
+
+impl PartialEq for Found {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.index, &other.index) && self.start == other.start
+    }
 }
 
 static LOADED: Mutex<Option<(String, Arc<Index>)>> = Mutex::new(None);
@@ -73,7 +106,7 @@ impl Index {
         Some(index)
     }
 
-    fn parse(text: String) -> Option<Self> {
+    pub fn parse(text: String) -> Option<Self> {
         let (format, revision) = text.lines().next()?.split_once('\t')?;
         let (is_known, revision) = (format == FORMAT, revision.to_string());
         is_known.then_some(Self { revision, text })
@@ -116,6 +149,28 @@ impl Index {
         self.text.lines().skip(1).filter_map(entry)
     }
 
+    /// How many packages there are.
+    pub fn count(&self) -> usize {
+        self.text.lines().skip(1).count()
+    }
+
+    /// The packages with these names, as they stand in a list of programs. All of them at once, because that takes as long
+    /// as looking for a single one.
+    pub fn pick(self: &Arc<Self>, names: &HashSet<String>) -> HashMap<String, Found> {
+        let named = |entry: Entry| {
+            // Only a few attributes have quotes.
+            let plain = entry.attribute.contains('"').then(|| plain_name(entry.attribute)).flatten();
+            let name = plain.as_deref().unwrap_or(entry.attribute);
+            names.get(name).map(|name| (name.clone(), Found::new(self, &entry)))
+        };
+        self.entries().filter_map(named).collect()
+    }
+
+    /// Packages for what somebody typed, best first.
+    pub fn find(self: &Arc<Self>, words: &str) -> Vec<Found> {
+        self.search(words).iter().map(|entry| Found::new(self, entry)).collect()
+    }
+
     /// The package with exactly this name.
     pub fn get(&self, attribute: &str) -> Option<Entry<'_>> {
         self.entries().find(|entry| entry.attribute == attribute)
@@ -126,8 +181,7 @@ impl Index {
         self.entries().any(|entry| entry.name == name && entry.version == version)
     }
 
-    /// Packages for what somebody typed, best first.
-    pub fn search(&self, words: &str, limit: usize) -> Vec<Entry<'_>> {
+    fn search(&self, words: &str) -> Vec<Entry<'_>> {
         let words: Vec<String> = words.split_whitespace().map(str::to_lowercase).collect();
         let Some(first) = words.first() else { return Vec::new() };
         let whole = words.join("-");
@@ -158,11 +212,10 @@ impl Index {
             };
             // Parts of other things, such as libraries of a language, are rarely what people look for.
             rank += attribute.matches('.').count() as u32 * 30 + (attribute.len() as u32 / 4).min(9);
-            rank += u32::from(entry.is_blocked) * 60;
+            rank += u32::from(entry.is_blocked) * 60 + u32::from(attribute.ends_with("-unwrapped")) * 60;
             found.push((rank, entry));
         }
         found.sort_by(|(left, a), (right, b)| left.cmp(right).then_with(|| a.attribute.cmp(b.attribute)));
-        found.truncate(limit);
         found.into_iter().map(|(_, entry)| entry).collect()
     }
 
@@ -411,6 +464,7 @@ mod tests {
             "linux": { "pname": "linux", "version": "6.18.68", "meta": {} },
             "linux_latest": { "pname": "linux", "version": "7.3.9", "meta": {} },
             "vscode": { "pname": "vscode", "version": "1.2", "meta": { "unfree": true, "homepage": ["https://b", "https://c"] } },
+            "emacsPackages.\"2048-game\"": { "pname": "2048-game", "version": "1", "meta": {} },
             "vimPlugins.firefox-nvim": { "pname": "firefox-nvim", "version": "1", "meta": { "description": "For the browser" } }
         } }"#;
         let mut tables = Tables::new("abc", HashMap::new());
@@ -421,13 +475,28 @@ mod tests {
     #[test]
     fn searching() {
         let index = index();
-        let names = |words| index.search(words, 9).iter().map(|entry| entry.attribute).collect::<Vec<_>>();
+        let names = |words| index.search(words).iter().map(|entry| entry.attribute).collect::<Vec<_>>();
         assert_eq!(names("Firefox"), ["firefox", "vimPlugins.firefox-nvim"]);
         assert_eq!(names("web browser"), ["firefox"]);
         assert!(names(" ").is_empty());
         let code = index.get("vscode").unwrap();
         assert_eq!((code.is_free, code.page), (false, "https://b"));
         assert_eq!(index.get("firefox").unwrap().description, "Web browser");
+    }
+
+    #[test]
+    fn packages_that_are_kept() {
+        let index = Arc::new(index());
+        let found = index.find("browser");
+        assert_eq!((found[0].entry().attribute, found[0].revision()), ("firefox", "abc"));
+        let names =
+            ["vscode", "vimPlugins.firefox-nvim", "emacsPackages.2048-game", "gone"].map(String::from);
+        let picked = index.pick(&HashSet::from(names));
+        assert_eq!(picked["vscode"].entry().version, "1.2");
+        assert_eq!(picked["emacsPackages.2048-game"].entry().attribute, "emacsPackages.\"2048-game\"");
+        assert!(picked.contains_key("vimPlugins.firefox-nvim") && !picked.contains_key("gone"));
+        assert!(picked["vscode"] == index.find("vscode")[0] && picked["vscode"] != found[0]);
+        assert_eq!(index.count(), 8);
     }
 
     #[test]
