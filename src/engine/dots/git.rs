@@ -30,8 +30,9 @@ use crate::{
 pub const LARGE: u64 = 1 << 20;
 const STAGE: [&str; 6] = ["update-index", "--add", "--remove", "--replace", "-z", "--stdin"];
 const FETCH: [&str; 4] = ["fetch", "--quiet", "--no-tags", "origin"];
-/// How a server says that it has something newer.
-const TOO_LATE: [&str; 3] = ["(fetch first)", "(non-fast-forward)", "(incorrect old value provided)"];
+/// How a server says that it has something newer. Older ones only say that a branch is at one commit "but expected" another.
+const TOO_LATE: [&str; 4] =
+    ["(fetch first)", "(non-fast-forward)", "(incorrect old value provided)", "but expected"];
 /// The first letter of every commit in a list. It is in no title that a person has written.
 const COMMIT: u8 = 0x1e;
 /// What Git leaves in its folder while something is half done.
