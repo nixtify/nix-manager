@@ -105,18 +105,20 @@ fn newest(folder: &Path, depth: usize) -> Vec<(PathBuf, Option<std::time::System
     found
 }
 
-/// Reads `REPO=` and `HOST=` as a shell would.
+/// The folder with the configuration, and the name of the computer in it.
 fn parse(text: &str) -> (Option<String>, Option<String>) {
-    let value = |key: &str| {
-        let line = text.lines().rev().find_map(|line| line.trim().strip_prefix(key)?.strip_prefix('='))?;
-        let line = line.trim();
-        let plain = match line.strip_prefix('\'').and_then(|line| line.strip_suffix('\'')) {
-            Some(quoted) => quoted.replace("'\\''", "'"),
-            None => line.trim_matches('"').to_string(),
-        };
-        (!plain.is_empty()).then_some(plain)
+    (value(text, "REPO"), value(text, "HOST"))
+}
+
+/// Reads `KEY=value` as a shell would. These files are generated, so nothing else is in them.
+pub fn value(text: &str, key: &str) -> Option<String> {
+    let line = text.lines().rev().find_map(|line| line.trim().strip_prefix(key)?.strip_prefix('='))?;
+    let line = line.trim();
+    let plain = match line.strip_prefix('\'').and_then(|line| line.strip_suffix('\'')) {
+        Some(quoted) => quoted.replace("'\\''", "'"),
+        None => line.trim_matches('"').to_string(),
     };
-    (value("REPO"), value("HOST"))
+    (!plain.is_empty()).then_some(plain)
 }
 
 /// The folder where the program keeps what it finds out again if it is lost.

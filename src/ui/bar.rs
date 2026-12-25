@@ -190,6 +190,7 @@ impl Dock {
     pub fn new(front: &impl IsA<gtk::Widget>) -> Self {
         let row = line(10.0);
         row.add_css_class("dock");
+        row.set_widget_name("bar");
         let (words, between, place) = (column(0.0), line(0.0), line(10.0));
         let (title, detail) = (label("", &["heading"]), label("", &["caption"]));
         words.set_hexpand(true);
