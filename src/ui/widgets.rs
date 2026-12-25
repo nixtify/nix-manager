@@ -261,6 +261,95 @@ pub fn titled(title: &str, aside: Option<&gtk::Widget>, card: &gtk::Box) -> gtk:
     section.upcast()
 }
 
+mod wrap {
+    use std::cell::Cell;
+
+    use gtk::{Orientation, glib, prelude::*, subclass::prelude::*};
+
+    /// Small things in a row that goes on in the next line. If there is room, all of them want to be in one.
+    #[derive(Default)]
+    pub struct Wrap {
+        pub(super) spacing: Cell<i32>,
+    }
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for Wrap {
+        const NAME: &'static str = "NixManagerWrap";
+        type Type = super::Wrap;
+        type ParentType = gtk::Widget;
+    }
+
+    impl ObjectImpl for Wrap {
+        fn dispose(&self) {
+            while let Some(child) = self.obj().first_child() {
+                child.unparent();
+            }
+        }
+    }
+
+    impl WidgetImpl for Wrap {
+        fn request_mode(&self) -> gtk::SizeRequestMode {
+            gtk::SizeRequestMode::HeightForWidth
+        }
+
+        fn measure(&self, orientation: Orientation, size: i32) -> (i32, i32, i32, i32) {
+            if orientation == Orientation::Vertical {
+                let tall = self.arrange(if size < 0 { i32::MAX } else { size }, |_, _| {});
+                return (tall, tall, -1, -1);
+            }
+            let widths: Vec<i32> = self.children().map(|child| child.measure(orientation, -1).1).collect();
+            let gaps = self.spacing.get() * (widths.len() as i32 - 1).max(0);
+            (widths.iter().copied().max().unwrap_or(0), widths.iter().sum::<i32>() + gaps, -1, -1)
+        }
+
+        fn size_allocate(&self, width: i32, _: i32, _: i32) {
+            self.arrange(width, |child, place| child.size_allocate(&place, -1));
+        }
+    }
+
+    impl Wrap {
+        fn children(&self) -> impl Iterator<Item = gtk::Widget> + use<> {
+            let children = std::iter::successors(self.obj().first_child(), WidgetExt::next_sibling);
+            children.filter(|child| child.is_visible())
+        }
+
+        /// Finds a place for each of them and says how tall all of it is.
+        fn arrange(&self, width: i32, put: impl Fn(&gtk::Widget, gtk::Allocation)) -> i32 {
+            let gap = self.spacing.get();
+            let (mut x, mut y, mut tall) = (0, 0, 0);
+            for child in self.children() {
+                let wide = child.measure(Orientation::Horizontal, -1).1;
+                let own = child.measure(Orientation::Vertical, wide).1;
+                if x > 0 && x + wide > width {
+                    (x, y, tall) = (0, y + tall + gap, 0);
+                }
+                put(&child, gtk::Allocation::new(x, y, wide, own));
+                x += wide + gap;
+                tall = tall.max(own);
+            }
+            y + tall
+        }
+    }
+}
+
+gtk::glib::wrapper! {
+    pub struct Wrap(ObjectSubclass<wrap::Wrap>)
+        @extends gtk::Widget,
+        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+}
+
+impl Wrap {
+    pub fn new(spacing: f32) -> Self {
+        let wrap: Self = gtk::glib::Object::new();
+        gtk::subclass::prelude::ObjectSubclassIsExt::imp(&wrap).spacing.set(px(spacing));
+        wrap
+    }
+
+    pub fn append(&self, widget: &impl IsA<gtk::Widget>) {
+        widget.set_parent(self);
+    }
+}
+
 pub mod frame {
     use gtk::{glib, graphene, prelude::*, subclass::prelude::*};
 
@@ -538,6 +627,27 @@ pub fn split(narrow: &impl IsA<gtk::Widget>, wide: &impl IsA<gtk::Widget>, width
     grid.attach(wide, share, 0, 11 - share, 1);
     both.append(&grid);
     both
+}
+
+/// A number and what it counts.
+pub struct Figure {
+    pub widget: gtk::Box,
+    number: gtk::Label,
+    name: gtk::Label,
+}
+
+impl Figure {
+    pub fn new() -> Self {
+        let (widget, number, name) = (column(0.0), label("", &["figure"]), label("", &["caption"]));
+        widget.append(&number);
+        widget.append(&name);
+        Self { widget, number, name }
+    }
+
+    pub fn show(&self, number: &str, name: &str) {
+        set_text(&self.number, number);
+        set_text(&self.name, name);
+    }
 }
 
 /// A part of a page that is written anew, but only when what it shows is different. For small parts that somebody

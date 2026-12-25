@@ -315,8 +315,8 @@ button.shortcut {{ background: {container}; border-color: transparent; }}
 verses {{ color: {on_surface}; }}
 
 .card button.open, button.open {{ background: transparent; border-color: transparent; padding: 0; font-weight: 400; outline-offset: {space_xs}; }}
-.card button.open:hover {{ background: transparent; color: {primary}; border-color: transparent; }}
-.card button.open:active {{ background: transparent; color: {primary}; }}
+.card button.open:hover, button.open:hover {{ background: transparent; color: {primary}; border-color: transparent; }}
+.card button.open:active, button.open:active {{ background: transparent; color: {primary}; }}
 .details {{ padding: {space_xs} 0 {space_s} {space_l}; }}
 
 .activity {{ color: {primary}; }}

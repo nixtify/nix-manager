@@ -10,7 +10,7 @@ use gtk::prelude::*;
 
 use super::{
     App, activity, bar::Bar, filled::Filled, generations, overview, programs, settings, spot, storage,
-    system, updates,
+    system, updates::Updates,
 };
 use crate::config::WindowMode;
 
@@ -85,8 +85,8 @@ impl Page {
 
     fn build(self, app: &Rc<App>) -> Rc<dyn Living> {
         let fill = match self {
+            Self::Updates => return Rc::new(Updates::new(app)),
             Self::Overview => overview::fill,
-            Self::Updates => updates::fill,
             Self::Generations => generations::fill,
             Self::Storage => storage::fill,
             Self::Programs => programs::fill,
