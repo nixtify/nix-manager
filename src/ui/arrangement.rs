@@ -77,6 +77,7 @@ impl Arrangement {
     }
 
     /// Takes other maps, and moves the panes to their new places. Which of them are tabs stays the same.
+    #[allow(dead_code, reason = "the page Performance is built right now")]
     pub fn rearrange(&self, plans: &'static [Plan]) {
         self.mosaic.rearrange(plans);
     }

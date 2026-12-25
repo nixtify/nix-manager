@@ -1,7 +1,10 @@
 //! What has changed in files, as one text with colors. It can be selected and copied, and goes on in the next line where
 //! it is too long.
 
-use std::{cell::RefCell, path::Path};
+use std::{
+    cell::RefCell,
+    path::{Path, PathBuf},
+};
 
 use gtk::{glib::translate::IntoGlib, pango, prelude::*};
 
@@ -134,8 +137,8 @@ fn write(sheets: &[Sheet], rest: usize) -> Text {
 
 /// A path without the folder that it is about.
 fn inside(path: &Path) -> String {
-    let inside: std::path::PathBuf = path.iter().skip(1).collect();
-    if inside.as_os_str().is_empty() { path } else { &*inside }.display().to_string()
+    let inside: PathBuf = path.iter().skip(1).collect();
+    if inside.as_os_str().is_empty() { path } else { &inside }.display().to_string()
 }
 
 /// What happened with a file, where, when and how much of it.

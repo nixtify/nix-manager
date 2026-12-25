@@ -67,7 +67,7 @@ window.tool.plain {{ background: {surface}; }}
 .sidebar {{ background: {low}; border-right: 1px solid {outline}; padding: {space_m}; }}
 .overlay .sidebar {{ border-radius: {r_panel_inner} 0 0 {r_panel_inner}; }}
 .page {{ padding: {space_l}; }}
-.dock {{ background: {low}; border-top: 1px solid {outline}; padding: {space_m} {space_l}; min-height: {control_l}; }}
+.dock {{ background: {low}; border-top: 1px solid {outline}; padding: {space_m} {space_l}; min-height: {dock}; }}
 .dock button {{ min-height: {control_l}; padding: 0 {space_l}; }}
 .dock button.primary {{ min-width: {best}; }}
 .dock button.tight {{ padding: 0 {space_m}; }}
@@ -137,6 +137,7 @@ shelf.choosing > .chosen {{ background: {container}; box-shadow: inset {edge} 0 
 .source.still {{ color: {variant}; }}
 .group {{ padding: {space_l} 0 {space_s} 0; }}
 .takes {{ min-height: {held}; margin-top: {space_m}; border-top: 1px solid {outline}; padding: {space_s} 0; }}
+.takes.blank {{ border-color: transparent; }}
 .chevron {{ transition: transform {speed}; }}
 .chevron.down {{ transform: rotate(90deg); }}
 @keyframes turn {{ to {{ transform: rotate(1turn); }} }}
@@ -399,6 +400,8 @@ scrolledwindow undershoot, scrolledwindow overshoot {{ background: none; }}
         fade = px(56.0),
         control = px(34.0),
         control_l = px(42.0),
+        // With the borders of its buttons, so that the bar is as tall without any.
+        dock = format!("{}px", (42.0 * scale).round() + 2.0),
         row = px(ROW),
         r_sm = radius(3.0),
         r_md = radius(6.0),

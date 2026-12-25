@@ -261,6 +261,15 @@ impl App {
         Page::ALL.into_iter().filter(move |page| has_dots || *page != Page::Dots)
     }
 
+    /// The keys that lead to a page.
+    pub(super) fn keys_to(&self, page: Page) -> Option<String> {
+        match page {
+            Page::Activity => None,
+            Page::Settings => Some("Ctrl+,".into()),
+            page => self.pages_here().position(|other| other == page).map(|at| format!("Ctrl+{}", at + 1)),
+        }
+    }
+
     /// Shows a page.
     pub(super) fn go(self: &Rc<Self>, page: Page) {
         let page = self.pages_here().find(|one| *one == page).unwrap_or(Page::Overview);
