@@ -15,16 +15,19 @@ pub enum Width {
     UpTo(f32),
 }
 
+/// How wide a column is from which width of the row on.
+type Steps = &'static [(f32, Width)];
+
 mod imp {
     use std::cell::{Cell, RefCell};
 
     use gtk::{Orientation, glib, prelude::*, subclass::prelude::*};
 
-    use super::{Width, fitting, share};
+    use super::{Steps, fitting, share};
 
     #[derive(Default)]
     pub struct Columns {
-        pub(super) columns: RefCell<Vec<(&'static [(f32, Width)], gtk::Widget)>>,
+        pub(super) columns: RefCell<Vec<(Steps, gtk::Widget)>>,
         pub(super) spacing: Cell<i32>,
     }
 
@@ -87,7 +90,7 @@ impl Columns {
     }
 
     /// `steps` says how wide the column is from which width of the row on. Below the first one it is not there.
-    pub fn add(&self, widget: &impl IsA<gtk::Widget>, steps: &'static [(f32, Width)]) {
+    pub fn add(&self, widget: &impl IsA<gtk::Widget>, steps: Steps) {
         widget.set_parent(self);
         self.imp().columns.borrow_mut().push((steps, widget.clone().upcast()));
     }

@@ -75,6 +75,13 @@ impl Chips {
             button.set_active(name == chosen);
         }
     }
+
+    fn focus(&self) {
+        let button = self.buttons.borrow().iter().find(|(_, button)| button.is_active()).cloned();
+        if let Some((_, button)) = button {
+            button.grab_focus();
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -189,9 +196,9 @@ impl Foot {
             for (at, button) in buttons.iter().enumerate() {
                 let own = own.clone();
                 button.widget.connect_clicked(move |_| {
-                    let act =
-                        own.upgrade().and_then(|own| Some((*own.buttons[at].act.borrow(), own.clone())));
-                    if let Some((Some(act), own)) = act {
+                    let Some(own) = own.upgrade() else { return };
+                    let act = *own.buttons[at].act.borrow();
+                    if let Some(act) = act {
                         own.run(act);
                     }
                 });
@@ -274,8 +281,12 @@ impl Foot {
         }
     }
 
-    /// Puts the keyboard on what can be done.
+    /// Puts the keyboard on what can be done. For something in a list that is its state, and not the button that removes
+    /// it.
     pub fn focus(&self) {
+        if self.states.widget.is_visible() {
+            return self.states.focus();
+        }
         let button = self.buttons.iter().find(|button| button.widget.is_visible());
         if let Some(button) = button {
             button.widget.grab_focus();

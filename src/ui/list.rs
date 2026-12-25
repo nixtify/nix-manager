@@ -86,6 +86,11 @@ impl<R: Row> List<R> {
         self.widget.seek();
     }
 
+    /// Opens the chosen row as with Enter, if it is in the list.
+    pub fn open(&self) -> bool {
+        self.widget.open()
+    }
+
     /// Takes the keyboard, and chooses the first row if none of them is chosen.
     pub fn enter(&self) {
         self.widget.grab_focus();

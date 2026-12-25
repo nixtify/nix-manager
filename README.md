@@ -10,7 +10,8 @@
 - **Generations**: a timeline with the differences between systems. Switch to an older one or remove those that you do not
   need.
 - **Storage**: what uses the space in the Nix store, and cleaning it up.
-- **Programs**: search Nixpkgs, and install, update or remove programs for your user.
+- **Programs**: search Nixpkgs, and see what a program is, how much comes with it and why it is there. Add it to your
+  configuration, switch it off or take it out, and build all of that at once. Or install it only for your user.
 - **System**: the switches of configurations that work with `nxctl`.
 
 An update is built first. Then you see every change and decide whether to switch now, after a restart or not at all.
@@ -89,6 +90,8 @@ obsidian = true
 If a package is in several lists, the last one counts. So one list can be for all computers, and a second one for one of
 them. A package that is unknown, broken, unsafe or not allowed is left out with a warning, and the rest of the system is
 built as always.
+
+The page Programs changes these lists. Without a list it makes the first one, and shows the line that you have to paste.
 
 ## Use
 
@@ -175,6 +178,7 @@ noctalia msg plugins enable nixtify/nix-manager
 - **Your generations**, when you switch, go back or remove some.
 - **Your own profile**, when you install, update or remove a program.
 - **The switches of `features.nix`**, only if your configuration works with `nxctl` and only those that you change.
+- **Your lists of programs**, one line for each change. A new list is made known to Git with `git add`.
 
 It never writes anything else into your configuration, and never commits or pushes. New commits of the configuration are
 shown, and fetched only when you ask.

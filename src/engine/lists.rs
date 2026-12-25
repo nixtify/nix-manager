@@ -34,6 +34,9 @@ const FIRST_LINES: &str = "\
 const LONGEST: u64 = 1 << 20;
 const NO_SWITCH: &str = "is neither true nor false";
 
+/// More news of one kind are only counted.
+const NEWS: usize = 3;
+
 /// What to do about a program that the system goes without. The reasons come from `nix/packages.nix`.
 pub fn way_on(reason: &str) -> &'static str {
     let says = |words: &[&str]| words.iter().any(|word| reason.contains(word));
@@ -49,8 +52,6 @@ pub fn way_on(reason: &str) -> &'static str {
         () => "Switch it off for now. An update can bring it back.",
     }
 }
-/// More news of one kind are only counted.
-const NEWS: usize = 3;
 
 /// Where programs can be written down on this computer.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -557,5 +558,17 @@ mod tests {
         let names = ["a", "b", "c", "d", "e"].map(|name| (name.to_string(), broken()));
         let new = known(&serde_json::Value::Object(names.into_iter().collect()));
         assert_eq!(news(&Known::default(), &new).last().unwrap(), "2 more programs were left out");
+    }
+
+    #[test]
+    fn there_is_a_way_on_for_every_reason() {
+        let known = include_str!("../../nix/packages.nix").lines().map(str::trim);
+        let reasons: Vec<&str> = known
+            .filter_map(|line| line.strip_prefix('"')?.trim_end_matches(';').strip_suffix('"'))
+            .collect();
+        let last = way_on("does not work in this version of Nixpkgs");
+        let without: Vec<_> = reasons.iter().filter(|reason| way_on(reason) == last).collect();
+        assert_eq!(without, [&"is marked as broken", &"does not work in this version of Nixpkgs"]);
+        assert!(reasons.contains(&NO_SWITCH) && reasons.len() > 8, "{reasons:?}");
     }
 }

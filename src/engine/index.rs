@@ -106,7 +106,7 @@ impl Index {
         Some(index)
     }
 
-    fn parse(text: String) -> Option<Self> {
+    pub fn parse(text: String) -> Option<Self> {
         let (format, revision) = text.lines().next()?.split_once('\t')?;
         let (is_known, revision) = (format == FORMAT, revision.to_string());
         is_known.then_some(Self { revision, text })

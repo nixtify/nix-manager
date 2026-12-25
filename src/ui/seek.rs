@@ -1,7 +1,5 @@
 //! The search of a list: a line at the top of its pane, as flat as in a terminal.
 
-use std::rc::Rc;
-
 use gtk::{gdk, glib, prelude::*};
 
 use super::{
@@ -39,11 +37,9 @@ impl Seek {
         Self { widget, entry }
     }
 
-    /// Runs when somebody is done with typing and wants to go on with what was found.
-    pub fn when_done(&self, go: impl Fn() + 'static) {
-        let go = Rc::new(go);
-        let entered = Rc::clone(&go);
-        self.entry.connect_activate(move |_| entered());
+    /// Runs when somebody is done with typing: `open` for Enter, and `go` for the key that leads down into the list.
+    pub fn when_done(&self, open: impl Fn() + 'static, go: impl Fn() + 'static) {
+        self.entry.connect_activate(move |_| open());
         let keys = gtk::EventControllerKey::new();
         keys.connect_key_pressed(move |_, key, _, _| {
             if matches!(key, gdk::Key::Down | gdk::Key::KP_Down) {

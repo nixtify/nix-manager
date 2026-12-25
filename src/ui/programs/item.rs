@@ -275,3 +275,153 @@ pub fn group(items: &mut [Item]) {
         last = Some(item.place.clone());
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::engine::{draft::Wish, index::Index, lists::Line, store::Package};
+
+    fn line(category: &str, is_on: bool) -> Line {
+        Line { list: "packages.toml".into(), category: category.into(), is_on }
+    }
+
+    fn lists() -> Lists {
+        let program = |name: &str, category: &str, is_on: bool, state: State| {
+            let line = line(category, is_on);
+            Program { name: name.into(), line, others: Vec::new(), state }
+        };
+        let mut lists = Lists::default();
+        lists.programs = vec![
+            program("mpv", "Media", true, State::Built),
+            program("vlc", "Media", false, State::Built),
+            program("fd", "Tools", true, State::NotBuilt),
+            program("gone", "Tools", true, State::LeftOut("is not in Nixpkgs".into())),
+        ];
+        lists.leaving = vec!["gimp".into()];
+        lists
+    }
+
+    fn entry(name: &str, attribute: &str, origin: Origin) -> Entry {
+        let (name, attribute) = (name.to_string(), attribute.to_string());
+        Entry {
+            name,
+            attribute,
+            version: "1.0".into(),
+            origin,
+            source: "a source".into(),
+            ..Entry::default()
+        }
+    }
+
+    /// Mpv, a program of the same name from somewhere else, and one from a source that never changes.
+    fn mine() -> Vec<Entry> {
+        let source = || Origin::Git { url: "https://example.org/a".into(), branch: None };
+        vec![
+            entry("mpv", "legacyPackages.x86_64-linux.mpv", source()),
+            entry("fd", "packages.x86_64-linux.fd", source()),
+            entry("hello", "legacyPackages.x86_64-linux.hello", Origin::Fixed),
+        ]
+    }
+
+    fn index() -> Arc<Index> {
+        let row = |name: &str| format!("{name}\t{name}\t2.0\t\t\tAbout {name} app\n");
+        let names = ["fd", "gimp", "hello", "jq", "mpv", "ripgrep"].map(row).concat();
+        let text = format!("nix-manager packages 1\tabc\n{names}");
+        Arc::new(Index::parse(text).unwrap())
+    }
+
+    /// Everything that a row says, in short.
+    fn rows(items: &[Item]) -> Vec<String> {
+        let row = |item: &Item| {
+            let place = if item.is_first { item.place.as_str() } else { "" };
+            let sign = match &item.sign {
+                Sign::None => String::new(),
+                sign => format!(" {sign:?}"),
+            };
+            format!("{place}|{:?} {} {}{sign}", item.switch, item.name, item.version)
+        };
+        items.iter().map(row).collect()
+    }
+
+    #[test]
+    fn what_somebody_has() {
+        let (lists, mine, known) = (lists(), mine(), HashMap::new());
+        let news = BTreeMap::from([("mpv".to_string(), Some("2.0".to_string()))]);
+        let mut wanted = Wanted::default();
+        let wish = |line: Option<Line>| Wish { line, allow: None };
+        wanted.programs.insert("krita".into(), wish(Some(line("Art", true))));
+        wanted.programs.insert("vlc".into(), wish(None));
+        let mut package = Package::default();
+        package.versions.insert("0.9".into());
+        let installed = Packages(BTreeMap::from([("mpv".to_string(), package)]), BTreeSet::new());
+        let known_mpv = index().find("mpv").remove(0);
+        let sources = |known| Sources {
+            lists: Some(&lists),
+            wanted: &wanted,
+            mine: &mine,
+            news: &news,
+            known,
+            installed: Some(&installed),
+        };
+        let wanted_rows = [
+            "Art|On krita  NotBuilt",
+            "Media|On mpv ",
+            "|Off vlc  Leaves",
+            "Tools|On fd  NotBuilt",
+            "|On gone  LeftOut(\"is not in Nixpkgs\")",
+            "Taken out|None gimp  Leaves",
+            "Yours|None mpv 1.0 News(Some(\"2.0\"))",
+            "|None fd 1.0",
+            "|None hello 1.0 Locked",
+        ];
+        let items = sources(&known).chosen();
+        assert_eq!(rows(&items), wanted_rows);
+        let count = |filter: Filter| items.iter().filter(|item| filter.takes(item)).count();
+        assert_eq!(Filter::ALL.map(count), [9, 3, 1, 1]);
+        // What the system has says more than the newest version.
+        let known = HashMap::from([("mpv".to_string(), known_mpv)]);
+        let items = sources(&known).chosen();
+        assert_eq!(
+            (rows(&items)[1].as_str(), items[1].about.as_str()),
+            ("Media|On mpv 0.9", "About mpv app")
+        );
+    }
+
+    #[test]
+    fn what_a_search_finds() {
+        let (lists, mine) = (lists(), mine());
+        let installed = Packages(BTreeMap::new(), BTreeSet::from(["ripgrep".to_string()]));
+        let sources = Sources {
+            lists: Some(&lists),
+            wanted: &Wanted::default(),
+            mine: &mine,
+            news: &BTreeMap::new(),
+            known: &HashMap::new(),
+            installed: Some(&installed),
+        };
+        let found = index().find("app");
+        assert_eq!(
+            rows(&sources.found(&found, 500)),
+            [
+                "Tools|On fd 2.0 NotBuilt",
+                "Media|On mpv 2.0",
+                "Yours|None hello 1.0 Locked",
+                "In your system|None ripgrep 2.0",
+                "In Nixpkgs|None jq 2.0",
+                "|None gimp 2.0",
+            ]
+        );
+        assert_eq!(sources.found(&found, 2).len(), 2);
+    }
+
+    #[test]
+    fn how_a_list_calls_it() {
+        let mine = mine();
+        let name = |key: Key| package(&key, &mine);
+        assert_eq!(name(Key::Package("jq".into())).as_deref(), Some("jq"));
+        assert_eq!(name(Key::Mine("mpv".into())).as_deref(), Some("mpv"));
+        assert_eq!((name(Key::Mine("fd".into())), name(Key::Mine("nobody".into()))), (None, None));
+    }
+}

@@ -27,7 +27,7 @@ pub enum Standing {
     /// The next build takes it out of this line.
     Leaving(Line),
     /// In the profile of this user, with the news about it and what its source has said.
-    Mine { entry: Entry, news: Option<Option<String>>, source: check::State },
+    Mine { entry: Box<Entry>, news: Option<Option<String>>, source: check::State },
     /// Nobody has chosen it.
     Free,
 }
@@ -61,7 +61,7 @@ impl Subject {
                 let entry = data.programs.iter().find(|entry| entry.name == *name);
                 let mine = |entry: &Entry| Standing::Mine {
                     source: data.check.state(&entry.origin, &entry.revision),
-                    entry: entry.clone(),
+                    entry: Box::new(entry.clone()),
                     news: data.program_news.get(name).cloned(),
                 };
                 (name.clone(), entry.map_or(Standing::Free, mine))

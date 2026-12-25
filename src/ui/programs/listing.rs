@@ -47,12 +47,19 @@ pub struct Listing {
     seek: Seek,
     /// Somebody has typed something, and what was found for that is not chosen yet.
     is_typed: Rc<Cell<bool>>,
+    /// The first hit, until it is chosen.
+    first: Rc<RefCell<Option<Key>>>,
     chips: gtk::Box,
     filters: [(Filter, gtk::ToggleButton); 4],
     count: gtk::Label,
     /// What the list was made for last.
     shown: RefCell<(String, Filter)>,
     reason: RefCell<Option<Reason>>,
+}
+
+/// Shows this program beside the list.
+fn take(app: &Rc<App>, key: Key) {
+    choose(app, |choice| (choice.chosen, choice.shows_start) = (Some(key), false));
 }
 
 impl Listing {
@@ -74,10 +81,13 @@ impl Listing {
         pane.set_aside(&aside);
         let is_typed = Rc::new(Cell::new(false));
         let (typing, typed) = (Rc::clone(app), Rc::clone(&is_typed));
+        let first: Rc<RefCell<Option<Key>>> = Rc::default();
+        let other = Rc::clone(&first);
         let seek = Seek::new("Search all packages", move |text| {
             // The window writes here as well, when it shows what was looked for before.
             if typing.choices.borrow().programs.sought != text {
                 typed.set(true);
+                other.take();
                 choose(&typing, |choice| choice.sought = text.into());
             }
         });
@@ -85,14 +95,24 @@ impl Listing {
         let turning = Rc::clone(foot);
         let turn: Turn = Rc::new(move |key| turning.turn(key));
         let list = Rc::new(List::new(0.0, 1, move || Line::new(&turn)));
+        let (opening, app_of, soon) = (Rc::clone(&list), Rc::clone(app), Rc::clone(&first));
+        let open = move || {
+            // Whoever presses Enter does not wait until it is chosen.
+            if let Some(key) = soon.take() {
+                take(&app_of, key);
+            }
+            if !opening.open() {
+                opening.enter();
+            }
+        };
         let going = Rc::clone(&list);
-        seek.when_done(move || going.enter());
+        seek.when_done(open, move || going.enter());
         pane.set_content(&list.widget);
         let choosing = Rc::clone(app);
         list.when_chosen(move |item| {
             // What is not in the list any more stays chosen, because a search hides it only for a moment.
             if let Some(key) = item.map(|item| item.key.clone()) {
-                choose(&choosing, |choice| (choice.chosen, choice.shows_start) = (Some(key), false));
+                take(&choosing, key);
             }
         });
         Self {
@@ -102,6 +122,7 @@ impl Listing {
             known: Rc::clone(known),
             seek,
             is_typed,
+            first,
             chips,
             filters,
             count,
@@ -204,13 +225,15 @@ impl Listing {
     /// Chooses the best of what was found, if nobody types or clicks for a moment.
     fn choose_soon(&self, sought: String, first: Option<Key>) {
         let (app, before) = (Rc::clone(&self.app), self.app.choices.borrow().programs.chosen.clone());
+        self.first.replace(first.filter(|first| before.as_ref() != Some(first)));
+        let soon = Rc::clone(&self.first);
         glib::timeout_add_local_once(PAUSE, move || {
             let is_same = {
                 let choice = &app.choices.borrow().programs;
                 choice.sought == sought && choice.chosen == before
             };
-            if is_same && first.is_some() && first != before {
-                choose(&app, |choice| (choice.chosen, choice.shows_start) = (first, false));
+            if is_same && let Some(first) = soon.take() {
+                take(&app, first);
             }
         });
     }
