@@ -15,7 +15,7 @@ impl App {
             let number = key.to_unicode().and_then(|key| key.to_digit(10)).map(|number| number as usize);
             match key {
                 gdk::Key::Escape => {
-                    if !app.close_sheet() {
+                    if !app.close_sheet() && !app.stop_seeking() {
                         app.close();
                     }
                 }
@@ -24,7 +24,13 @@ impl App {
                 _ if app.has_sheet() => return glib::Propagation::Proceed,
                 gdk::Key::comma if control => app.go(Page::Settings),
                 gdk::Key::r if control => app.check(),
-                gdk::Key::f if control => app.search_programs(),
+                gdk::Key::f if control => {
+                    if !app.seek() {
+                        app.search_programs();
+                    }
+                }
+                // A field with the focus has already taken it.
+                gdk::Key::slash if app.seek() => {}
                 gdk::Key::b if control => app.build_again(),
                 gdk::Key::o if control => app.open_configuration(),
                 _ if control => {
