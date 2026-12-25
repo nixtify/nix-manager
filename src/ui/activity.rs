@@ -11,12 +11,13 @@ use super::{
     stage::Stage,
     system,
     widgets::{
-        Section, badge, button, card, clear, column, copy_text, describe, dock, empty, icon, label, line,
-        paragraph, px, scrolled, split, text_button, titled,
+        Section, badge, button, card, clear, column, describe, dock, empty, icon, label, line, paragraph, px,
+        scrolled, split, text_button, titled,
     },
     words,
 };
 use crate::engine::{
+    history::Task,
     live::{ItemKind, ItemState, State, Step, StepState},
     nixlog::duration,
     prepare::Prepared,
@@ -168,7 +169,7 @@ pub fn update(app: &Rc<App>) {
 }
 
 fn dismiss(app: &Rc<App>, page: Page) {
-    app.finished.replace(None);
+    app.put_away();
     app.hush();
     app.go(page);
 }
@@ -193,7 +194,7 @@ pub fn notice(symbol: &str, title: &str, text: &str, is_bad: bool) -> gtk::Box {
 
 /// The song stops at the line where it broke, and that line says why.
 fn failed(app: &Rc<App>, content: &gtk::Box, finished: &Finished) {
-    let Finished { title, problem, live, from } = finished;
+    let Finished { title, task, problem, live, from, .. } = finished;
     let stage = Stage::new(live, false);
     let (at, name, has_items) = {
         let mut state = live.lock();
@@ -202,7 +203,11 @@ fn failed(app: &Rc<App>, content: &gtk::Box, finished: &Finished) {
             step.state = StepState::Failed;
         }
         stage.show(&state);
-        (failed, state.steps.get(failed).map(|step| step.name.clone()).unwrap_or_default(), !state.items.is_empty())
+        (
+            failed,
+            state.steps.get(failed).map(|step| step.name.clone()).unwrap_or_default(),
+            !state.items.is_empty(),
+        )
     };
     if !has_items {
         stage.without_picture();
@@ -231,17 +236,16 @@ fn failed(app: &Rc<App>, content: &gtk::Box, finished: &Finished) {
     let bar = dock(title, &where_it_broke);
     let (closing, page) = (Rc::clone(app), *from);
     bar.append(&text_button("Close", &["ghost"], move || dismiss(&closing, page)));
-    let whole = [title, &problem.title, &problem.advice, "", &problem.excerpt].join("\n");
+    let can_try = *task != Task::Unknown;
     let copying = Rc::clone(app);
-    let again = app.again.borrow().clone();
-    let classes: &[&str] = if again.is_some() { &[] } else { &["primary"] };
-    bar.append(&button("copy", "Copy", classes, move || {
-        copy_text(&whole);
-        copying.tell("Copied", false);
-    }));
-    if let Some(again) = again {
-        let trying = Rc::clone(app);
-        bar.append(&button("refresh", "Try again", &["primary"], move || again(&trying)));
+    let classes: &[&str] = if can_try { &[] } else { &["primary"] };
+    bar.append(&button("copy", "Copy", classes, move || copying.copy_report()));
+    if can_try {
+        let (trying, task) = (Rc::clone(app), task.clone());
+        let again = button("refresh", "Try again", &["primary"], move || trying.again(task.clone()));
+        // A moment after the start, the program does not know yet what there is to try.
+        again.set_sensitive(app.data.borrow().is_loaded);
+        bar.append(&again);
     }
     app.dock(&bar);
 }
