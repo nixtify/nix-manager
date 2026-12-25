@@ -59,6 +59,34 @@ nix run github:nixtify/nix-manager
 
 </details>
 
+## Programs in lists
+
+The module for NixOS can take the programs of a system from TOML files. This works without
+`programs.nix-manager.enable` too:
+
+```nix
+programs.nix-manager.packageLists = [ ./packages.toml ];
+```
+
+Each table is a category, and each line in it a package that is on or off:
+
+```toml
+[Media]
+mpv = true
+"kdePackages.kdenlive" = false
+
+[Work]
+obsidian = true
+
+# Not free, so they need a permission. The names are without versions.
+[allow-unfree]
+obsidian = true
+```
+
+If a package is in several lists, the last one counts. So one list can be for all computers, and a second one for one of
+them. A package that is unknown, broken, unsafe or not allowed is left out with a warning, and the rest of the system is
+built as always.
+
 ## Use
 
 ```bash

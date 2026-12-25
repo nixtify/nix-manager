@@ -38,6 +38,7 @@
               }
             ];
           }).config.system.path;
+        lists = import ./nix/lists-test { inherit self pkgs; };
       });
 
       # Needs a computer that can run virtual machines, so it is not part of the checks.
