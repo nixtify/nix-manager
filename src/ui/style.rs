@@ -350,7 +350,11 @@ button.shortcut {{ background: {container}; border-color: transparent; }}
 .questions button:not(:checked):not(:hover) {{ background: transparent; color: {variant}; }}
 /* Only the bar has a bright button. */
 .questions button:checked {{ background: {highest}; border-color: {outline}; color: {on_surface}; }}
-.paper, .paper text {{ background: transparent; }}
+.paper {{ background: transparent; }}
+/* Nobody sees these two. But letters are only drawn again where they were, and a part of their soft edge would stay. When
+the background is another one, everything is drawn. */
+.paper text {{ background: {veil}; }}
+.paper.other text {{ background: {other_veil}; }}
 verses {{ color: {on_surface}; }}
 
 .card button.open, button.open {{ background: transparent; border-color: transparent; padding: 0; font-weight: 400; outline-offset: {space_xs}; }}
@@ -387,6 +391,8 @@ scrolledwindow undershoot, scrolledwindow overshoot {{ background: none; }}
         frame = p.outline.mix(p.on_surface_variant, 0.25),
         error_tint = p.error.alpha(TINTS.1),
         good_tint = p.tertiary.alpha(TINTS.0),
+        veil = p.surface.alpha(0.02),
+        other_veil = p.surface.alpha(0.03),
         body = px(BODY),
         mini = px(11.0),
         caption = px(13.0),

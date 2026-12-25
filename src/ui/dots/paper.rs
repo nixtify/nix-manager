@@ -9,7 +9,11 @@ use std::{
 use gtk::{glib::translate::IntoGlib, pango, prelude::*};
 
 use super::{
-    super::{look, style, widgets::px, words},
+    super::{
+        look, style,
+        widgets::{px, set_class},
+        words,
+    },
     footer::source,
     look::{Sheet, Way},
 };
@@ -115,6 +119,7 @@ impl Paper {
             buffer.insert_with_tags_by_name(&mut end, words, &[ink.tag()]);
         }
         self.shows.replace(text);
+        set_class(&self.view, "other", !self.view.has_css_class("other"));
     }
 }
 
