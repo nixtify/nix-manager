@@ -76,12 +76,8 @@ impl Stage {
         let body = |(at, title): (usize, &&str)| Body::new(title, verses.body(at));
         let bodies = titles.iter().enumerate().map(body).collect();
         let build = titles.iter().position(|title| *title == prepare::BUILD);
-        let title = match () {
-            () if titles.contains(&prepare::BUILD) => "New system",
-            () if titles.contains(&prepare::SWITCH) => "System",
-            () => "Store",
-        };
-        let (picture, logo) = (Pane::new(title), Logo::new());
+        let picture_of = picture_of(&titles);
+        let (picture, logo) = (Pane::new(picture_of.unwrap_or_default()), Logo::new());
         logo.set_vexpand(true);
         logo.add_css_class("content");
         picture.add_row(&logo);
@@ -94,7 +90,7 @@ impl Stage {
             network: network_pane,
             build,
         };
-        Self {
+        let stage = Self {
             frame: Frame::new(parts),
             verses,
             bodies,
@@ -106,7 +102,11 @@ impl Stage {
             beat: Beat::default(),
             step: Cell::default(),
             is_closed: Cell::default(),
+        };
+        if picture_of.is_none() {
+            stage.without_side();
         }
+        stage
     }
 
     pub fn is_for(&self, live: &Live) -> bool {
@@ -203,6 +203,18 @@ impl Stage {
             self.logo.show(&state.items);
         }
         self.logo.set_mode(mode);
+    }
+}
+
+/// What the logo stands for in a job with these steps. A job that has nothing to do with packages has no logo.
+fn picture_of(steps: &[&str]) -> Option<&'static str> {
+    let has = |step: &str| steps.contains(&step);
+    match () {
+        () if has(prepare::COMPARE) => Some("New system"),
+        () if has(prepare::BUILD) => Some("Your programs"),
+        () if has(prepare::SWITCH) => Some("System"),
+        () if has(storage::DELETE) || has(storage::LINK) || has(storage::REMOVE) => Some("Store"),
+        () => None,
     }
 }
 
@@ -441,6 +453,18 @@ impl Frame {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn the_logo_says_what_it_stands_for() {
+        let of = |steps: &[(&'static str, &str)]| {
+            picture_of(&steps.iter().map(|(name, _)| *name).collect::<Vec<_>>())
+        };
+        assert_eq!(of(&crate::engine::profiles::STEPS), Some("Your programs"));
+        assert_eq!(of(&prepare::SWITCH_STEPS), Some("System"));
+        assert_eq!(of(&storage::CLEAN_STEPS), Some("Store"));
+        assert_eq!(of(&storage::REMOVE_STEPS), Some("Store"));
+        assert_eq!(of(&[("Get", "download")]), None);
+    }
 
     #[test]
     fn every_step_says_its_time_in_the_same_way() {

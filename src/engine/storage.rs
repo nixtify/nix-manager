@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 
 use super::{
     changed::Changed,
@@ -127,7 +127,6 @@ fn freed_bytes(text: &str) -> Option<u64> {
 /// Replaces files with the same content by links to one of them.
 pub fn optimise(live: &Live, cancel: &Cancel) -> Result<u64> {
     live.step(LINK, "Looking for files that are there twice");
-    let before = disk().context("Cannot read the size of the disk")?;
     let mut command = run::nix(&["store", "optimise", "--verbose", "--log-format", "internal-json"]);
     run::clean(&mut command);
     let mut reader = Reader::new(live).without_tiles();
@@ -154,7 +153,8 @@ pub fn optimise(live: &Live, cancel: &Cancel) -> Result<u64> {
     if !outcome.is_ok() {
         return Err(reader.explain(&outcome, PathBuf::new()).into());
     }
-    Ok(disk().map_or(0, |now| now.left.saturating_sub(before.left)))
+    // What the page has counted. The disk also knows what everybody else has written in the meantime.
+    Ok(live.lock().received)
 }
 
 fn optimised(line: &str) -> Option<(u64, u64)> {
