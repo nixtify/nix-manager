@@ -131,7 +131,7 @@ By default, Nix Manager looks for updates when you open it and the last check is
 once. `nix-manager check` looks for updates first. It fails if no source answers.
 
 ```json
-{"updates":2,"sources":["home-manager","nixpkgs"],"packages":184,"checked":1798033855,"waiting":false,"restart":false,"generation":42,"store":48318382080}
+{"updates":2,"sources":["home-manager","nixpkgs"],"packages":184,"checked":1798033855,"waiting":false,"restart":false,"generation":42,"store":48318382080,"failed":null,"silent":[],"problem":null}
 ```
 
 | | |
@@ -143,11 +143,14 @@ once. `nix-manager check` looks for updates first. It fails if no source answers
 | `restart` | The running system needs a restart |
 | `generation` | The one that runs |
 | `store` | Size of the Nix store in bytes, or `null` until the window has measured it |
+| `failed` | The last job that did not work, until you close it in the window: `job`, `title`, `reason`, `changed` and `time` |
+| `silent` | Inputs that did not answer, so nobody knows whether they have something new |
+| `problem` | Why the inputs cannot be read, or `null` |
 
 ### Noctalia
 
 There is a plugin for Noctalia 5 with a widget for the bar and a tile for the control center. The widget shows the number of
-updates. A click opens the side panel, a right click opens it on the page Updates. It looks for updates every six hours,
+updates, and an exclamation mark if a job did not work. A click opens the side panel, a right click opens it on the page Updates. It looks for updates every six hours,
 which can be changed in its settings.
 
 The Home Manager module adds it:

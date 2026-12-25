@@ -292,6 +292,9 @@ impl History {
         let is_running = is_running(&folder);
         let mut record: Record = place::recall(&folder.join(RECORD))?;
         record.number = number;
+        // A switch goes on without its window, and nobody knows its end before it is there.
+        let is_running =
+            is_running || (record.subject.task.reach() >= Changed::Profile && ahead::is_switching());
         if record.end == End::Running && !is_running {
             let state = place::recall(&folder.join(STATE)).unwrap_or_default();
             record.cut_off(last_change(&folder), &state);
@@ -299,12 +302,8 @@ impl History {
         Some(record)
     }
 
-    /// Writes down how jobs ended that were cut off, before anything else changes the system. As long as a switch goes on
-    /// without its window, nobody knows that.
+    /// Writes down how jobs ended that were cut off, before anything else changes the system.
     pub fn settle(&self) {
-        if ahead::is_switching() {
-            return;
-        }
         for number in self.numbers() {
             let path = self.folder(number).join(RECORD);
             let written: Option<Record> = place::recall(&path);
