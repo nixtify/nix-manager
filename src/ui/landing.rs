@@ -33,6 +33,10 @@ pub enum Ending {
 }
 
 impl Ending {
+    pub fn word(self) -> &'static str {
+        if self == Self::NextStart { "Prepared" } else { "Switched" }
+    }
+
     /// `now` is what somebody wanted.
     pub fn of(done: &Done, now: bool, needs_restart: bool) -> Self {
         match () {
@@ -64,8 +68,7 @@ pub fn show(stage: &Stage, landing: &Landing) {
 pub fn answers(app: &Rc<App>, landing: &Landing) -> Bar {
     let closing = Rc::clone(app);
     let done = Action::new("check", "Done", move || closing.dismiss(Page::Overview));
-    let title = if landing.ending == Ending::NextStart { "Prepared" } else { "Switched" };
-    Bar::new(title, words::moment(landing.time)).action(done.best())
+    Bar::new(landing.ending.word(), words::moment(landing.time)).action(done.best())
 }
 
 #[cfg(test)]

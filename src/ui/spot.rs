@@ -97,6 +97,9 @@ impl News {
         if let Some(finished) = &*app.finished.borrow() {
             return Self { kind: "failed", symbol: "alert", word: Name::of(&finished.task).failed };
         }
+        if let Some(landing) = &*app.landing.borrow() {
+            return done(landing.ending.word());
+        }
         if app.data.borrow().prepared.is_some() {
             return done("Ready to switch");
         }
