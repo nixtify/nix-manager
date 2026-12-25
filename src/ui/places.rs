@@ -1,8 +1,10 @@
 //! Writes down where the parts of the window are, to prove that nothing moves that should not. Only in debug builds.
 
-use std::{cell::RefCell, collections::BTreeMap, fmt::Write as _, fs::File, io::Write as _, time::Instant};
+use std::{
+    cell::RefCell, collections::BTreeMap, fmt::Write as _, fs::File, io::Write as _, rc::Rc, time::Instant,
+};
 
-use gtk::{glib, prelude::*};
+use gtk::prelude::*;
 
 /// The file that `NIX_MANAGER_PLACES` names. There is a line for each part that is somewhere else than before, that has
 /// come or that is gone, after every picture of the window.
@@ -16,7 +18,9 @@ pub fn watch(window: &gtk::ApplicationWindow) {
     let Some(file) = std::env::var_os(PLACES) else { return };
     let Ok(file) = File::options().create(true).append(true).open(file) else { return };
     let (start, before) = (Instant::now(), RefCell::default());
-    window.add_tick_callback(move |window, _| {
+    let watched = window.downgrade();
+    let write = Rc::new(move || {
+        let Some(window) = watched.upgrade() else { return };
         let mut now = BTreeMap::new();
         find(window.upcast_ref(), window.upcast_ref(), &mut now);
         let lines = changes(&before.borrow(), &now);
@@ -24,7 +28,12 @@ pub fn watch(window: &gtk::ApplicationWindow) {
             let _ = write!(&file, "{:.2} s\n{lines}", start.elapsed().as_secs_f64());
         }
         before.replace(now);
-        glib::ControlFlow::Continue
+    });
+    window.connect_realize(move |window| {
+        let write = Rc::clone(&write);
+        if let Some(clock) = window.frame_clock() {
+            clock.connect_after_paint(move |_| write());
+        }
     });
 }
 

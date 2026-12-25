@@ -125,6 +125,7 @@ pane:not(.console) shelf.choosing > .chosen {{ background: {surface}; }}
 .source.still {{ color: {variant}; }}
 .group {{ padding: {space_l} 0 {space_s} 0; }}
 .takes {{ min-height: {held}; margin-top: {space_m}; border-top: 1px solid {outline}; padding: {space_s} 0; }}
+.takes.blank {{ border-color: transparent; }}
 .chevron {{ transition: transform {speed}; }}
 .chevron.down {{ transform: rotate(90deg); }}
 @keyframes turn {{ to {{ transform: rotate(1turn); }} }}
