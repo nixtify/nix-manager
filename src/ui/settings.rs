@@ -320,7 +320,10 @@ fn updates_section(app: &Rc<App>) -> gtk::Box {
         updates.exact,
         Box::new(move |is_on| {
             changing.change(|settings| settings.updates.exact = is_on);
-            if is_on { changing.look_closer() } else { changing.stop_looking_ahead() }
+            if !is_on {
+                changing.stop_looking_ahead();
+            }
+            changing.look_ahead();
         }),
     );
     page

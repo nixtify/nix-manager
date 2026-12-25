@@ -22,6 +22,7 @@ pub mod facts;
 pub mod generations;
 pub mod gpu;
 pub mod groups;
+pub mod heat;
 pub mod history;
 pub mod index;
 pub mod kernel;

@@ -56,7 +56,8 @@ pub fn answers(app: &Rc<App>, finished: &Finished) -> Bar {
     let bar = Bar::new(title, words::moment(*time))
         .action(Action::new("", "Close", move || closing.dismiss(page)).quiet());
     let copying = Rc::clone(app);
-    let copy = Action::new("copy", "Copy", move || copying.copy_report());
+    let copy = Action::new("copy", "Copy", move || copying.copy_report())
+        .hint("Everything about this job. Names, addresses and passwords are left out");
     if *task == Task::Unknown {
         return bar.action(copy.best());
     }

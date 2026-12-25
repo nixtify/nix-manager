@@ -1,5 +1,7 @@
-//! The live numbers of the computer: processor, memory, graphics card and disk. In the console they are graphs in frames of their own,
-//! in the open style slim bars. They only look at the computer while somebody can see them.
+//! The live numbers of the computer: processor, memory, graphics card and disk. In the console they are graphs in frames
+//! of their own, in the open style slim bars. They only look at the computer while somebody can see them.
+//!
+//! Load is what a computer is for, so none of them gives alarm when it is high. Only heat does.
 
 use std::{
     cell::{Cell, RefCell},
@@ -14,13 +16,15 @@ use super::{
     drawings::{Blocks, paint, rounded},
     look,
     motion::{self, Spring},
-    widgets::{card, column, label, line, px, pxf, titled},
+    narrow,
+    widgets::{card, column, label, line, px, pxf, set_class, set_text, titled},
     words,
 };
 use crate::{
     config::Style,
     engine::{
         gpu::Card,
+        heat::hot,
         storage,
         vitals::{Vitals, Watch},
     },
@@ -34,9 +38,6 @@ const EVERY: Duration = Duration::from_secs(1);
 const FIRST: Duration = Duration::from_millis(300);
 /// More columns than this fit on no monitor.
 const KEPT: usize = 240;
-/// From here on a part of the computer is close to its limit. Disks are meant to be full of something.
-const HIGH: f64 = 0.85;
-const FULL: f64 = 0.95;
 /// Smaller differences than this are less than a pixel or two, and nobody sees them move.
 const SEEN: f64 = 0.02;
 /// A column with its gap, and the gap.
@@ -74,9 +75,7 @@ impl State {
             motion::run(area, move |_, seconds| {
                 let Some(state) = state.upgrade() else { return false };
                 let value = state.last();
-                // Close to the limit it swings over the edge, so that nobody misses it.
-                let bounce = if value > HIGH { 0.65 } else { 0.15 };
-                let moves = state.newest.step(value, seconds, 240.0, bounce)
+                let moves = state.newest.step(value, seconds, 240.0, 0.15)
                     && !state.newest.is_near(value, SEEN / 2.0);
                 if !moves {
                     state.newest.jump(value);
@@ -119,7 +118,7 @@ fn columns(context: &cairo::Context, (width, height): (f64, f64), state: &State,
         let (start, end) =
             ((width + gap - (back + 1) as f64 * step).round(), (width + gap - back as f64 * step).round());
         rounded(context, (start, height - tall, end - start - gap, tall), f64::from(pxf(2.0) * look.corners));
-        let main = if value.is_some_and(|value| value > HIGH) { palette.error } else { color(palette) };
+        let main = color(palette);
         // Older columns fade, and the ground is always there, so that silence is a line and not a hole.
         let fresh = 1.0 - 0.7 * (back as f32 / count as f32);
         let shade =
@@ -132,13 +131,13 @@ fn columns(context: &cairo::Context, (width, height): (f64, f64), state: &State,
 /// One number of the computer in the style of the window.
 struct Gauge {
     widget: gtk::Widget,
+    /// The one temperature that matters, and the value of now.
+    heat: gtk::Label,
     figure: gtk::Label,
     state: Rc<State>,
     area: gtk::DrawingArea,
     /// Only where it is a bar.
     blocks: Option<Rc<Blocks>>,
-    color: Paint,
-    high: f64,
 }
 
 impl Gauge {
@@ -146,8 +145,14 @@ impl Gauge {
     fn new(name: &str, color: Paint, is_graph: bool, more: Option<&gtk::Box>) -> Self {
         let is_console = look().style == Style::Console;
         let state = Rc::new(State::default());
-        let figure = label("", &["caption", if is_console { "mono" } else { "version" }]);
-        figure.set_ellipsize(gtk::pango::EllipsizeMode::None);
+        let numbers = line(16.0);
+        let [heat, figure] = std::array::from_fn(|_| {
+            let number = label("", &["caption", if is_console { "mono" } else { "version" }]);
+            number.set_ellipsize(gtk::pango::EllipsizeMode::None);
+            numbers.append(&number);
+            number
+        });
+        heat.set_visible(false);
         let blocks = (!is_graph || !is_console).then(|| Rc::new(Blocks::new(12.0)));
         if let Some(blocks) = &blocks {
             blocks.tint(color);
@@ -160,14 +165,14 @@ impl Gauge {
             if let Some(more) = more {
                 card.append(more);
             }
-            titled(name, Some(figure.upcast_ref()), &card)
+            titled(name, Some(numbers.upcast_ref()), &card)
         } else {
             let whole = column(8.0);
             let head = line(8.0);
             let title = label(name, &["key"]);
             title.set_hexpand(true);
             head.append(&title);
-            head.append(&figure);
+            head.append(&numbers);
             whole.append(&head);
             whole.append(&area);
             whole.set_margin_bottom(px(6.0));
@@ -175,19 +180,18 @@ impl Gauge {
         };
         // It is as tall as what stands beside it.
         widget.set_vexpand(false);
-        Self { widget, figure, state, area, blocks, color, high: if is_graph { HIGH } else { FULL } }
+        widget.set_widget_name(&name.to_lowercase());
+        Self { widget, heat, figure, state, area, blocks }
+    }
+
+    fn show_heat(&self, degrees: Option<f64>, limit: Option<f64>) {
+        self.heat.set_visible(degrees.is_some());
+        set_text(&self.heat, &degrees.map(|degrees| format!("{degrees:.0} °C")).unwrap_or_default());
+        set_class(&self.heat, "bad", degrees.is_some_and(|degrees| degrees >= hot(limit)));
     }
 
     fn show(&self, value: f64, figure: &str) {
-        self.figure.set_label(figure);
-        if value > self.high {
-            self.figure.add_css_class("bad")
-        } else {
-            self.figure.remove_css_class("bad")
-        }
-        if let Some(blocks) = &self.blocks {
-            blocks.tint(if value > self.high { |palette| palette.error } else { self.color });
-        }
+        set_text(&self.figure, figure);
         let (area, blocks) = (self.area.clone(), self.blocks.clone());
         self.state.push(value, &self.area, move |state| match &blocks {
             Some(blocks) => blocks.show(state.newest.at().clamp(0.0, 1.0)),
@@ -259,6 +263,12 @@ impl Live {
         self.graphics.is_some()
     }
 
+    /// Whether the graphs take the room that nothing else needs. Bars stay as they are.
+    pub fn set_growing(&self, grows: bool) {
+        let gauges = [&self.processor, &self.memory].into_iter().chain(self.graphics.iter().flatten());
+        gauges.filter(|gauge| gauge.blocks.is_none()).for_each(|gauge| gauge.widget.set_vexpand(grows));
+    }
+
     /// Looks every second, until somebody closes the page. This has a thread of its own that sleeps nearly all the
     /// time, so nothing else in the program can hold it up, and a slow sensor holds up nothing else.
     fn watch(self: &Rc<Self>) {
@@ -293,26 +303,28 @@ impl Live {
     }
 
     fn show(&self, vitals: &Vitals) {
-        let busy = |part: f64, temperature: Option<f64>| {
-            let warmth = temperature.map(|degrees| format!("{degrees:.0} °C  ")).unwrap_or_default();
-            format!("{warmth}{:.0} %", part * 100.0)
-        };
+        let percent = |part: f64| format!("{:.0} %", part * 100.0);
         let memory = |gauge: &Gauge, (used, all): (u64, u64)| {
-            gauge.show(used as f64 / all.max(1) as f64, &words::memory_of(used, all));
+            let text = words::memory_of(used, all);
+            // Everybody knows what memory is counted in, and beside the title there is no room for more.
+            let text = text.rsplit_once(' ').filter(|_| narrow()).map_or(&*text, |(numbers, _)| numbers);
+            gauge.show(used as f64 / all.max(1) as f64, text);
         };
-        self.processor.show(vitals.processor, &busy(vitals.processor, vitals.temperature));
+        self.processor.show_heat(vitals.temperature, vitals.limit);
+        self.processor.show(vitals.processor, &percent(vitals.processor));
         memory(&self.memory, vitals.memory);
         if let (Some([load, own]), Some(seen)) = (&self.graphics, vitals.graphics) {
+            load.show_heat(seen.temperature.filter(|_| !seen.sleeps), vitals.graphics_limit);
             if seen.sleeps {
                 // Laptops switch the large card off while nobody needs it.
                 load.show(0.0, "asleep");
                 own.show(0.0, "asleep");
             } else {
-                load.show(seen.busy, &busy(seen.busy, seen.temperature));
+                load.show(seen.busy, &percent(seen.busy));
                 memory(own, seen.memory);
             }
         }
-        self.traffic[0].set_label(&format!("read {}", words::rate(vitals.read)));
-        self.traffic[1].set_label(&format!("write {}", words::rate(vitals.written)));
+        set_text(&self.traffic[0], &format!("read {}", words::rate(vitals.read)));
+        set_text(&self.traffic[1], &format!("write {}", words::rate(vitals.written)));
     }
 }

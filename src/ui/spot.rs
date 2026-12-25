@@ -69,6 +69,11 @@ impl Name {
     }
 }
 
+/// "Update failed", in the words of the place for the job.
+pub fn failed(task: &Task) -> &'static str {
+    Name::of(task).failed
+}
+
 /// The one thing that matters most about jobs right now.
 struct News {
     /// The class for how it looks.
@@ -188,22 +193,28 @@ fn dots() -> gtk::Box {
     for _ in 0..3 {
         dots.append(&label(".", &[]));
     }
-    dots.connect_map(|dots| {
+    let timer: Rc<Cell<Option<glib::SourceId>>> = Rc::default();
+    let running = Rc::clone(&timer);
+    dots.connect_map(move |dots| {
         if !look().animations {
             return;
         }
         let (dots, lit) = (dots.downgrade(), Cell::new(0));
-        glib::timeout_add_local(BLINK, move || {
-            let Some(dots) = dots.upgrade().filter(WidgetExt::is_mapped) else {
-                return glib::ControlFlow::Break;
-            };
+        let blink = move || {
+            let Some(dots) = dots.upgrade() else { return glib::ControlFlow::Break };
             lit.set(lit.get() % 3 + 1);
             let all = std::iter::successors(dots.first_child(), WidgetExt::next_sibling);
             for (at, dot) in all.enumerate() {
                 dot.set_opacity(if at < lit.get() { 1.0 } else { FAINT });
             }
             glib::ControlFlow::Continue
-        });
+        };
+        running.set(Some(glib::timeout_add_local(BLINK, blink)));
+    });
+    dots.connect_unmap(move |_| {
+        if let Some(timer) = timer.take() {
+            timer.remove();
+        }
     });
     dots
 }
