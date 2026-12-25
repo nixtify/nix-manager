@@ -302,6 +302,13 @@ impl Dock {
         self.fit();
     }
 
+    /// Gives the keyboard to the last button, which is the one that nobody regrets.
+    pub fn take_keyboard(&self) {
+        if let Some(button) = self.buttons.borrow().first() {
+            button.widget.grab_focus();
+        }
+    }
+
     /// Buttons lose their symbols and some of their words before the text on the left has too little room. This has to
     /// be asked again whenever the window has another width.
     pub fn fit(&self) {

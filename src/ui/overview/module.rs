@@ -34,6 +34,14 @@ pub fn at_bottom(foot: &impl IsA<gtk::Widget>) {
     foot.set_margin_top(px(if is_console() { 12.0 } else { 24.0 }));
 }
 
+/// Makes one button of all that a module is. It leads to a page.
+pub fn way(title: &str, whole: &impl IsA<gtk::Widget>, open: impl Fn() + 'static) -> gtk::Button {
+    let widget = gtk::Button::builder().child(whole).css_classes(["way"]).name(title.to_lowercase()).build();
+    widget.update_property(&[accessible::Property::Label(title)]);
+    widget.connect_clicked(move |_| open());
+    widget
+}
+
 /// A module that leads to a page. All of it is one button.
 pub struct Module {
     pub widget: gtk::Button,
@@ -58,13 +66,10 @@ impl Module {
             content.append(&head);
             content.clone().upcast()
         };
-        let widget =
-            gtk::Button::builder().child(&whole).css_classes(["way"]).name(title.to_lowercase()).build();
+        let widget = way(title, &whole, open);
         // What stands at the bottom of a module does not make it taller.
         widget.set_vexpand(false);
         set_class(&widget, "filled", !is_console());
-        widget.update_property(&[accessible::Property::Label(title)]);
-        widget.connect_clicked(move |_| open());
         Self { widget, aside, content }
     }
 

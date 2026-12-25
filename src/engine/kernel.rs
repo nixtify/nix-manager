@@ -3,6 +3,7 @@
 
 use std::{
     borrow::Cow,
+    env,
     fmt::{self, Write},
     fs::{self, File},
     io::Read,
@@ -16,7 +17,9 @@ pub struct Tree(PathBuf);
 
 impl Default for Tree {
     fn default() -> Self {
-        Self("/".into())
+        // For looking at the window of a computer that is not here.
+        let made_up = env::var_os("NIX_MANAGER_COMPUTER").filter(|_| cfg!(debug_assertions));
+        Self(made_up.map_or_else(|| "/".into(), PathBuf::from))
     }
 }
 

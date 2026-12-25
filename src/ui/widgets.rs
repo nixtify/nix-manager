@@ -26,6 +26,7 @@ pub fn icon_path(name: &str) -> &'static str {
         "delete" => "M4 7h16 M9 7v-3h6v3 M6 7l1 13h10l1 -13 M10 11v5 M14 11v5",
         "download" => "M12 4v11 M7 10l5 5l5 -5 M5 20h14",
         "drive" => "M3 14h18v4a1 1 0 0 1 -1 1h-16a1 1 0 0 1 -1 -1z M3 14l3 -9h12l3 9 M17 16.5h0.5",
+        "expand" => "M14 4h6v6 M20 4l-7 7 M10 20h-6v-6 M4 20l7 -7",
         "folder" => "M3 6a1 1 0 0 1 1 -1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1 -1 1h-16a1 1 0 0 1 -1 -1z",
         "graphics" => "M3 7h18v10h-18z M8 12a2 2 0 1 0 4 0a2 2 0 1 0 -4 0 M16 10v4 M6 17v3 M3 4v3",
         "home" => "M4 11l8 -7l8 7 M6 10v10h12v-10",
@@ -39,6 +40,7 @@ pub fn icon_path(name: &str) -> &'static str {
         "minus" => "M5 12h14",
         "monitor" => "M3 5h18v11h-18z M12 16v4 M8 20h8",
         "next" => "M9 5l7 7l-7 7",
+        "pause" => "M9 5v14 M15 5v14",
         "play" => "M7 5l12 7l-12 7z",
         "plus" => "M12 5v14 M5 12h14",
         "power" => "M12 4v8 M7 7a7 7 0 1 0 10 0",
@@ -48,6 +50,7 @@ pub fn icon_path(name: &str) -> &'static str {
         "settings" => {
             "M4 7h9 M17 7h3 M13 7a2 2 0 1 0 4 0a2 2 0 1 0 -4 0 M4 17h3 M11 17h9 M7 17a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"
         }
+        "shrink" => "M20 10h-6v-6 M14 10l6 -6 M4 14h6v6 M10 14l-6 6",
         "sparkles" => {
             "M10 5l1.8 5.2l5.2 1.8l-5.2 1.8l-1.8 5.2l-1.8 -5.2l-5.2 -1.8l5.2 -1.8z M18 3v4 M16 5h4 M18 17v4 M16 19h4"
         }
@@ -88,6 +91,13 @@ pub fn icon(name: &str) -> gtk::DrawingArea {
             context.fill()
         };
     });
+    area
+}
+
+/// A symbol that is only a hint.
+pub fn small_icon(name: &str) -> gtk::DrawingArea {
+    let area = icon(name);
+    resize_icon(&area, crate::ui::scale() * 0.72);
     area
 }
 
@@ -702,6 +712,15 @@ pub fn columns(parts: Vec<(usize, gtk::Widget)>) -> gtk::Box {
 pub fn describe(widget: &impl IsA<gtk::Widget>, text: &str) {
     widget.set_tooltip_text(Some(text));
     widget.upcast_ref::<gtk::Widget>().update_property(&[gtk::accessible::Property::Label(text)]);
+}
+
+/// Shows the whole text to a pointer where there was no room for it.
+pub fn whole_on_hover(label: &gtk::Label) {
+    label.set_has_tooltip(true);
+    label.connect_query_tooltip(|label, _, _, _, tooltip| {
+        tooltip.set_text(Some(&label.text()));
+        label.layout().is_ellipsized()
+    });
 }
 
 /// Runs blocking work on another thread and continues here with its result. That always comes, also if the work has a bug.

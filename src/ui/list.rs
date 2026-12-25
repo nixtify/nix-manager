@@ -41,6 +41,8 @@ pub trait Row: 'static {
 pub struct List<R: Row> {
     pub widget: Shelf,
     store: Rc<Store<R>>,
+    /// Whether the next things are another list, in which nothing has to stay where it was.
+    is_other: Cell<bool>,
 }
 
 impl<R: Row> List<R> {
@@ -57,7 +59,7 @@ impl<R: Row> List<R> {
         let own = widget.imp();
         own.store.set(Rc::clone(&store) as Rc<dyn Things>).ok().expect("a new list has no things yet");
         own.columns.set((least, most_columns.max(1)));
-        Self { widget, store }
+        Self { widget, store, is_other: Cell::default() }
     }
 
     pub fn set(&self, things: Vec<R::Of>) {
@@ -67,7 +69,7 @@ impl<R: Row> List<R> {
         store.things.replace(things.into_iter().map(Rc::new).collect());
         let wanted: Vec<String> =
             store.things.borrow().iter().map(|thing| R::key(thing).to_string()).collect();
-        let is_held = self.widget.imp().is_inside.get();
+        let is_held = !self.is_other.take() && self.widget.imp().is_inside.get();
         store.order.replace(if is_held { keep_order(&before, &wanted) } else { (0..wanted.len()).collect() });
         self.widget.renew(anchor);
     }
@@ -78,6 +80,7 @@ impl<R: Row> List<R> {
 
     /// Goes back to the first row, because this is another list now.
     pub fn start(&self) {
+        self.is_other.set(true);
         self.widget.scroll_to(0.0);
     }
 
