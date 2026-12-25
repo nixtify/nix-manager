@@ -5,13 +5,15 @@ use std::rc::Rc;
 use gtk::prelude::*;
 
 use super::{
-    App,
-    bar::{Action, Bar},
-    jobs::Finished,
-    pane::Pane,
+    super::{
+        App,
+        bar::{Action, Bar},
+        jobs::Finished,
+        pane::Pane,
+        widgets::{column, paragraph},
+        words,
+    },
     stage::Stage,
-    widgets::{column, paragraph},
-    words,
 };
 use crate::engine::{explain::Again, history::Task, live::StepState};
 

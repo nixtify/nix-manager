@@ -9,12 +9,14 @@ use std::{
 use gtk::{Orientation, glib, graphene, prelude::*, subclass::prelude::*};
 
 use super::{
-    logo::decoded,
-    look, motion,
-    motion::Spring,
+    super::{
+        logo::decoded,
+        look, motion,
+        motion::Spring,
+        style::CAPTION,
+        widgets::{px, pxf},
+    },
     pen::{self, APART, Pen, Size},
-    style::CAPTION,
-    widgets::{px, pxf},
 };
 
 /// Height of a row.

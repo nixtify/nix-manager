@@ -1,5 +1,23 @@
 //! The page of a job: what is being done right now, why it did not work, and the new system before it takes over.
 
+mod brings;
+mod countdown;
+mod counting;
+mod failure;
+pub mod landing;
+mod lanes;
+mod latest;
+mod load;
+mod names;
+mod network;
+mod numbers;
+mod pen;
+mod review;
+mod seats;
+mod sources;
+mod stage;
+mod verses;
+
 use std::{
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
@@ -10,12 +28,9 @@ use gtk::prelude::*;
 use super::{
     App, Look,
     bar::{Action, Bar},
-    failure,
     jobs::Job,
-    landing, look,
+    look,
     page::{Living, Page, What},
-    review,
-    stage::Stage,
     widgets::{clear, column, empty, icon, line, paragraph},
     words,
 };
@@ -24,6 +39,7 @@ use crate::engine::{
     nixlog::duration,
     prepare::COMPARE,
 };
+use stage::Stage;
 
 /// The page. It shows one thing at a time, and all of them on the same stage, so that a job and what comes after it are
 /// one picture.

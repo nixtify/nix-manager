@@ -3,16 +3,12 @@
 mod activity;
 mod arrangement;
 mod bar;
-mod brings;
 mod columns;
-mod countdown;
-mod counting;
 mod data;
 mod diff;
 mod dots;
 mod draft;
 mod drawings;
-mod failure;
 mod filled;
 #[cfg(debug_assertions)]
 mod film;
@@ -20,43 +16,30 @@ mod generations;
 mod head;
 mod jobs;
 mod keys;
-mod landing;
-mod lanes;
-mod latest;
 mod list;
-mod load;
 mod logo;
 mod messages;
 mod mosaic;
 mod motion;
-mod names;
-mod network;
-mod numbers;
 mod outlook;
 mod overview;
 mod page;
 mod pane;
-mod pen;
 mod performance;
 #[cfg(debug_assertions)]
 mod places;
 mod programs;
 mod pulse;
 mod rail;
-mod review;
-mod seats;
 mod seek;
 mod settings;
 mod sheets;
 mod sidebar;
-mod sources;
 mod spot;
-mod stage;
 mod storage;
 mod style;
 mod system;
 mod updates;
-mod verses;
 mod widgets;
 mod window;
 mod words;
@@ -197,7 +180,7 @@ pub struct App {
     job: RefCell<Option<jobs::Job>>,
     /// The last job that did not work, until somebody closes it.
     finished: RefCell<Option<jobs::Finished>>,
-    landing: RefCell<Option<landing::Landing>>,
+    landing: RefCell<Option<activity::landing::Landing>>,
     /// The word for the job that has just worked, and since when that is so.
     done: Cell<Option<(&'static str, Instant)>>,
     unseen: RefCell<Option<jobs::Unseen>>,

@@ -5,13 +5,15 @@ use std::rc::Rc;
 use gtk::prelude::*;
 
 use super::{
-    App,
-    activity::notice,
-    bar::{Action, Bar},
-    page::Page,
+    super::{
+        App,
+        bar::{Action, Bar},
+        page::Page,
+        widgets::paragraph,
+        words,
+    },
+    notice,
     stage::Stage,
-    widgets::paragraph,
-    words,
 };
 use crate::engine::{live::Live, root::Done};
 

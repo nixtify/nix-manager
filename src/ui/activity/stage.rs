@@ -6,20 +6,23 @@ use std::cell::{Cell, OnceCell, RefCell};
 use gtk::{Orientation, glib, prelude::*, subclass::prelude::*};
 
 use super::{
+    super::{
+        logo::{Logo, Mode},
+        look, motion,
+        motion::Spring,
+        narrow,
+        pane::Pane,
+        style::GAP,
+        widgets::{clear, label, px},
+        words,
+    },
     counting::Counting,
     latest::Latest,
     load::Load,
-    logo::{Logo, Mode},
-    look, motion,
-    motion::Spring,
     network::Network,
     numbers::Beat,
-    pane::Pane,
     sources::Sources,
-    style::GAP,
     verses::Verses,
-    widgets::{clear, label, px},
-    words,
 };
 use crate::{
     config::Detail,
@@ -163,7 +166,7 @@ impl Stage {
         let is_detailed = detail == Detail::Detailed;
         let most = match () {
             () if is_detailed && self.frame.is_beside() => None,
-            () if super::narrow() => Some(ROWS.1),
+            () if narrow() => Some(ROWS.1),
             () => Some(ROWS.0),
         };
         if let Some((step, body)) = active.and_then(|at| Some((&state.steps[at], self.bodies.get(at)?))) {

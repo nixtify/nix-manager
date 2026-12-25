@@ -5,7 +5,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use gtk::prelude::*;
 
-use super::{
+use super::super::{
     drawings::{paint, rounded},
     look,
     pane::Pane,
