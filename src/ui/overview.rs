@@ -24,15 +24,16 @@ use super::{
     mosaic::{Mosaic, Plan},
     motion, narrow,
     page::{Living, Page, What},
+    performance,
     pulse::Live,
-    widgets::{background, column, scrolled},
+    widgets::{background, column, scrolled, whole_on_hover},
 };
 use crate::engine::{check::now, facts::Facts};
 use configuration::Configuration;
 use generations::Generations;
 use health::Health;
 use identity::Identity;
-use module::is_console;
+use module::{is_console, way};
 use news::News;
 use shortcuts::Shortcuts;
 use store::Store;
@@ -174,8 +175,14 @@ impl Overview {
         };
         // The keyboard goes through them in this order.
         overview.page.put('i', &overview.identity.widget);
-        for (letter, widget) in live.widgets() {
-            overview.page.put(letter, widget);
+        for (letter, gauge) in live.widgets() {
+            let (part, opening) = (part(letter), Rc::downgrade(app));
+            let open = move || {
+                if let Some(app) = opening.upgrade() {
+                    app.open_performance(part);
+                }
+            };
+            overview.page.put(letter, &way(&gauge.widget_name(), gauge, open));
         }
         overview.page.put('h', &overview.health.widget);
         for (letter, module) in [
@@ -195,6 +202,17 @@ impl Overview {
         });
         app.meet();
         overview
+    }
+}
+
+/// What a click on one of the live numbers shows large.
+fn part(letter: char) -> char {
+    match letter {
+        'x' => performance::GRAPHICS,
+        'v' => performance::VIDEO,
+        'm' => performance::MEMORY,
+        'd' => performance::DISKS,
+        _ => performance::PROCESSOR,
     }
 }
 
@@ -284,13 +302,4 @@ impl Need {
             () => None,
         }
     }
-}
-
-/// Shows the whole text to a pointer where there was no room for it.
-fn whole_on_hover(label: &gtk::Label) {
-    label.set_has_tooltip(true);
-    label.connect_query_tooltip(|label, _, _, _, tooltip| {
-        tooltip.set_text(Some(&label.text()));
-        label.layout().is_ellipsized()
-    });
 }

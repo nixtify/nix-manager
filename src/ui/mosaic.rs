@@ -19,6 +19,9 @@ use super::{
 ///
 /// A capital letter is the same module, but there it takes the room that is left, and gets by with its least height.
 /// At a `*` only one of all the modules that have no place of their own is seen, see `choose`.
+///
+/// Drawings are happy with any height. A map for them has a number behind each row, as in "aab 340": its share of the
+/// whole height. A row only gets more than that if what is in it needs more. One with a 0 takes just what it needs.
 pub struct Plan {
     /// The least width of the grid that this is for, at 100%. The first plan that fits is used, so the widest comes
     /// first and the last one starts at 0.
@@ -31,7 +34,23 @@ struct Part {
     widget: gtk::Widget,
     /// How far it has arrived.
     arrived: Spring,
+    /// Where it is, and where it was before the others got another map. Nothing while it has no place.
+    now: Cell<Option<Field>>,
+    before: Cell<Option<Field>>,
 }
+
+impl Part {
+    /// By how much its size changes on the way to another map.
+    fn change(&self) -> f64 {
+        let area = |field: &Cell<Option<Field>>| field.get().map(|[_, _, width, height]| width * height);
+        let change =
+            area(&self.now).zip(area(&self.before)).map_or(1.0, |(now, before)| now / before.max(1.0));
+        change.max(1.0 / change.max(f64::MIN_POSITIVE))
+    }
+}
+
+/// Left, top, width and height.
+type Field = [f64; 4];
 
 /// Where a part is: columns and rows.
 pub type Place = (Range<usize>, Range<usize>);
@@ -113,6 +132,9 @@ mod imp {
         /// Seconds since the parts began to arrive.
         pub(super) passed: Cell<f64>,
         pub(super) arrives: Cell<bool>,
+        /// How far everything has come on the way from one map to another one.
+        pub(super) moved: Spring,
+        pub(super) moves: Cell<bool>,
     }
 
     #[glib::object_subclass]
@@ -153,6 +175,10 @@ mod imp {
                 return (least, least, -1, -1);
             }
             let width = if size < 0 { own.width().max(own.least_width()) } else { size };
+            if let Some(shares) = shares(own.map(width)) {
+                let least = own.least_height(width, &shares);
+                return (least, least, -1, -1);
+            }
             let (rows, _) = own.rows(width);
             let gaps = own.gaps(&rows);
             let sum = |of: fn(&(i32, i32)) -> i32| rows.iter().map(of).sum::<i32>() + gaps;
@@ -161,6 +187,16 @@ mod imp {
 
         fn size_allocate(&self, width: i32, height: i32, _: i32) {
             self.obj().arrange(width, height);
+        }
+
+        fn snapshot(&self, snapshot: &gtk::Snapshot) {
+            let parts = self.parts.borrow();
+            let mut parts: Vec<&Part> = parts.iter().filter(|part| part.widget.is_visible()).collect();
+            if self.moves.get() {
+                // The one that grows or shrinks most is on its way over the others.
+                parts.sort_by(|one, other| one.change().total_cmp(&other.change()));
+            }
+            parts.iter().for_each(|part| self.obj().snapshot_child(&part.widget, snapshot));
         }
     }
 }
@@ -234,7 +270,8 @@ impl Mosaic {
             widget.insert_before(self, gtk::Widget::NONE);
             let arrived = Spring::default();
             arrived.jump(1.0);
-            parts.push(Part { letter, widget: widget.clone(), arrived });
+            let (now, before) = (Cell::default(), Cell::default());
+            parts.push(Part { letter, widget: widget.clone(), arrived, now, before });
         }
     }
 
@@ -253,8 +290,41 @@ impl Mosaic {
         }
     }
 
-    /// Lets all modules come in from below, one after another as people read them. Unlike `motion::rise`, this moves only the picture:
-    /// the page keeps its size, and nothing beside a module has to make room for it.
+    /// Takes other maps, and lets everything that is there go to its new place at once. What had no place before
+    /// appears where it belongs.
+    pub fn rearrange(&self, plans: &'static [Plan]) {
+        let own = self.imp();
+        if std::ptr::eq(own.plans.replace(plans), plans) {
+            return;
+        }
+        self.queue_resize();
+        if !look().animations || !self.is_mapped() {
+            return;
+        }
+        for part in &*own.parts.borrow() {
+            part.before.set(part.now.get());
+            if part.now.get().is_none() {
+                part.widget.set_opacity(0.0);
+            }
+        }
+        own.moved.jump(0.0);
+        if own.moves.replace(true) {
+            return;
+        }
+        motion::run(self, |mosaic, seconds| {
+            let own = mosaic.imp();
+            let moves = own.moved.step(1.0, seconds, 260.0, 0.25);
+            own.moves.set(moves);
+            for part in &*own.parts.borrow() {
+                motion::light_up(&part.widget, own.moved.at());
+            }
+            mosaic.queue_allocate();
+            moves
+        });
+    }
+
+    /// Lets all modules come in from below, one after another as people read them. Unlike `motion::rise`, this moves only
+    /// the picture: the page keeps its size, and nothing beside a module has to make room for it.
     pub fn arrive(&self) {
         let own = self.imp();
         if !look().animations {
@@ -332,7 +402,7 @@ impl Mosaic {
 
     fn least_width(&self) -> i32 {
         let map = self.map(0);
-        let count = map.first().map_or(1, |row| row.len());
+        let count = count(map);
         let gap = self.gap();
         let widths = self.visible(map, |part, (columns, _)| {
             let (least, ..) = part.widget.measure(Orientation::Horizontal, -1);
@@ -342,10 +412,38 @@ impl Mosaic {
         widths.into_iter().max().unwrap_or(0)
     }
 
+    /// The height at which every part gets enough, if the rows have fixed shares of it.
+    fn least_height(&self, width: i32, shares: &[f64]) -> i32 {
+        let map = self.map(width);
+        let (count, gap) = (count(map), self.gap());
+        let all: f64 = shares.iter().sum();
+        let fixed: i32 = self.fixed(width, shares).iter().sum();
+        let heights = self.visible(map, |part, (columns, rows)| {
+            let (_, wide) = self.side(&columns, count, width);
+            let (least, ..) = part.widget.measure(Orientation::Vertical, wide);
+            let own: f64 = shares[rows].iter().sum();
+            if own > 0.0 { (f64::from(least + gap) * all / own).ceil() as i32 } else { 0 }
+        });
+        heights.into_iter().max().unwrap_or(0) + fixed - gap
+    }
+
+    /// How tall the rows without a share are, each with the gap below it. They take what they need and no more.
+    fn fixed(&self, width: i32, shares: &[f64]) -> Vec<i32> {
+        let map = self.map(width);
+        let mut fixed = vec![0; shares.len()];
+        self.visible(map, |part, (_, rows)| {
+            if rows.len() == 1 && shares[rows.start] == 0.0 {
+                let (least, ..) = part.widget.measure(Orientation::Vertical, width);
+                fixed[rows.start] = fixed[rows.start].max(least + self.gap());
+            }
+        });
+        fixed
+    }
+
     /// The least and the wanted height of every row, and whether it takes the room that is left.
     fn rows(&self, width: i32) -> (Vec<(i32, i32)>, Vec<bool>) {
         let map = self.map(width);
-        let count = map.first().map_or(1, |row| row.len());
+        let count = count(map);
         let gap = self.gap();
         let mut rows = vec![(0, 0); map.len()];
         let mut grows = vec![false; map.len()];
@@ -385,32 +483,49 @@ impl Mosaic {
 
     fn arrange(&self, width: i32, height: i32) {
         let map = self.map(width);
-        let count = map.first().map_or(1, |row| row.len());
-        let (rows, grows) = self.rows(width);
-        let heights = spread(&rows, &grows, height - self.gaps(&rows));
-        let gap = self.gap();
-        let mut starts = Vec::new();
-        let mut start = 0;
-        for height in &heights {
-            starts.push(start);
-            start += if *height > 0 { height + gap } else { 0 };
-        }
+        let (count, gap) = (count(map), self.gap());
+        // Where every row begins, and where one after the last would.
+        let edges = shares(map).map_or_else(
+            || {
+                let (rows, grows) = self.rows(width);
+                let mut edges = vec![0];
+                for tall in spread(&rows, &grows, height - self.gaps(&rows)) {
+                    let last = edges[edges.len() - 1];
+                    edges.push(last + if tall > 0 { tall + gap } else { 0 });
+                }
+                edges
+            },
+            |shares| divide(&shares, &self.fixed(width, &shares), height + gap),
+        );
         let far = f64::from(pxf(48.0));
         // A map can leave something out.
-        for part in &*self.imp().parts.borrow() {
-            part.widget.set_child_visible(self.place(map, part.letter).is_some());
+        let own = self.imp();
+        for part in &*own.parts.borrow() {
+            let has_place = self.place(map, part.letter).is_some();
+            part.widget.set_child_visible(has_place);
+            if !has_place {
+                part.now.set(None);
+            }
         }
         self.visible(map, |part, (columns, rows)| {
             let (x, wide) = self.side(&columns, count, width);
-            let y = starts[rows.start];
-            let last = rows.end - 1;
-            let tall = starts[last] + heights[last] - y;
+            let y = edges[rows.start];
+            let tall = (edges[rows.end] - gap - y).max(0);
+            let goal = [x, y, wide, tall].map(f64::from);
+            let field = match part.before.get().filter(|_| own.moves.get()) {
+                Some(before) => between(before, goal, own.moved.at()),
+                None => goal,
+            };
+            part.now.set(Some(field));
+            let [x, y, wide, tall] = field;
+            let (wide, tall) = (wide.round() as i32, tall.round() as i32);
             // GTK complains about parts that are given less than they need.
             let (least_wide, ..) = part.widget.measure(Orientation::Horizontal, -1);
             let wide = wide.max(least_wide);
             let (least_tall, ..) = part.widget.measure(Orientation::Vertical, wide);
             let below = motion::whole(self, far * (1.0 - part.arrived.at()));
-            let place = graphene::Point::new(x as f32, (f64::from(y) + below) as f32);
+            let (x, y) = (motion::whole(self, x), motion::whole(self, y));
+            let place = graphene::Point::new(x as f32, (y + below) as f32);
             part.widget.allocate(
                 wide,
                 tall.max(least_tall),
@@ -419,6 +534,34 @@ impl Mosaic {
             );
         });
     }
+}
+
+/// How many columns a map has.
+fn count(map: &[&str]) -> usize {
+    map.first().map_or(1, |row| row.split(' ').next().map_or(1, str::len))
+}
+
+/// The numbers behind the rows, if there are any.
+fn shares(map: &[&str]) -> Option<Vec<f64>> {
+    map.iter().map(|row| row.split_once(' ')?.1.parse().ok()).collect()
+}
+
+/// Where every row begins if the height is divided as the numbers say, after some have taken what they need. Every row
+/// has the gap below it.
+fn divide(shares: &[f64], fixed: &[i32], height: i32) -> Vec<i32> {
+    let all = shares.iter().sum::<f64>().max(f64::MIN_POSITIVE);
+    let rest = f64::from(height - fixed.iter().sum::<i32>());
+    let (mut sum, mut taken) = (0.0, 0);
+    let ends = shares.iter().zip(fixed).map(|(share, fixed)| {
+        sum += share;
+        taken += fixed;
+        (rest * sum / all).round() as i32 + taken
+    });
+    std::iter::once(0).chain(ends).collect()
+}
+
+fn between(before: Field, goal: Field, part: f64) -> Field {
+    std::array::from_fn(|at| before[at] + (goal[at] - before[at]) * part)
 }
 
 /// Whether a letter is a capital one here, or has no place but that of the `*`.
@@ -490,6 +633,26 @@ mod tests {
         // Whatever is seen at the star has it for itself.
         let map = ["=", "*"];
         assert_eq!(['=', 's'].map(|letter| takes_rest(&map, letter)), [false, true]);
+    }
+
+    #[test]
+    fn numbers_divide_the_height() {
+        let map = ["aab 340", "ccb 110", "ccd 50"];
+        assert_eq!((count(&map), count(&["aab"])), (3, 3));
+        assert_eq!(shares(&map), Some(vec![340.0, 110.0, 50.0]));
+        assert_eq!(shares(&["aab", "ccb"]), None);
+        assert_eq!(place(&map, 'c'), Some((0..2, 1..3)));
+        assert_eq!(divide(&[340.0, 110.0, 50.0], &[0; 3], 1000), [0, 680, 900, 1000]);
+        assert_eq!(divide(&[1.0; 3], &[0; 3], 100), [0, 33, 67, 100]);
+        assert_eq!(divide(&[30.0, 0.0, 10.0], &[0, 40, 0], 200), [0, 120, 160, 200]);
+    }
+
+    #[test]
+    fn a_part_goes_from_one_place_to_another() {
+        let (before, goal) = ([0.0, 0.0, 100.0, 50.0], [20.0, 10.0, 300.0, 50.0]);
+        assert_eq!(between(before, goal, 0.0), before);
+        assert_eq!(between(before, goal, 0.5), [10.0, 5.0, 200.0, 50.0]);
+        assert_eq!(between(before, goal, 1.0), goal);
     }
 
     #[test]
