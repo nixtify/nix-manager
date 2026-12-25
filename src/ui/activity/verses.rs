@@ -9,7 +9,7 @@ use std::{
 
 use gtk::{Orientation, gdk, glib, graphene, gsk, pango, prelude::*, subclass::prelude::*};
 
-use super::{
+use super::super::{
     look, motion,
     motion::Spring,
     style::BODY,

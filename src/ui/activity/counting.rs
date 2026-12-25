@@ -9,12 +9,10 @@ use std::{
 use gtk::prelude::*;
 
 use super::{
+    super::{drawings::Blocks, pane::Pane, words},
     countdown::{self, Countdown},
-    drawings::Blocks,
     names::{Entry, Names},
     numbers::{Head, THICK, percent},
-    pane::Pane,
-    words,
 };
 use crate::engine::{
     live::{Item, ItemKind, State, Step},

@@ -4,7 +4,7 @@ use std::{cell::Cell, rc::Rc};
 
 use gtk::prelude::*;
 
-use super::{
+use super::super::{
     diff::{self, usual},
     list::{List, Row},
     system,

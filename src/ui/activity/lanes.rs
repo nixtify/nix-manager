@@ -10,14 +10,16 @@ use std::{
 use gtk::{Orientation, gdk, glib, graphene, gsk, prelude::*, subclass::prelude::*};
 
 use super::{
-    logo::decoded,
-    look,
+    super::{
+        logo::decoded,
+        look,
+        style::CAPTION,
+        widgets::{fixed, px, pxf},
+        words,
+    },
     names::DECODES,
     pen::{self, APART, Pen, Size},
     seats::{Seat, Seats},
-    style::CAPTION,
-    widgets::{px, pxf},
-    words,
 };
 use crate::engine::{
     live::{Item, ItemKind, ItemState, State},
@@ -228,7 +230,7 @@ impl Lanes {
     }
 
     fn set_up(&self) {
-        let rest = super::widgets::fixed(12, &["caption"]);
+        let rest = fixed(12, &["caption"]);
         rest.set_parent(self);
         let _ = self.imp().rest.set(rest);
         let motion = gtk::EventControllerMotion::new();

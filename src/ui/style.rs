@@ -342,11 +342,11 @@ button.way {{ background: transparent; border: none; padding: 0; font-weight: 40
 button.way:hover {{ background: transparent; color: {on_surface}; }}
 button.way:hover .fill {{ background: linear-gradient(to bottom, {surface}, {container} {fade}); }}
 button.way:hover .framed {{ border-color: {hover}; }}
-button.way:hover .head > .section {{ color: {hover}; }}
+button.way:hover .head > .section, button.way:hover .key {{ color: {hover}; }}
 /* A block like those of the bars says that this is what waits for somebody. */
 .way.marked .head > .section, .way.marked .key {{
   color: {primary}; padding-right: calc(2 * {space_s} + {mark});
-  background: linear-gradient({primary}, {primary}) no-repeat calc(100% - {space_s}) 50% / {mark} {mark};
+  background: linear-gradient(currentColor, currentColor) no-repeat calc(100% - {space_s}) 50% / {mark} {mark};
 }}
 .way.marked .key {{ padding-right: calc({space_s} + {mark}); background-position: 100% 50%; }}
 button.way.filled {{

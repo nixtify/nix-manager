@@ -5,10 +5,12 @@ use std::{cell::Cell, cmp::Reverse, time::Instant};
 use gtk::prelude::*;
 
 use super::{
+    super::{
+        pane::Pane,
+        widgets::{label, set_text},
+        words,
+    },
     names::{Entry, Names},
-    pane::Pane,
-    widgets::{label, set_text},
-    words,
 };
 use crate::engine::{
     live::{Item, ItemKind, ItemState, State},
