@@ -102,7 +102,7 @@ again: AfterChange
 
 == build-hash-mismatch
 title: The download of source-of-something 1.2 is not what it should be
-reason: It does not fit to the checksum in the configuration. Mostly its author has changed the file.
+reason: It does not match the checksum in the configuration. Mostly its author has changed the file.
 advice: Usually the next update knows the new one. In a package of your own, write it in yourself.
 again: AfterChange
 | specified: sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=

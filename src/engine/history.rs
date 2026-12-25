@@ -293,9 +293,8 @@ impl History {
         let mut record: Record = place::recall(&folder.join(RECORD))?;
         record.number = number;
         // A switch goes on without its window, and nobody knows its end before it is there.
-        let is_running =
-            is_running || (record.subject.task.reach() >= Changed::Profile && ahead::is_switching());
-        if record.end == End::Running && !is_running {
+        let goes_on = || record.subject.task.reach() >= Changed::Profile && ahead::is_switching();
+        if record.end == End::Running && !is_running && !goes_on() {
             let state = place::recall(&folder.join(STATE)).unwrap_or_default();
             record.cut_off(last_change(&folder), &state);
         }

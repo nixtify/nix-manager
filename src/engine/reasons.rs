@@ -393,7 +393,7 @@ pub const MESSAGES: &[Rule] = &[
         &["hash mismatch in fixed-output derivation '{path}':\nspecified: {old}\ngot: {new}"],
         "The download of {path:package} is not what it should be",
     )
-    .because("It does not fit to the checksum in the configuration. Mostly its author has changed the file.")
+    .because("It does not match the checksum in the configuration. Mostly its author has changed the file.")
     .advice("Usually the next update knows the new one. In a package of your own, write it in yourself.")
     .after_change(),
     // Files of the configuration

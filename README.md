@@ -14,8 +14,11 @@
 - **System**: the switches of configurations that work with `nxctl`.
 
 An update is built first. Then you see every change and decide whether to switch now, after a restart or not at all.
-While it is built, you see each step with its numbers, and a logo of NixOS fills up with the finished packages. An error is
-shown with its reason and the place in your configuration.
+While it is built, you see each step with its numbers, and a logo of NixOS fills up with the finished packages.
+
+If something goes wrong, you read what happened, why, what helps, and whether anything was changed. Some problems are
+found before the build starts, such as a file that Git does not know or a disk that is too full. If one source is to
+blame, you can update the others.
 
 The window is made for Wayland. It follows the colors, corners and font of
 [Noctalia](https://github.com/noctalia-dev/noctalia) if you use it.
