@@ -287,6 +287,11 @@ impl Sensors {
         self.limit = self.limit.or_else(|| kernel::degrees(folder.join("temp1_crit")));
     }
 
+    /// Degrees at which it slows itself down.
+    pub fn limit(&self) -> Option<f64> {
+        self.limit
+    }
+
     /// The one number for the whole processor.
     pub fn warmth(&self) -> Option<f64> {
         let hottest = |paths: &mut dyn Iterator<Item = &PathBuf>| {

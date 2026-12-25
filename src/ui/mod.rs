@@ -178,7 +178,7 @@ pub struct App {
     /// The new system that has already come in on its page.
     presented: Cell<i64>,
     search: OnceCell<programs::Search>,
-    overview: RefCell<Option<Rc<overview::Scene>>>,
+    overview: overview::Known,
     page: Cell<Page>,
     monitors: RefCell<Vec<gio::FileMonitor>>,
     reload_pending: Cell<bool>,
@@ -350,7 +350,7 @@ impl App {
             activity: RefCell::default(),
             presented: Cell::default(),
             search: OnceCell::new(),
-            overview: RefCell::default(),
+            overview: overview::Known::default(),
             page: Cell::new(Page::ALL[0]),
             monitors: RefCell::default(),
             reload_pending: Cell::new(false),

@@ -69,6 +69,11 @@ impl Name {
     }
 }
 
+/// "Update failed", in the words of the place for the job.
+pub fn failed(task: &Task) -> &'static str {
+    Name::of(task).failed
+}
+
 /// The one thing that matters most about jobs right now.
 struct News {
     /// The class for how it looks.
