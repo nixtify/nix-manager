@@ -3,7 +3,7 @@
 use std::{
     io::{BufRead, BufReader, Read, Write},
     os::unix::process::CommandExt,
-    process::{Child, Command, Stdio},
+    process::{Child, Command, Output, Stdio},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -42,38 +42,49 @@ pub fn clean(command: &mut Command) {
         .stdin(Stdio::null());
 }
 
-/// Runs a short command and returns what it prints. If it fails, the error is what it had to say about that.
-pub fn read(mut command: Command) -> Result<String> {
-    let name = command.get_program().to_string_lossy().into_owned();
-    let output = command.output().with_context(|| format!("Cannot start {name}"))?;
-    if !output.status.success() {
-        bail!("{}", last_words(&String::from_utf8_lossy(&output.stderr), &name));
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-}
-
-/// Like `read`, with something to read for the program as well.
-pub fn read_with(mut command: Command, input: &str) -> Result<String> {
+/// Runs a short command to its end, with something to read for it.
+pub fn output(mut command: Command, input: &[u8]) -> Result<Output> {
+    let failed = format!("Cannot start {}", command.get_program().to_string_lossy());
     if input.is_empty() {
-        return read(command);
+        return command.output().context(failed);
     }
-    let name = command.get_program().to_string_lossy().into_owned();
     command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = command.spawn().with_context(|| format!("Cannot start {name}"))?;
+    let mut child = command.spawn().context(failed)?;
     let mut pipe = child.stdin.take();
     let output = thread::scope(|scope| {
         // On a thread of its own, because both sides would wait for each other with a lot of text.
-        scope.spawn(move || pipe.as_mut().map(|pipe| pipe.write_all(input.as_bytes())));
+        scope.spawn(move || pipe.as_mut().map(|pipe| pipe.write_all(input)));
         child.wait_with_output()
-    })?;
+    });
+    Ok(output?)
+}
+
+/// Runs a short command and returns what it prints. If it fails, the error is what it had to say about that.
+pub fn read(command: Command) -> Result<String> {
+    read_with(command, "")
+}
+
+/// Like `read`, with something to read for the program as well.
+pub fn read_with(command: Command, input: &str) -> Result<String> {
+    let name = command.get_program().to_string_lossy().into_owned();
+    text(&output(command, input.as_bytes())?, &name)
+}
+
+fn text(output: &Output, name: &str) -> Result<String> {
     if !output.status.success() {
-        bail!("{}", last_words(&String::from_utf8_lossy(&output.stderr), &name));
+        bail!("{}", last_words(&String::from_utf8_lossy(&output.stderr), name));
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 /// Like `read`, but gives up after a while. For everything that talks to the network.
-pub fn read_within(mut command: Command, limit: Duration) -> Result<String> {
+pub fn read_within(command: Command, limit: Duration) -> Result<String> {
+    let name = command.get_program().to_string_lossy().into_owned();
+    text(&output_within(command, limit)?, &name)
+}
+
+/// Like `output`, but gives up after a while.
+pub fn output_within(mut command: Command, limit: Duration) -> Result<Output> {
     let name = command.get_program().to_string_lossy().into_owned();
     let mut child = command
         .stdout(Stdio::piped())
@@ -87,7 +98,7 @@ pub fn read_within(mut command: Command, limit: Duration) -> Result<String> {
             if let Some(mut pipe) = pipe {
                 let _ = pipe.read_to_end(&mut bytes);
             }
-            String::from_utf8_lossy(&bytes).into_owned()
+            bytes
         })
     };
     let out = collect(child.stdout.take().map(|pipe| Box::new(pipe) as _));
@@ -104,11 +115,8 @@ pub fn read_within(mut command: Command, limit: Duration) -> Result<String> {
         }
         thread::sleep(Duration::from_millis(15));
     };
-    let (out, err) = (out.join().unwrap_or_default(), err.join().unwrap_or_default());
-    if !status.success() {
-        bail!("{}", last_words(&err, &name));
-    }
-    Ok(out)
+    let (stdout, stderr) = (out.join().unwrap_or_default(), err.join().unwrap_or_default());
+    Ok(Output { status, stdout, stderr })
 }
 
 /// What a long command left behind.
