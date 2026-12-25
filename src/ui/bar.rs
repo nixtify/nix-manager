@@ -316,7 +316,6 @@ impl Dock {
     }
 
     /// Gives the keyboard to the last button, which is the one that nobody regrets.
-    #[allow(dead_code, reason = "the page Performance is built right now")]
     pub fn take_keyboard(&self) {
         if let Some(button) = self.buttons.borrow().first() {
             button.widget.grab_focus();

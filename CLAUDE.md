@@ -33,8 +33,12 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
     `copies.rs` keeps what is replaced, `trouble.rs` explains what Git says.
   - `login.rs`: whether the server of a repository lets somebody in, and signing in to GitHub.
   - `status.rs`: what `nix-manager status` and `check` print for bars and scripts.
-  - `facts.rs` says what computer this is and what is wrong with it, `vitals.rs` how busy it is right now, `gpu.rs`
-    the same for the graphics card. A card that sleeps is never woken up.
+  - `facts.rs` says what computer this is and what is wrong with it, `vitals.rs` how busy it is right now, and
+    `performance.rs` the same with everything that runs. Both use the same parts: `kernel.rs` reads the files of the
+    kernel, and `processor.rs`, `gpu.rs` (with `nvml.rs` for NVIDIA), `memory.rs`, `traffic.rs`, `battery.rs` and
+    `heat.rs` know one thing each. A card that sleeps is never woken up.
+  - `processes.rs`: what runs. `groups.rs` makes programs of it, `origin.rs` says which of them are older than the
+    system, and `ending.rs` ends one.
   - `root.rs`: starts the helper. `run.rs`: starts everything else.
 - `src/ui/`: the window. `mod.rs` holds the state, `data.rs` what the pages show, `words.rs` writes numbers and times.
   - The frame: `window.rs` builds the three forms (floating, window, side panel). `sidebar.rs` leads to the pages and
@@ -48,6 +52,10 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
     out, `pulse.rs` has those with live numbers. In `dots/`, `known.rs` has what is known and chosen, `loading.rs` reads
     it, `orders.rs` asks and starts what changes something, and the others show one part each. A job is shown by `activity.rs`: `stage.rs` while it runs, with
     `verses.rs` for its steps and `ticker.rs` for lines that move up.
+  - `performance/`: `mod.rs` is the page, `feed.rs` asks for numbers while somebody can see it, and `record.rs` keeps the
+    last ones. `picture.rs` is what all drawings have in common, `columns.rs`, `cores.rs` and `blocks.rs` are the
+    drawings, `device.rs` is a pane that can grow, `plans.rs` its maps. `order.rs` sorts the list, `ending.rs` asks
+    before something is ended.
   - `jobs.rs` runs everything that takes time, `outlook.rs` finds out what the chosen update would bring.
   - Drawing: `style.rs` writes the CSS, `widgets.rs` has the building blocks, `logo.rs` draws the logo of NixOS,
     `drawings.rs` the rest, `diff.rs` lists what changes, `rail.rs` draws the line of a timeline, `motion.rs` has the
@@ -116,6 +124,9 @@ flickers. Look at it after every change to an animation.
 `NIX_MANAGER_PLACES=/some/file` writes down in debug builds where the named parts of the window are, after every picture
 in which one of them is somewhere else. Use it to prove that nothing moves. A widget takes part as soon as it has a name
 that starts with a small letter (`set_widget_name`); panes, heads and the bar have one.
+
+`NIX_MANAGER_COMPUTER=/some/folder` lets debug builds read `/proc`, `/sys` and `/run` from there. So a computer with
+other parts can be tried, or one that is hot.
 
 ## When Nix says something new
 

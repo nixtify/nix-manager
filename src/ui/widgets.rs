@@ -94,6 +94,13 @@ pub fn icon(name: &str) -> gtk::DrawingArea {
     area
 }
 
+/// A symbol that is only a hint.
+pub fn small_icon(name: &str) -> gtk::DrawingArea {
+    let area = icon(name);
+    resize_icon(&area, crate::ui::scale() * 0.72);
+    area
+}
+
 fn resize_icon(area: &gtk::DrawingArea, scale: f32) {
     let size = (18.0 * scale).round() as i32;
     area.set_content_width(size);
@@ -585,6 +592,15 @@ pub fn spinner() -> gtk::Spinner {
     gtk::Spinner::builder().spinning(true).valign(Align::Center).build()
 }
 
+/// What the program is finding out, while there is nothing else to show.
+pub fn waiting(text: &str) -> gtk::Box {
+    let row = line(10.0);
+    row.set_halign(Align::Center);
+    row.append(&spinner());
+    row.append(&label(text, &["dim"]));
+    row
+}
+
 /// A page without anything to show says why, and what to do about it.
 pub fn empty(symbol: &str, title: &str, text: &str) -> gtk::Box {
     let words = column(6.0);
@@ -714,6 +730,15 @@ pub fn columns(parts: Vec<(usize, gtk::Widget)>) -> gtk::Box {
 pub fn describe(widget: &impl IsA<gtk::Widget>, text: &str) {
     widget.set_tooltip_text(Some(text));
     widget.upcast_ref::<gtk::Widget>().update_property(&[gtk::accessible::Property::Label(text)]);
+}
+
+/// Shows the whole text to a pointer where there was no room for it.
+pub fn whole_on_hover(label: &gtk::Label) {
+    label.set_has_tooltip(true);
+    label.connect_query_tooltip(|label, _, _, _, tooltip| {
+        tooltip.set_text(Some(&label.text()));
+        label.layout().is_ellipsized()
+    });
 }
 
 /// Runs blocking work on another thread and continues here with its result. That always comes, also if the work has a bug.

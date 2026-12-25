@@ -11,7 +11,7 @@ use super::{
         page::What,
         pane::Pane,
         seek::Seek,
-        widgets::{empty, icon, label, line, set_class, set_text},
+        widgets::{empty, icon, label, line, set_class, set_text, waiting},
         words,
     },
     footer::source,
@@ -258,7 +258,7 @@ impl Folders {
 
 fn words_of(reason: &Reason) -> gtk::Widget {
     match reason {
-        Reason::Reading => super::waiting("Looking at your folders"),
+        Reason::Reading => waiting("Looking at your folders").upcast(),
         Reason::Trouble(problem) => empty("alert", &problem.title, &problem.text()).upcast(),
         Reason::NoFolders => empty("folder", "Nothing yet", "There is no folder in ~/.config.").upcast(),
         Reason::NotFound => empty("folder", "Nothing found", "No folder has a name like this.").upcast(),

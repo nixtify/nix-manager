@@ -10,7 +10,7 @@ use super::{
         list::{List, Row},
         page::What,
         pane::Pane,
-        widgets::{Slot, column, empty, label, line, paragraph, set_text, text_button},
+        widgets::{Slot, column, empty, label, line, paragraph, set_text, text_button, waiting},
         words,
     },
     MOMENT,
@@ -19,7 +19,7 @@ use super::{
     offer::{Deed, Offer, offer},
     paper::Paper,
     questions::Questions,
-    waiting, who,
+    who,
 };
 use crate::{
     engine::{
@@ -160,9 +160,9 @@ impl Reason {
 fn words_of(reason: &Reason) -> gtk::Widget {
     let quiet = |title: &str, text: &str| empty("folder", title, text).upcast();
     match reason {
-        Reason::Reading => waiting("Reading the folder"),
+        Reason::Reading => waiting("Reading the folder").upcast(),
         Reason::Trouble(problem) => empty("link", &problem.title, &problem.text()).upcast(),
-        Reason::NoCode => waiting("Asking GitHub for a code"),
+        Reason::NoCode => waiting("Asking GitHub for a code").upcast(),
         Reason::Code(invitation) => code(invitation),
         Reason::NothingChosen => quiet("No folder is chosen", "Choose one to see what is in it."),
         Reason::NothingInIt => quiet("Nothing is in it", "This folder has no files."),

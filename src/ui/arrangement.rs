@@ -76,15 +76,14 @@ impl Arrangement {
         self.whole.prepend(head);
     }
 
-    /// Takes other maps, and moves the panes to their new places. Which of them are tabs stays the same.
-    #[allow(dead_code, reason = "the page Performance is built right now")]
-    pub fn rearrange(&self, plans: &'static [Plan]) {
-        self.mosaic.rearrange(plans);
-    }
-
     /// Shows the tab that `Choices::tabs` names, for pages that open one themselves.
     pub fn follow(&self) {
         self.tabs.settle();
+    }
+
+    /// Takes other maps, and moves the panes to their new places. Which of them are tabs stays the same.
+    pub fn rearrange(&self, plans: &'static [Plan]) {
+        self.mosaic.rearrange(plans);
     }
 
     /// Puts a pane where the maps have this small letter. The keyboard goes through the panes in the order in which
@@ -107,6 +106,11 @@ impl Arrangement {
     /// Brings a pane into view that can be behind a tab.
     pub fn open(&self, letter: char) {
         self.tabs.choose(letter);
+    }
+
+    /// The same for something that is never a tab. Where a map has no place for it, it is not there.
+    pub fn put_only(&self, letter: char, part: &impl IsA<gtk::Widget>) {
+        self.mosaic.put(letter, part);
     }
 }
 

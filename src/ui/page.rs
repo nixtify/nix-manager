@@ -6,11 +6,11 @@ use std::{
     rc::Rc,
 };
 
-use gtk::prelude::*;
+use gtk::{gdk, prelude::*};
 
 use super::{
-    App, activity, bar::Bar, dots::DotsPage, filled::Filled, generations, overview::Overview, programs,
-    settings, spot, storage::Storage, system, updates::Updates,
+    App, activity, bar::Bar, dots::DotsPage, filled::Filled, generations::Generations, overview::Overview,
+    performance::Performance, programs, settings, spot, storage::Storage, system, updates::Updates,
 };
 use crate::config::WindowMode;
 
@@ -26,6 +26,7 @@ pub enum Page {
     Programs,
     /// Only on a computer with `dots`.
     Dots,
+    Performance,
     System,
     /// The job. Its button is the place for the job in the sidebar.
     Activity,
@@ -33,13 +34,14 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Overview,
         Self::Updates,
         Self::Generations,
         Self::Storage,
         Self::Programs,
         Self::Dots,
+        Self::Performance,
         Self::System,
         Self::Activity,
         Self::Settings,
@@ -62,6 +64,7 @@ impl Page {
             Self::Storage => "Storage",
             Self::Programs => "Programs",
             Self::Dots => "Dots",
+            Self::Performance => "Performance",
             Self::System => "System",
             Self::Settings => "Settings",
             Self::Activity => "Activity",
@@ -76,6 +79,7 @@ impl Page {
             Self::Storage => "drive",
             Self::Programs => "box",
             Self::Dots => "link",
+            Self::Performance => "cpu",
             Self::System => "switches",
             Self::Settings => "settings",
             Self::Activity => "flake",
@@ -97,7 +101,8 @@ impl Page {
             Self::Overview => return Rc::new(Overview::new(app)),
             Self::Updates => return Rc::new(Updates::new(app)),
             Self::Dots => return Rc::new(DotsPage::new(app)),
-            Self::Generations => generations::fill,
+            Self::Performance => return Performance::new(app),
+            Self::Generations => return Rc::new(Generations::new(app)),
             Self::Storage => return Rc::new(Storage::new(app)),
             Self::Programs => programs::fill,
             Self::System => system::fill,
@@ -128,7 +133,6 @@ impl What {
     pub const ALL: Self = Self(u8::MAX);
 
     /// Whether at least one of these is among them.
-    #[allow(dead_code, reason = "for pages with parts that are slow to bring in line")]
     pub fn has(self, any: Self) -> bool {
         self.0 & any.0 != 0
     }
@@ -158,6 +162,11 @@ pub trait Living {
 
     /// Somebody looks at the page now, or not any more. For what moves or measures on its own.
     fn shown(&self, _is_shown: bool) {}
+
+    /// A key without Ctrl or Alt that nothing with the focus wanted for itself. Says whether the page did something.
+    fn press(&self, _key: gdk::Key) -> bool {
+        false
+    }
 
     /// Esc takes back one thing that somebody has opened or chosen. Says whether there was one.
     fn back(&self) -> bool {
@@ -294,6 +303,10 @@ impl App {
     /// Lets the page take back one thing before Esc closes the window.
     pub(super) fn step_back(&self) -> bool {
         self.pages().and_then(|pages| pages.find(self.page.get())).is_some_and(|living| living.back())
+    }
+
+    pub(super) fn press(&self, key: gdk::Key) -> bool {
+        self.pages().and_then(|pages| pages.find(self.page.get())).is_some_and(|living| living.press(key))
     }
 
     /// Tells all pages what is different. Those that are away hear of it when somebody comes back to them.

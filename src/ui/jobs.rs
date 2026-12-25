@@ -689,6 +689,15 @@ impl App {
         self.weigh_with(move || Store::read(&list));
     }
 
+    /// The same for a page that shows it, unless it is known already or cannot be read.
+    pub(super) fn weigh_if_unknown(self: &Rc<Self>) {
+        if self.slow.borrow().store.is_none() && self.busy.unreadable.borrow().is_none() {
+            // Not right now, because it brings the page in line again.
+            let app = Rc::clone(self);
+            glib::idle_add_local_once(move || app.weigh());
+        }
+    }
+
     /// The same for a store of which is known what is different, which only takes a moment.
     pub(super) fn weigh_changed(self: &Rc<Self>, change: impl FnOnce(&Store) -> Store + Send + 'static) {
         let store = self.slow.borrow().store.clone();

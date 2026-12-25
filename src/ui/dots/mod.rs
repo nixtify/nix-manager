@@ -24,7 +24,7 @@ use super::{
     head::Head,
     mosaic::Plan,
     page::{Living, Page, What},
-    widgets::{column, label, line, set_text, spinner},
+    widgets::{column, label, line, set_text},
     words,
 };
 use crate::engine::{dots::Order, pull::Commit};
@@ -208,13 +208,4 @@ fn who(commit: &Commit, own: &str) -> String {
         Some(computer) => computer.into(),
         None => commit.title.clone(),
     }
-}
-
-/// Says what the program is waiting for.
-fn waiting(text: &str) -> gtk::Widget {
-    let row = line(10.0);
-    row.set_halign(gtk::Align::Center);
-    row.append(&spinner());
-    row.append(&label(text, &["dim"]));
-    row.upcast()
 }
