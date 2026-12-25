@@ -129,7 +129,7 @@ impl Row {
         self.is_written.set(false);
         // It has its room in the line of the name, so that nothing moves when it comes.
         let is_waiting = known.is_waiting(&self.key) && !matches!(self.control, Control::Preview);
-        set_text(&self.sign, if is_waiting { "Not built yet" } else { "" });
+        set_text(&self.sign, if is_waiting { "Not in use yet" } else { "" });
         self.sign.set_opacity(f64::from(u8::from(is_waiting)));
         self.below.set_reveal_child(!self.parts.is_empty() && known.is_on(&self.key));
         self.parts.iter().for_each(|part| part.update(app, known));
