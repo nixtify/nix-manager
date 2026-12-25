@@ -34,6 +34,7 @@ pub fn sheet(theme: &Theme, scale: f32) -> String {
     let pill = |size: f32| format!("{}px", (size * scale * theme.corners.min(1.0)).round());
     let card_border = if theme.borders { p.outline.to_string() } else { "transparent".into() };
     let speed = if theme.animations { "120ms ease-out" } else { "0ms" };
+    let turn = if theme.animations { "900ms" } else { "0ms" };
     let font =
         theme.font.as_ref().map(|name| format!("font-family: \"{name}\", sans-serif;")).unwrap_or_default();
 
@@ -68,24 +69,6 @@ progressbar.edge > trough, progressbar.edge > trough > progress {{ min-height: {
 .message.wrong {{ border-color: {error}; }}
 .message.wrong > widget {{ color: {error}; }}
 
-/* The place for the job. */
-button.spot {{
-  background: {surface}; border: 1px solid {outline}; border-radius: {r_lg}; padding: 0 {space_m}; min-height: {spot};
-  font-weight: 400;
-}}
-button.spot.nothing {{ background: transparent; border-color: transparent; }}
-button.spot.waiting {{ border-color: {primary}; }}
-button.spot.waiting label:first-child, button.spot.waiting widget {{ color: {primary}; }}
-button.spot.failed, button.spot.failed widget {{ border-color: {error}; color: {error}; }}
-button.spot:hover, button.spot:hover widget {{ background: {hover}; color: {on_hover}; border-color: transparent; }}
-button.spot.here, button.spot.here widget {{ background: {primary}; color: {on_primary}; border-color: {primary}; }}
-button.spot .caption {{ opacity: 1; }}
-button.spot:not(.here):not(:hover) .caption {{ color: {variant}; }}
-button.spot.small {{ padding: 0; }}
-.dock button.spot {{ min-height: {control}; min-width: {control}; }}
-progressbar.thin > trough, progressbar.thin > trough > progress {{ min-height: {thin}; }}
-.here progressbar.thin > trough, .spot:hover progressbar.thin > trough {{ background: {outline}; }}
-.here progressbar.thin > trough > progress {{ background: {on_primary}; }}
 
 button.sample, .card button.sample {{ background: {surface}; border: 2px solid transparent; border-radius: {r_lg}; padding: {space_m} {space_s} {space_s}; }}
 button.sample:hover, .card button.sample:hover {{ background: {surface}; color: {on_surface}; border-color: {outline}; }}
@@ -134,6 +117,16 @@ shelf.choosing > .chosen {{ background: {container}; box-shadow: inset {edge} 0 
 .tabs button {{ background: transparent; border-color: transparent; color: {variant}; min-height: {row}; }}
 .tabs button:hover {{ background: {hover}; color: {on_hover}; }}
 .tabs button:checked {{ background: {container}; border-color: {outline}; color: {on_surface}; }}
+.source {{ border-bottom: 1px solid {outline}; padding: {space_xs} 0; }}
+.source.still {{ color: {variant}; }}
+.group {{ padding: {space_l} 0 {space_s} 0; }}
+.takes {{ min-height: {row}; margin-top: {space_m}; border-top: 1px solid {outline}; padding: {space_s} 0; }}
+.chevron {{ transition: transform {speed}; }}
+.chevron.down {{ transform: rotate(90deg); }}
+@keyframes turn {{ to {{ transform: rotate(1turn); }} }}
+.turning widget {{ animation: turn {turn} linear infinite; }}
+.after {{ color: {variant}; }}
+.removed .after {{ color: {error}; }}
 .tabs {{ border: 1px solid {outline}; border-radius: {r_md}; padding: {tab}; }}
 
 button {{
@@ -159,6 +152,10 @@ button.icon {{ padding: 0; min-width: {control}; }}
 button.nav {{ background: transparent; border-color: transparent; color: {variant}; padding: 0 {space_m}; }}
 button.nav:hover {{ background: {hover}; color: {on_hover}; }}
 button.nav:checked {{ background: {primary}; color: {on_primary}; }}
+/* The place for the job. */
+button.spot.running:not(:checked):not(:hover), button.spot.done:not(:checked):not(:hover) {{ color: {on_surface}; }}
+button.spot.failed:not(:checked):not(:hover) {{ color: {error}; }}
+.dock button.spot {{ padding: 0; min-width: {control}; min-height: {control}; }}
 .compact button {{ padding: 0; min-width: {control_l}; }}
 
 .segments button {{ border-radius: 0; margin-left: -1px; padding: 0 {space_m}; }}
@@ -318,8 +315,8 @@ button.shortcut {{ background: {container}; border-color: transparent; }}
 verses {{ color: {on_surface}; }}
 
 .card button.open, button.open {{ background: transparent; border-color: transparent; padding: 0; font-weight: 400; outline-offset: {space_xs}; }}
-.card button.open:hover {{ background: transparent; color: {primary}; border-color: transparent; }}
-.card button.open:active {{ background: transparent; color: {primary}; }}
+.card button.open:hover, button.open:hover {{ background: transparent; color: {primary}; border-color: transparent; }}
+.card button.open:active, button.open:active {{ background: transparent; color: {primary}; }}
 .details {{ padding: {space_xs} 0 {space_s} {space_l}; }}
 
 .activity {{ color: {primary}; }}
@@ -364,7 +361,6 @@ scrolledwindow undershoot, scrolledwindow overshoot {{ background: none; }}
         thin = px(3.0),
         tab = px(3.0),
         edge = px(2.0),
-        spot = px(70.0),
         space_xs = px(4.0),
         space_s = px(8.0),
         space_m = px(12.0),

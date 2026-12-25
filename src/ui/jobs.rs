@@ -1,7 +1,7 @@
 //! Everything that takes time: reading the system, looking for updates, and the jobs that change something.
 
 use std::{
-    cell::RefCell,
+    cell::{Ref, RefCell},
     collections::BTreeMap,
     panic::{AssertUnwindSafe, catch_unwind},
     rc::Rc,
@@ -135,7 +135,7 @@ impl App {
         if is_large {
             self.go(Page::Activity);
         } else {
-            self.refresh();
+            self.changed(What::JOB);
         }
         let app = Rc::downgrade(self);
         glib::timeout_add_local(BEAT, move || {
@@ -243,6 +243,9 @@ impl App {
         let notice = Notice { text: ending.text, bad: ending.is_bad };
         let message = (!self.is_focused() && !notice.text.is_empty()).then(|| message(&notice, &job.title));
         let record = job.recorder.ticket;
+        if has_worked && !notice.bad {
+            self.show_done(&job.task);
+        }
         if let Some(problem) = ending.problem {
             self.finished.replace(Some(Finished {
                 title: job.title,
@@ -477,7 +480,8 @@ impl App {
             Task::UpdatePrograms { names } => self.update_programs(names),
             Task::RestorePrograms { number } => self.restore_programs(number),
             Task::SetSplash { name } => self.set_splash(&name),
-            Task::Unknown => {}
+            // The page for the dots comes next.
+            Task::Dots(_) | Task::Unknown => {}
         }
     }
 
@@ -579,6 +583,7 @@ impl App {
             },
             move |(check, channels)| {
                 let is_offline = check.newest.is_empty() && !check.failed.is_empty();
+                app.busy.silent.set(is_offline);
                 if is_offline {
                     app.busy.checking.set(false);
                     app.tell("No answer from any source. Is there a connection to the internet?", true);
@@ -598,8 +603,11 @@ impl App {
             move || {
                 channels.iter().map(|channel| Index::update(channel).map(drop)).collect::<Result<Vec<()>>>()
             },
-            // What is new for the programs depends on these lists.
-            move |_| app.load(false),
+            // What is new for the programs depends on these lists, and so does the guess.
+            move |_| {
+                app.forget_guess();
+                app.load(false);
+            },
         );
     }
 
@@ -609,16 +617,24 @@ impl App {
         self.data.borrow().news().into_iter().filter(|(name, _)| !choices.left_out.contains(name)).collect()
     }
 
+    /// What is known about the update as it is chosen right now. While somebody ticks sources, what was known before
+    /// stays in `preview` until there is something newer.
+    pub(super) fn fitting_preview(&self) -> Option<Ref<'_, Preview>> {
+        let updates = self.chosen_updates();
+        let fits = |preview: &&Preview| preview.updates == updates;
+        Ref::filter_map(self.preview.borrow(), |preview| preview.as_ref().filter(fits)).ok()
+    }
+
     /// Finds out which packages the chosen update brings: at once as a guess, and then exactly.
     pub(super) fn look_ahead(self: &Rc<Self>) {
         let updates = self.chosen_updates();
-        if self.preview.borrow().as_ref().is_some_and(|preview| preview.updates == updates) {
+        if self.fitting_preview().is_some() {
             return;
         }
         self.stop_looking_ahead();
         self.busy.problem.replace(None);
-        self.preview.replace(None);
         if updates.is_empty() || self.is_working() {
+            self.preview.replace(None);
             self.changed_on(&[Page::Overview, Page::Updates], What::PREVIEW);
             return;
         }
@@ -652,6 +668,14 @@ impl App {
         );
     }
 
+    /// There are newer lists of packages, so it is worth to guess again.
+    fn forget_guess(&self) {
+        let mut preview = self.preview.borrow_mut();
+        if let Some(guess) = preview.as_mut().filter(|preview| preview.exact.is_none()) {
+            guess.updates.clear();
+        }
+    }
+
     fn show_preview(&self, preview: Preview) {
         let is_whole = preview.updates.len() == self.data.borrow().news().len();
         if is_whole && (preview.exact.is_some() || !preview.changes.list.is_empty()) {
@@ -668,7 +692,7 @@ impl App {
         else {
             return;
         };
-        let is_known = self.preview.borrow().as_ref().is_some_and(|preview| preview.exact.is_some());
+        let is_known = self.fitting_preview().is_none_or(|preview| preview.exact.is_some());
         if is_known || updates.is_empty() || self.is_working() || self.busy.ahead.borrow().is_some() {
             return;
         }

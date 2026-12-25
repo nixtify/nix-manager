@@ -81,6 +81,26 @@ const SCHEMES: [&str; 4] = ["://", "github:", "gitlab:", "sourcehut:"];
 /// Names that say nothing about anybody.
 const COMMON: [&str; 5] = ["root", "user", "nix", "nixos", "localhost"];
 
+/// A search for the next secret in a text in small letters, from a place on.
+type Finder = fn(&str, usize) -> Option<Range<usize>>;
+
+const FINDERS: [Finder; 5] = [next_line, next_token, next_login, next_parameter, next_value];
+
+/// Everything in a line that could be a secret, each with what stands before it.
+pub fn suspects(line: &str) -> Vec<(&str, &str)> {
+    let low = line.to_ascii_lowercase();
+    let mut found = Vec::new();
+    for next in FINDERS {
+        let mut at = 0;
+        while let Some(range) = next(&low, at) {
+            at = range.end;
+            found.push((&line[..range.start], &line[range]));
+        }
+    }
+    found.extend(key_start(&low).map(|start| line.split_at(start)));
+    found
+}
+
 /// Takes out what opens a door: tokens, passwords, private keys, and what is needed to log in to an address.
 pub fn secrets(text: &str) -> String {
     Secrets::default().take_out(text)
@@ -100,7 +120,7 @@ impl Secrets {
 
     fn without(&mut self, line: &str) -> String {
         let mut line = self.without_key(line);
-        for next in [next_line, next_token, next_login, next_parameter, next_value] {
+        for next in FINDERS {
             line = replace(&line, GONE, next);
         }
         line
@@ -109,7 +129,7 @@ impl Secrets {
     fn without_key(&mut self, line: &str) -> String {
         let low = line.to_ascii_lowercase();
         let end = low.trim_end().len();
-        if let Some(start) = low.find(KEY.0).filter(|start| low[*start..].contains("private key")) {
+        if let Some(start) = key_start(&low) {
             self.in_key = if low[start..].contains(KEY.1) { 0 } else { KEY_LINES };
             return format!("{}{GONE}{}", &line[..start], &line[end..]);
         }
@@ -125,6 +145,11 @@ impl Secrets {
         }
         line.into()
     }
+}
+
+/// Where a private key begins in a line in small letters.
+fn key_start(low: &str) -> Option<usize> {
+    low.find(KEY.0).filter(|start| low[*start..].contains("private key"))
 }
 
 /// Somebody and a computer whose traces are taken out.
@@ -434,6 +459,17 @@ mod tests {
         assert_eq!(parts.take_out("abc"), "[removed]");
         assert_eq!(parts.take_out("-----END RSA PRIVATE KEY-----"), "-----END RSA PRIVATE KEY-----");
         assert_eq!(parts.take_out("abc"), "abc");
+    }
+
+    #[test]
+    fn suspects_come_with_what_stands_before_them() {
+        let line = "token_color = \"red\"; password = \"two words\"";
+        assert_eq!(
+            suspects(line),
+            [("token_color = \"", "red"), ("token_color = \"red\"; password = \"", "two words")]
+        );
+        assert_eq!(suspects("# -----BEGIN PRIVATE KEY-----"), [("# ", "-----BEGIN PRIVATE KEY-----")]);
+        assert!(suspects("größer = 日本語").is_empty());
     }
 
     #[test]
