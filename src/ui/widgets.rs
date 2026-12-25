@@ -474,24 +474,6 @@ impl Frame {
     }
 }
 
-/// A titled card whose rows are divided by lines.
-pub struct Section(gtk::Box);
-
-impl Section {
-    pub fn new(page: &gtk::Box, title: &str) -> Self {
-        let card = card(0.0);
-        page.append(&titled(title, None, &card));
-        Self(card)
-    }
-
-    pub fn add(&self, row: &impl IsA<gtk::Widget>) {
-        if self.0.first_child().is_some() {
-            self.0.append(&separator());
-        }
-        self.0.append(row);
-    }
-}
-
 pub fn toggle(active: bool, changed: impl Fn(bool) + 'static) -> gtk::Switch {
     let switch = gtk::Switch::builder().active(active).valign(Align::Center).build();
     switch.connect_active_notify(move |switch| changed(switch.is_active()));

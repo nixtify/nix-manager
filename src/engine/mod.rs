@@ -14,7 +14,6 @@ pub mod details;
 pub mod dots;
 pub mod draft;
 pub mod edit;
-#[allow(dead_code, reason = "The page for it comes next")]
 pub mod ending;
 pub mod explain;
 pub mod facts;
@@ -40,7 +39,6 @@ pub mod nvml;
 pub mod origin;
 pub mod parts;
 pub mod past;
-#[allow(dead_code, reason = "The page for it comes next")]
 pub mod performance;
 pub mod place;
 pub mod prepare;

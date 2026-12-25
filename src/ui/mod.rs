@@ -9,7 +9,6 @@ mod diff;
 mod dots;
 mod draft;
 mod drawings;
-mod filled;
 #[cfg(debug_assertions)]
 mod film;
 mod generations;
@@ -66,7 +65,6 @@ use crate::{
     },
     theme::{self, Palette, Theme},
 };
-use bar::Bar;
 use data::{Data, Slow};
 use messages::Notice;
 use outlook::Ahead;
@@ -186,8 +184,6 @@ pub struct App {
     unseen: RefCell<Option<jobs::Unseen>>,
     /// What was said and is not gone yet.
     notices: RefCell<Vec<Rc<Notice>>>,
-    /// What a page that is not converted yet wants to have in the bar.
-    docked: RefCell<Option<Bar>>,
     view: RefCell<Option<window::View>>,
     /// The size of the monitor that the window was on last.
     screen: Cell<Option<(i32, i32)>>,
@@ -361,7 +357,6 @@ impl App {
             notices: RefCell::new(
                 problem.map(|text| Rc::new(Notice { text, bad: true })).into_iter().collect(),
             ),
-            docked: RefCell::default(),
             view: RefCell::default(),
             screen: Cell::default(),
             wanted: Cell::new(None),

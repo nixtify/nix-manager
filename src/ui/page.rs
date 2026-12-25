@@ -9,7 +9,7 @@ use std::{
 use gtk::{StackTransitionType, gdk, prelude::*};
 
 use super::{
-    App, activity, bar::Bar, dots::DotsPage, filled::Filled, generations::Generations, overview::Overview,
+    App, activity, bar::Bar, dots::DotsPage, generations::Generations, overview::Overview,
     performance::Performance, programs::Programs, settings::SettingsPage, spot, storage::Storage,
     system::System, updates::Updates,
 };
@@ -109,19 +109,18 @@ impl Page {
     }
 
     fn build(self, app: &Rc<App>) -> Rc<dyn Living> {
-        let fill = match self {
-            Self::Overview => return Rc::new(Overview::new(app)),
-            Self::Updates => return Rc::new(Updates::new(app)),
-            Self::Programs => return Programs::new(app),
-            Self::Dots => return Rc::new(DotsPage::new(app)),
-            Self::Performance => return Performance::new(app),
-            Self::Generations => return Rc::new(Generations::new(app)),
-            Self::Storage => return Rc::new(Storage::new(app)),
-            Self::System => return Rc::new(System::new(app)),
-            Self::Settings => return Rc::new(SettingsPage::new(app)),
-            Self::Activity => return Rc::new(activity::Activity::new(app)),
-        };
-        Rc::new(Filled::new(app, self, fill))
+        match self {
+            Self::Overview => Rc::new(Overview::new(app)),
+            Self::Updates => Rc::new(Updates::new(app)),
+            Self::Programs => Programs::new(app),
+            Self::Dots => Rc::new(DotsPage::new(app)),
+            Self::Performance => Performance::new(app),
+            Self::Generations => Rc::new(Generations::new(app)),
+            Self::Storage => Rc::new(Storage::new(app)),
+            Self::System => Rc::new(System::new(app)),
+            Self::Settings => Rc::new(SettingsPage::new(app)),
+            Self::Activity => Rc::new(activity::Activity::new(app)),
+        }
     }
 }
 
