@@ -216,8 +216,8 @@ fn failed(app: &Rc<App>, content: &gtk::Box, finished: &Finished) {
     clear(body);
     let words = column(6.0);
     words.append(&paragraph(&problem.title, &["figure"]));
-    if !problem.advice.is_empty() {
-        words.append(&paragraph(&problem.advice, &["dim"]));
+    if !problem.text().is_empty() {
+        words.append(&paragraph(&problem.text(), &["dim"]));
     }
     body.append(&words);
     if !problem.excerpt.is_empty() {

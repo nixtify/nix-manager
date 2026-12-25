@@ -6,10 +6,17 @@ use std::{
     process::Command,
 };
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde::Deserialize;
 
-use super::{explain::Problem, live::Live, run};
+use super::{
+    explain::{ASK_FOR_HELP, Problem, signal_name},
+    known::{self, Known},
+    live::Live,
+    reasons,
+    rules::{self, Facts},
+    run::{self, Outcome},
+};
 use crate::util::Cancel;
 
 const PKEXEC: &str = "/run/wrappers/bin/pkexec";
@@ -84,6 +91,8 @@ pub fn run(
             "This system cannot ask for the password",
             "Add “programs.nix-manager.enable = true” to the configuration. That sets up what is missing.",
         )
+        .because("NixOS has no part here that can ask for it.")
+        .after_change()
         .into());
     };
     command.args(arguments);
@@ -138,26 +147,19 @@ pub fn run(
     live.lock().is_critical = false;
     let outcome = outcome?;
     if !is_ready {
-        return Err(match outcome.code {
-            Some(126) => Problem::new("The password was not given", "Nothing was changed."),
-            _ if words.iter().any(|line| line.contains("No authentication agent")) => Problem::new(
-                "Nothing here can ask for the password",
-                "Your desktop needs a Polkit agent. Noctalia has one: switch on “Polkit Agent” in its settings. Nothing was changed.",
-            ),
-            Some(127) => {
-                Problem::new("The system said no", "This user may not do that. Nothing was changed.")
-            }
-            _ => Problem {
-                title: "The part for admin rights did not start".into(),
-                advice: "Nothing was changed.".into(),
-                excerpt: tail(&words),
-            },
-        }
-        .into());
+        return Err(not_started(&outcome, &words).into());
     }
-    set.context("The system was changed, but the configuration folder was not")?;
+    set.map_err(|error| {
+        Problem::new("flake.lock could not be written", "Give the folder to your user, then build once more.")
+            .because("The system is new, but your configuration still has the old sources.")
+            .showing(format!("{error:#}"))
+            .after_change()
+    })?;
     if !error.is_empty() {
-        return Err(Problem { title: error, advice: String::new(), excerpt: tail(&words) }.into());
+        return Err(Problem::new(error, ASK_FOR_HELP)
+            .because("The part for admin rights stopped with this.")
+            .showing(tail(&words))
+            .into());
     }
     match code {
         Some(0) => Ok(done),
@@ -168,12 +170,49 @@ pub fn run(
             }
             Ok(done)
         }
-        _ => Err(Problem {
-            title: "The new system could not take over completely".into(),
-            advice: "It is in the list of generations. You can go back to the one before at any time.".into(),
-            excerpt: tail(&words),
-        }
-        .into()),
+        Some(code) => Err(not_done(code, &words).into()),
+        None => Err(cut_off(&outcome).into()),
+    }
+}
+
+/// Why nothing began.
+fn not_started(outcome: &Outcome, words: &[String]) -> Problem {
+    match outcome.code {
+        Some(126) => Problem::new("The password was not given", "Try again when you have it at hand.")
+            .because("The question was closed without an answer."),
+        _ if words.iter().any(|line| line.contains("No authentication agent")) => Problem::new(
+            "Nothing here can ask for the password",
+            "Start the Polkit agent of your desktop. Noctalia has one: “Polkit Agent” in its settings.",
+        )
+        .because("That needs a small program that belongs to the desktop, and none is running.")
+        .after_change(),
+        Some(127) => Problem::new("The system said no", "Try again, and look at the keyboard layout.")
+            .because("Either the password was wrong, or your user may not do that."),
+        _ => Problem::new("The part for admin rights did not start", ASK_FOR_HELP)
+            .because(ended(outcome))
+            .showing(tail(words)),
+    }
+}
+
+/// Why the switch did not go well, in the words of `reasons.rs`.
+fn not_done(code: i32, words: &[String]) -> Problem {
+    let text = format!("code {code}\n{}\n", words.join("\n"));
+    let told = rules::first(reasons::SWITCH, &text, "", &Facts::default(), &Known::default());
+    let problem = told.map(|(_, problem)| problem).unwrap_or_default();
+    // The last lines say more than the first ones.
+    if problem.excerpt.is_empty() { problem } else { problem.showing(tail(words)) }
+}
+
+/// The part for admin rights is gone, but what it has started can go on without it.
+fn cut_off(outcome: &Outcome) -> Problem {
+    Problem::new("The switch was cut off", "Try again. That is safe.").because(ended(outcome))
+}
+
+fn ended(outcome: &Outcome) -> String {
+    match (outcome.code, outcome.signal) {
+        (Some(code), _) => format!("It ended with code {code}."),
+        (_, Some(signal)) => format!("It was stopped by signal {signal} ({}).", signal_name(signal)),
+        _ => "It ended without a word.".into(),
     }
 }
 
@@ -215,15 +254,9 @@ fn read(line: &str, live: &Live, done: &mut Done) {
             .filter(|unit| !unit.is_empty())
             .collect()
     };
-    let named = |units: &[String]| match units {
-        [] => String::new(),
-        [one] => one.clone(),
-        [one, two] => format!("{one} and {two}"),
-        [one, two, rest @ ..] => format!("{one}, {two} and {} more", rest.len()),
-    };
     if let Some((_, list)) = line.split_once("warning: the following units failed:") {
         done.failed = units(list);
-        live.tell("alert", format!("Did not start: {}", named(&done.failed)), true);
+        live.tell("alert", format!("Did not start: {}", known::names(&done.failed)), true);
     } else if let Some((what, list)) = line.split_once(" the following units:") {
         let list = units(list);
         let what = match what.trim() {
@@ -233,7 +266,7 @@ fn read(line: &str, live: &Live, done: &mut Done) {
             "reloading" => "Reloading",
             _ => return,
         };
-        live.now(format!("{what} {}", named(&list)));
+        live.now(format!("{what} {}", known::names(&list)));
         list.iter().for_each(|unit| live.line(unit, what));
     } else if line.starts_with("activating the configuration") {
         live.now("Activating the configuration");
@@ -250,7 +283,7 @@ fn tail(words: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{super::explain::Again, *};
 
     #[test]
     fn services_are_named() {
@@ -260,5 +293,28 @@ mod tests {
         read("warning: the following units failed: x.service", &live, &mut done);
         assert_eq!(done.failed, ["x"]);
         assert_eq!(live.lock().events.len(), 1);
+    }
+
+    #[test]
+    fn every_end_of_a_switch_has_a_reason() {
+        let title = |code, line: &str| {
+            let problem = not_done(code, &["starting".into(), line.into()]);
+            assert!(!problem.reason.is_empty() && !problem.advice.is_empty(), "{problem:?}");
+            (problem.title, problem.again)
+        };
+        let full = "OSError: [Errno 28] No space left on device: '/boot/EFI/nixos/initrd'";
+        assert_eq!(title(1, full), ("There is no room in /boot".into(), Again::AfterChange));
+        assert_eq!(title(1, "Failed to install bootloader").0, "The boot menu could not be written");
+        assert_eq!(title(1, "Pre-switch checks failed").0, "NixOS refused to switch");
+        assert_eq!(title(2, "Activation script snippet 'agenix' failed (1)").0, "“agenix” did not work");
+        assert_eq!(title(2, "Failed to run activate script").0, "A part of the new system did not start");
+        assert_eq!(title(11, "Could not acquire lock").0, "Another switch is running");
+        let loaded = "Failed to start transient service unit: Unit x.service was already loaded or has a fragment file.";
+        assert_eq!(title(1, loaded), ("Another switch is running".into(), Again::Helps));
+        assert_eq!(title(3, "strange").0, "The switch did not work");
+
+        let end = |code, signal| Outcome { code, signal, stdout: String::new() };
+        assert_eq!(not_started(&end(Some(126), None), &[]).title, "The password was not given");
+        assert_eq!(cut_off(&end(None, Some(9))).reason, "It was stopped by signal 9 (killed).");
     }
 }

@@ -186,11 +186,10 @@ pub fn read(list: &str, text: &str) -> Result<Content, Problem> {
 fn mistake(list: &str, text: &str, error: &toml::de::Error) -> Problem {
     let start = error.span().map_or(0, |span| span.start);
     let number = text.bytes().take(start).filter(|byte| *byte == b'\n').count();
-    Problem {
-        title: format!("{list} has a mistake"),
-        advice: format!("Line {} cannot be read: {}.", number + 1, error.message().trim_end_matches('.')),
-        excerpt: text.lines().nth(number).unwrap_or_default().trim().to_string(),
-    }
+    Problem::new(format!("{list} has a mistake"), "Correct the file, then try again.")
+        .because(format!("Line {} cannot be read: {}.", number + 1, error.message().trim_end_matches('.')))
+        .showing(text.lines().nth(number).unwrap_or_default().trim())
+        .after_change()
 }
 
 /// The text with one change. Everything that has nothing to do with it stays letter by letter.
@@ -592,7 +591,7 @@ obsidian = true
         let text = "[Media]\nmpv = true\nvlc = tru\n";
         let problem = read("packages.toml", text).unwrap_err();
         assert_eq!(problem.title, "packages.toml has a mistake");
-        assert_eq!(problem.advice, "Line 3 cannot be read: invalid boolean, expected `true`.");
+        assert_eq!(problem.reason, "Line 3 cannot be read: invalid boolean, expected `true`.");
         assert_eq!(problem.excerpt, "vlc = tru");
         assert_eq!(change(text, &add("sox", "Media")).unwrap_err(), problem);
         assert!(read("", "[Media]\nmpv = true\nmpv = false\n").is_err());

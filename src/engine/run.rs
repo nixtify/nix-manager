@@ -2,7 +2,7 @@
 
 use std::{
     io::{BufRead, BufReader, Read, Write},
-    os::unix::process::CommandExt,
+    os::unix::process::{CommandExt, ExitStatusExt},
     process::{Child, Command, Stdio},
     sync::{
         Arc,
@@ -113,7 +113,9 @@ pub fn read_within(mut command: Command, limit: Duration) -> Result<String> {
 
 /// What a long command left behind.
 pub struct Outcome {
+    /// Nothing if it did not end by itself. Then there is the signal that ended it.
     pub code: Option<i32>,
+    pub signal: Option<i32>,
     pub stdout: String,
 }
 
@@ -188,11 +190,14 @@ pub fn follow(
     let stdout = printed.join().unwrap_or_default();
     stdout.lines().for_each(|text| log.line(text));
     cancel.check()?;
-    let code = status?.code();
-    if code != Some(0) {
-        log.line(&code.map_or("(it was killed)".into(), |code| format!("(it ended with {code})")));
+    let status = status?;
+    let (code, signal) = (status.code(), status.signal());
+    match (code, signal) {
+        (Some(0), _) => {}
+        (Some(code), _) => log.line(&format!("(it ended with {code})")),
+        (None, signal) => log.line(&format!("(it was ended by signal {})", signal.unwrap_or_default())),
     }
-    Ok(Outcome { code, stdout })
+    Ok(Outcome { code, signal, stdout })
 }
 
 fn signal(child: &Child, number: i32) {

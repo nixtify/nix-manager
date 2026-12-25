@@ -294,11 +294,7 @@ impl Writer {
         self.record.ended = check::now();
         self.record.seconds = self.start.elapsed().as_secs();
         (self.record.text, self.record.is_bad) = (clean(&ending.text), ending.is_bad);
-        self.record.problem = ending.problem.map(|problem| Problem {
-            title: clean(&problem.title),
-            advice: clean(&problem.advice),
-            excerpt: clean(&problem.excerpt),
-        });
+        self.record.problem = ending.problem.map(|problem| problem.with_texts(clean));
         if let Some(folder) = &self.folder {
             // The disk may be full, and now the room is needed.
             let _ = folder.running.set_len(0);

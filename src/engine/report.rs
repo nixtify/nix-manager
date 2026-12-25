@@ -91,8 +91,8 @@ fn tried(subject: &Subject, live: &Live) -> String {
 
 fn reason(problem: &Problem) -> String {
     let mut text = format!("## What went wrong\n\n{}\n", problem.title);
-    if !problem.advice.is_empty() {
-        text += &format!("\n{}\n", problem.advice);
+    if !problem.text().is_empty() {
+        text += &format!("\n{}\n", problem.text());
     }
     if !problem.excerpt.is_empty() {
         text += &format!("\n{}", block(&problem.excerpt.lines().collect::<Vec<_>>()));
@@ -174,7 +174,7 @@ It failed in the step “Download and build”, after 1 min 05 s.
 
 bad 1.0 does not build
 
-Wait for a fix.
+It broke. Wait for a fix.
 
 ````
 ```
@@ -225,7 +225,7 @@ error: Cannot build '/nix/store/0w772i5xyyacdxa8qnhrkcmnzfm31rrf-nixos-system-[c
         let record = r#"{"title":"Updating 1 source","seconds":65,"step":"Download and build","end":"Failed",
             "task":{"Prepare":{"updates":{"nixpkgs":"def"},"switches":{"my.kernel":"latest"}}},
             "sources":[["nixpkgs","abc","def"]],
-            "problem":{"title":"bad 1.0 does not build","advice":"Wait for a fix.",
+            "problem":{"title":"bad 1.0 does not build","reason":"It broke.","advice":"Wait for a fix.",
                 "excerpt":"```\nmake: *** [Makefile:12: all] Error 1"},
             "versions":{"program":"1.2.3","system":"27.05","architecture":"x86_64"}}"#;
         let record = Record { number: 1, ..serde_json::from_str(record).unwrap() };

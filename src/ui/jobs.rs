@@ -435,7 +435,7 @@ impl App {
             let Finished { title, problem, .. } = finished;
             (
                 finished.record.clone(),
-                [title, &problem.title, &problem.advice, "", &problem.excerpt].join("\n"),
+                [title, &problem.title, &problem.text(), "", &problem.excerpt].join("\n"),
             )
         }) else {
             return;

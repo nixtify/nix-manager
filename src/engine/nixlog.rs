@@ -2,7 +2,8 @@
 
 use std::{
     borrow::Cow,
-    collections::{HashMap, VecDeque},
+    collections::HashMap,
+    path::{Path, PathBuf},
     process::Command,
     time::{Duration, Instant},
 };
@@ -11,9 +12,11 @@ use anyhow::Result;
 use serde::Deserialize;
 
 use super::{
-    explain::{self, Failure},
+    explain::{self, Build, Failure, Problem},
+    known::Known,
     live::{Doing, ItemKind, ItemState, Live},
-    run, store,
+    run::{self, Outcome},
+    store,
 };
 use crate::util::Cancel;
 
@@ -36,6 +39,8 @@ mod number {
 
 /// How many of the last lines of a build are kept, in case it fails.
 const TAIL: usize = 40;
+/// The level of what is not good, but does not stop the work.
+const WARNING: u32 = 1;
 /// What Nix says beyond this level is only about itself.
 const TALKATIVE: u32 = 4;
 
@@ -80,7 +85,7 @@ impl Field<'_> {
 enum Work {
     /// Downloading or copying a path of the store.
     Path(String),
-    Build(String, VecDeque<String>),
+    Build(Build),
     Transfer(u64),
     /// A source with its revision, and what comes after this.
     Source(String, String, Doing),
@@ -138,10 +143,18 @@ impl Reader {
         self
     }
 
+    /// What went wrong, once the command has ended. `folder` is where the configuration is.
+    pub fn explain(&mut self, outcome: &Outcome, folder: PathBuf) -> Problem {
+        let mut failure = std::mem::take(&mut self.failure);
+        failure.known = Known { folder, ..Known::here() };
+        (failure.code, failure.signal) = (outcome.code, outcome.signal);
+        failure.explain()
+    }
+
     pub fn line(&mut self, line: &str) {
         let Some(json) = line.strip_prefix("@nix ") else {
             if !line.trim().is_empty() {
-                self.failure.say(line);
+                self.failure.hear(line);
             }
             return;
         };
@@ -174,7 +187,7 @@ impl Reader {
                     let item = live.item(first, ItemKind::Build);
                     (item.state, item.since) = (ItemState::Active, Some(Instant::now()));
                 }
-                Work::Build(first.to_string(), VecDeque::new())
+                Work::Build(Build { path: first.to_string(), ..Build::default() })
             }
             number::FILE_TRANSFER => Work::Transfer(0),
             number::FETCH_TREE | number::UNKNOWN => {
@@ -210,19 +223,25 @@ impl Reader {
                 item.done = line.fields.first().map_or(0, Field::number);
                 item.size = line.fields.get(1).map_or(0, Field::number);
             }
-            (number::PHASE, Work::Build(path, _)) if self.shows_plan => {
-                let phase = phase(line.fields.first().map(Field::text).unwrap_or_default());
-                self.live.lock().item(path, ItemKind::Build).phase = phase;
+            (number::PHASE, Work::Build(build)) => {
+                build.phase = line.fields.first().map(Field::text).unwrap_or_default().to_string();
+                if self.shows_plan {
+                    self.live.lock().item(&build.path, ItemKind::Build).phase = phase(&build.phase);
+                }
             }
-            (number::LOG_LINE, Work::Build(path, tail)) => {
-                if tail.len() == TAIL {
-                    tail.pop_front();
-                }
+            (number::LOG_LINE, Work::Build(build)) => {
                 let text = explain::plain(line.fields.first().map(Field::text).unwrap_or_default());
-                if self.shows_plan && !text.trim().is_empty() {
-                    self.live.lock().item(path, ItemKind::Build).said = text.trim().to_string();
+                // Not every builder tells Nix itself what it does.
+                if let Some(phase) = text.strip_prefix("Running phase: ") {
+                    build.phase = phase.trim().to_string();
                 }
-                tail.push_back(text);
+                if self.shows_plan && !text.trim().is_empty() {
+                    self.live.lock().item(&build.path, ItemKind::Build).said = text.trim().to_string();
+                }
+                if build.lines.len() == TAIL {
+                    build.lines.pop_front();
+                }
+                build.lines.push_back(text);
             }
             _ => {}
         }
@@ -241,9 +260,9 @@ impl Reader {
                     }
                 }
             }
-            Some(Work::Build(path, tail)) => {
-                self.failure.remember_build(&path, tail.into());
-                self.end(&path, ItemKind::Build);
+            Some(Work::Build(build)) => {
+                self.end(&build.path, ItemKind::Build);
+                self.failure.remember_build(build);
             }
             _ => {}
         }
@@ -302,12 +321,13 @@ impl Reader {
         } else if line.level == 0 {
             let text = explain::plain(text);
             if self.shows_plan
-                && text.contains("builder failed")
-                && let Some(path) = text.split('\'').find(|part| part.ends_with(".drv"))
+                && let Some((path, _)) = explain::broken(&text)
             {
-                self.live.lock().item(path, ItemKind::Build).state = ItemState::Failed;
+                self.live.lock().item(&path, ItemKind::Build).state = ItemState::Failed;
             }
             self.failure.say(&text);
+        } else if line.level == WARNING {
+            self.failure.warn(text);
         }
     }
 }
@@ -359,9 +379,10 @@ pub fn follow(command: Command, cancel: &Cancel, reader: &mut Reader) -> Result<
     let mut command = command;
     command.args(["--log-format", "internal-json"]);
     let log = reader.live.log.clone();
+    let folder = command.get_current_dir().map(Path::to_path_buf).unwrap_or_default();
     let outcome = run::follow(command, &log, cancel, |line| reader.line(line))?;
     if !outcome.is_ok() {
-        return Err(std::mem::take(&mut reader.failure).explain().into());
+        return Err(reader.explain(&outcome, folder).into());
     }
     Ok(outcome.stdout)
 }

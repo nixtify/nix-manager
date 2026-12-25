@@ -46,7 +46,7 @@ pub fn fill(app: &Rc<App>, content: &gtk::Box) {
     }
     if let Some(problem) = &*app.busy.problem.borrow() {
         let title = format!("This update would not work: {}", problem.title);
-        content.append(&notice("alert", &title, &problem.advice, true));
+        content.append(&notice("alert", &title, &problem.text(), true));
     }
     if !data.unknown_files.is_empty() {
         let files = data.unknown_files.iter().take(3).cloned().collect::<Vec<_>>().join(", ");

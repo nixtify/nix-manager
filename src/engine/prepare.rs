@@ -40,6 +40,9 @@ pub const SWITCH_STEPS: [(&str, &str); 2] = [(PASSWORD, "lock"), (SWITCH, "power
 /// How many old lock files are kept.
 const KEPT_LOCKS: usize = 10;
 
+/// How many warnings of the configuration are shown.
+const NOTES: usize = 5;
+
 /// What somebody wants to have: newer sources, other switches, or simply what the configuration says.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Order {
@@ -80,6 +83,8 @@ pub struct Worked {
     pub fetches: Vec<String>,
     pub download: u64,
     pub unpacked: u64,
+    /// What the configuration warns about, although it works.
+    pub notes: Vec<String>,
 }
 
 /// A system that is built and waits to be switched on.
@@ -180,6 +185,7 @@ pub fn work_out(
             command.arg(format!("{}.drvPath", place.system()));
             let mut reader = Reader::new(live).without_tiles();
             reader.files_expected = place::recall(&counted).unwrap_or(5000);
+            reader.failure.known.folder.clone_from(&place.folder);
             let recipe = nixlog::follow(command, cancel, &mut reader);
             let _ = fs::remove_file(&lock_file);
             let recipe = recipe?;
@@ -188,7 +194,12 @@ pub fn work_out(
             if reader.files > 500 {
                 let _ = place::remember(&counted, &reader.files);
             }
-            Worked { key: key.clone(), recipe: recipe.trim().to_string(), ..Worked::default() }
+            Worked {
+                key: key.clone(),
+                recipe: recipe.trim().to_string(),
+                notes: reader.failure.notes(),
+                ..Worked::default()
+            }
         }
     };
     if !worked.recipe.ends_with(".drv") {
@@ -307,6 +318,10 @@ fn build(
         live.line(name, store::split_name(path).1);
     }
     warnings.extend(lists::left_out(&system));
+    warnings.extend(worked.notes.iter().take(NOTES).cloned());
+    if worked.notes.len() > NOTES {
+        warnings.push(format!("The configuration warns about {} more things", worked.notes.len() - NOTES));
+    }
     let changes = if running.is_empty() || running == system {
         Changes::default()
     } else {

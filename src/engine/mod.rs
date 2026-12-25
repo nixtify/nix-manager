@@ -1,5 +1,7 @@
 //! Everything that the program knows about NixOS. Nothing in here knows about windows.
 
+pub mod ahead;
+mod blame;
 pub mod check;
 pub mod commits;
 #[allow(dead_code, reason = "The page for it comes next")]
@@ -11,6 +13,7 @@ pub mod generations;
 pub mod gpu;
 pub mod history;
 pub mod index;
+pub mod known;
 pub mod listfile;
 #[allow(dead_code, unused_imports, reason = "The page for it comes next")]
 pub mod lists;
@@ -23,10 +26,12 @@ pub mod prepare;
 pub mod preview;
 pub mod profiles;
 pub mod pull;
+mod reasons;
 pub mod recorder;
 pub mod redact;
 pub mod report;
 pub mod root;
+mod rules;
 pub mod run;
 pub mod splash;
 pub mod status;
