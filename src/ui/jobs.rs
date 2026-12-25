@@ -26,6 +26,7 @@ use crate::{
         ahead::Doubt,
         changed::Changed,
         check::{Check, now},
+        dots,
         explain::{ASK_FOR_HELP, Problem, guarded},
         generations,
         history::{self, End, History, Record, Subject, Task},
@@ -99,6 +100,13 @@ pub struct Unseen {
     _hold: gio::ApplicationHoldGuard,
 }
 
+impl Job {
+    /// Whether the page that it was started from shows how it goes and what came of it.
+    pub fn is_in_place(&self) -> bool {
+        matches!(self.task, Task::Dots(_) | Task::SignIn)
+    }
+}
+
 impl App {
     pub(super) fn is_working(&self) -> bool {
         self.job.borrow().is_some()
@@ -106,7 +114,7 @@ impl App {
 
     /// Runs something slow on another thread. It goes on without a window. A large job has a page of its own, a small
     /// one only its place in the sidebar. `then` puts the result in place and says in a few words what it is.
-    fn start<T: Send + 'static>(
+    pub(super) fn start<T: Send + 'static>(
         self: &Rc<Self>,
         subject: Subject,
         steps: &Steps,
@@ -234,6 +242,8 @@ impl App {
     fn finish(self: &Rc<Self>, job: Job, ending: Ending, written: async_channel::Receiver<()>) {
         let has_step = |name: &str| job.live.lock().steps.iter().any(|step| step.name == name);
         let is_on_page = self.page.get() == Page::Activity;
+        let is_on_its_own = job.is_in_place() && self.page.get() == job.from && self.is_visible();
+        let says_itself = is_on_its_own && matches!(job.task, Task::Dots(dots::Order::Sync(_)));
         let has_worked = ending.end == End::Worked;
         // A new system waits on that page for an answer. A switch is best seen on the Overview.
         let waits = has_worked && has_step(prepare::COMPARE) && self.data.borrow().prepared.is_some();
@@ -262,8 +272,9 @@ impl App {
             }));
         }
         let stays = is_on_page && (waits || self.finished.borrow().is_some());
+        let has_failed = self.finished.borrow().is_some();
         // A failure has a page of its own, and its place says so until somebody has seen it.
-        if !stays && self.finished.borrow().is_none() {
+        if !stays && !has_failed && !says_itself {
             self.tell(notice.text, notice.bad);
         }
         glib::spawn_future_local(Rc::clone(self).let_go(job.hold, record, written, message));
@@ -272,6 +283,9 @@ impl App {
         }
         if is_on_page && !stays {
             self.go(to)
+        } else if is_on_its_own && has_failed {
+            // Somebody waits for it there, and the reason needs more room.
+            self.go(Page::Activity)
         } else {
             self.refresh()
         }
@@ -498,8 +512,9 @@ impl App {
             Task::UpdatePrograms { names } => self.update_programs(names),
             Task::RestorePrograms { number } => self.restore_programs(number),
             Task::SetSplash { name } => self.set_splash(&name),
-            // The page for the dots comes next.
-            Task::Dots(_) | Task::Unknown => {}
+            Task::Dots(order) => self.obey(order),
+            Task::SignIn => self.sign_in(),
+            Task::Unknown => {}
         }
     }
 
@@ -672,6 +687,15 @@ impl App {
         }
         let list = self.data.borrow().generations.clone();
         self.weigh_with(move || Store::read(&list));
+    }
+
+    /// The same for a page that shows it, unless it is known already or cannot be read.
+    pub(super) fn weigh_if_unknown(self: &Rc<Self>) {
+        if self.slow.borrow().store.is_none() && self.busy.unreadable.borrow().is_none() {
+            // Not right now, because it brings the page in line again.
+            let app = Rc::clone(self);
+            glib::idle_add_local_once(move || app.weigh());
+        }
     }
 
     /// The same for a store of which is known what is different, which only takes a moment.

@@ -24,6 +24,8 @@ mod imp {
         pub(super) inside: RefCell<Option<gtk::Box>>,
         /// The content, or the words that stand there without any.
         pub(super) body: RefCell<Option<gtk::Stack>>,
+        /// The content that is seen while there are no such words.
+        pub(super) seen: RefCell<Option<gtk::Widget>>,
     }
 
     #[glib::object_subclass]
@@ -334,19 +336,42 @@ impl Pane {
 
     /// What scrolls. Something that scrolls on its own, like a `List`, is only given its room.
     pub fn set_content(&self, content: &impl IsA<gtk::Widget>) {
-        if let Some(inside) = &*self.imp().inside.borrow() {
-            content.add_css_class("content");
-            let body = gtk::Stack::builder().vhomogeneous(false).vexpand(true).build();
-            body.add_child(&Soft::around(content));
-            inside.append(&body);
-            self.imp().body.replace(Some(body));
+        self.turn_to(&self.add_content(content));
+    }
+
+    /// Adds something else that can stand there. What comes back is for `turn_to`, and keeps its position until then.
+    pub fn add_content(&self, content: &impl IsA<gtk::Widget>) -> gtk::Widget {
+        let own = self.imp();
+        content.add_css_class("content");
+        let soft: gtk::Widget = Soft::around(content).upcast();
+        let body = own
+            .body
+            .borrow_mut()
+            .get_or_insert_with(|| {
+                let body = gtk::Stack::builder().vhomogeneous(false).vexpand(true).build();
+                self.add_row(&body);
+                body
+            })
+            .clone();
+        body.add_child(&soft);
+        soft
+    }
+
+    /// Shows one of the contents, or gets it ready behind the words that stand there now.
+    pub fn turn_to(&self, content: &gtk::Widget) {
+        let own = self.imp();
+        let before = own.seen.replace(Some(content.clone()));
+        if let Some(body) = &*own.body.borrow()
+            && (before.is_none() || body.visible_child() == before)
+        {
+            body.set_visible_child(content);
         }
     }
 
     /// Shows this in the middle, in place of the content. With `None` the content is there again.
     pub fn say(&self, words: Option<&gtk::Widget>) {
         let Some(body) = &*self.imp().body.borrow() else { return };
-        let Some(content) = body.first_child() else { return };
+        let Some(content) = self.imp().seen.borrow().clone() else { return };
         if let Some(words) = words {
             words.set_valign(gtk::Align::Center);
             // The same words can come again and again.
@@ -354,10 +379,10 @@ impl Pane {
                 body.add_child(words);
             }
         }
+        let before = body.visible_child().filter(|before| !before.is::<Soft>() && Some(before) != words);
         body.set_visible_child(words.unwrap_or(&content));
         // Only one of them is needed at a time.
-        let others = std::iter::successors(content.next_sibling(), WidgetExt::next_sibling);
-        others.filter(|other| Some(other) != words).for_each(|other| body.remove(&other));
+        before.inspect(|before| body.remove(before));
     }
 }
 

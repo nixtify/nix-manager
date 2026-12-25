@@ -36,6 +36,13 @@ impl Head {
         self
     }
 
+    /// Something else that stands there, like a switch.
+    pub fn with(self, aside: &impl IsA<gtk::Widget>) -> Self {
+        aside.set_valign(Align::Center);
+        self.widget.append(aside);
+        self
+    }
+
     pub fn show(&self, title: &str, note: &str) {
         set_text(&self.title, title);
         set_text(&self.note, note);

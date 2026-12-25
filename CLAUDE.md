@@ -28,9 +28,9 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
     the module of NixOS for it, `weight.rs` asks Nix what it would download.
   - `dots/`: folders of `~/.config` that the command `dots` keeps in the repository of the configuration. `mod.rs` has the
     state and the orders. `git.rs` is the only one that knows Git, `folders.rs` says where each folder stands and
-    `caution.rs` why it is better left out, `changes.rs` and `lines.rs` what is different, `sync.rs` brings both sides
-    together, `moves.rs` takes folders in and out, `versions.rs` takes back earlier ones, `copies.rs` keeps what is
-    replaced, `trouble.rs` explains what Git says.
+    `caution.rs` why it is better left out, `files.rs` what is in it, `changes.rs` and `lines.rs` what is different,
+    `sync.rs` brings both sides together, `moves.rs` takes folders in and out, `versions.rs` takes back earlier ones,
+    `copies.rs` keeps what is replaced, `trouble.rs` explains what Git says.
   - `login.rs`: whether the server of a repository lets somebody in, and signing in to GitHub.
   - `status.rs`: what `nix-manager status` and `check` print for bars and scripts.
   - `facts.rs` says what computer this is and what is wrong with it, `vitals.rs` how busy it is right now, and
@@ -51,6 +51,8 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
   - Each page has its own file, and a folder if it has parts. The Overview is made of modules: `mosaic.rs` lays them
     out, `pulse.rs` has those with live numbers. A job is shown by `activity.rs`: `stage.rs` while it runs, with
     `verses.rs` for its steps and `ticker.rs` for lines that move up.
+  - `dots/`: `known.rs` has what is known and chosen, `loading.rs` reads it, `orders.rs` asks and starts what changes
+    something, and the others show one part each.
   - `performance/`: `mod.rs` is the page, `feed.rs` asks for numbers while somebody can see it, and `record.rs` keeps the
     last ones. `picture.rs` is what all drawings have in common, `columns.rs`, `cores.rs` and `blocks.rs` are the
     drawings, `device.rs` is a pane that can grow, `plans.rs` its maps. `order.rs` sorts the list, `ending.rs` asks
@@ -114,6 +116,9 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
 
 `NIX_MANAGER_HELPER=/path/to/script` replaces the helper in debug builds, so that nothing is switched. `root.rs`
 says what the script has to print. Everything else is real: "Clean up" deletes at once.
+
+`NIX_MANAGER_DOTS=/some/file` replaces `/etc/dots.conf` in debug builds. Two clones of a bare repository are enough to
+try the dots.
 
 `NIX_MANAGER_FILM=/some/folder` saves the first pictures of the window in debug builds, and a report that shows what
 flickers. Look at it after every change to an animation.

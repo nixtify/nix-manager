@@ -9,8 +9,8 @@ use std::{
 use gtk::{gdk, prelude::*};
 
 use super::{
-    App, activity, bar::Bar, filled::Filled, generations, overview::Overview, performance::Performance,
-    programs, settings, spot, storage::Storage, system, updates::Updates,
+    App, activity, bar::Bar, dots::DotsPage, filled::Filled, generations::Generations, overview::Overview,
+    performance::Performance, programs, settings, spot, storage::Storage, system, updates::Updates,
 };
 use crate::config::WindowMode;
 
@@ -24,6 +24,8 @@ pub enum Page {
     Generations,
     Storage,
     Programs,
+    /// Only on a computer with `dots`.
+    Dots,
     Performance,
     System,
     /// The job. Its button is the place for the job in the sidebar.
@@ -32,12 +34,13 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Overview,
         Self::Updates,
         Self::Generations,
         Self::Storage,
         Self::Programs,
+        Self::Dots,
         Self::Performance,
         Self::System,
         Self::Activity,
@@ -47,15 +50,6 @@ impl Page {
     /// These two stand at the end of the navigation, so that nothing else moves when one comes and goes.
     pub fn is_last(self) -> bool {
         matches!(self, Self::Activity | Self::Settings)
-    }
-
-    /// The keys that lead to it.
-    pub fn keys(self) -> Option<String> {
-        match self {
-            Self::Activity => None,
-            Self::Settings => Some("Ctrl+,".into()),
-            page => Self::ALL.iter().position(|other| *other == page).map(|at| format!("Ctrl+{}", at + 1)),
-        }
     }
 
     pub fn named(word: &str) -> Option<Self> {
@@ -69,6 +63,7 @@ impl Page {
             Self::Generations => "Generations",
             Self::Storage => "Storage",
             Self::Programs => "Programs",
+            Self::Dots => "Dots",
             Self::Performance => "Performance",
             Self::System => "System",
             Self::Settings => "Settings",
@@ -83,6 +78,7 @@ impl Page {
             Self::Generations => "layers",
             Self::Storage => "drive",
             Self::Programs => "box",
+            Self::Dots => "link",
             Self::Performance => "cpu",
             Self::System => "switches",
             Self::Settings => "settings",
@@ -104,8 +100,9 @@ impl Page {
         let fill = match self {
             Self::Overview => return Rc::new(Overview::new(app)),
             Self::Updates => return Rc::new(Updates::new(app)),
+            Self::Dots => return Rc::new(DotsPage::new(app)),
             Self::Performance => return Performance::new(app),
-            Self::Generations => generations::fill,
+            Self::Generations => return Rc::new(Generations::new(app)),
             Self::Storage => return Rc::new(Storage::new(app)),
             Self::Programs => programs::fill,
             Self::System => system::fill,
@@ -136,7 +133,6 @@ impl What {
     pub const ALL: Self = Self(u8::MAX);
 
     /// Whether at least one of these is among them.
-    #[allow(dead_code, reason = "for pages with parts that are slow to bring in line")]
     pub fn has(self, any: Self) -> bool {
         self.0 & any.0 != 0
     }
@@ -268,8 +264,24 @@ impl App {
         self.view.borrow().as_ref().map(|view| Rc::clone(&view.pages))
     }
 
+    /// The pages that make sense on this computer.
+    pub(super) fn pages_here(&self) -> impl Iterator<Item = Page> {
+        let has_dots = self.dots.borrow().place.is_some();
+        Page::ALL.into_iter().filter(move |page| has_dots || *page != Page::Dots)
+    }
+
+    /// The keys that lead to a page.
+    pub(super) fn keys_to(&self, page: Page) -> Option<String> {
+        match page {
+            Page::Activity => None,
+            Page::Settings => Some("Ctrl+,".into()),
+            page => self.pages_here().position(|other| other == page).map(|at| format!("Ctrl+{}", at + 1)),
+        }
+    }
+
     /// Shows a page.
     pub(super) fn go(self: &Rc<Self>, page: Page) {
+        let page = self.pages_here().find(|one| *one == page).unwrap_or(Page::Overview);
         self.page.set(page);
         let Some(pages) = self.pages() else { return };
         let living = pages.get(self, page);
@@ -326,7 +338,13 @@ impl App {
         let Some(living) = self.pages().and_then(|pages| pages.find(self.page.get())) else { return };
         let is_panel = self.view.borrow().as_ref().is_some_and(|view| view.form == WindowMode::Panel);
         let bar = match &*self.job.borrow() {
-            Some(job) if is_panel && self.page.get() != Page::Activity => spot::in_bar(self, job),
+            Some(job)
+                if is_panel
+                    && self.page.get() != Page::Activity
+                    && !(job.is_in_place() && self.page.get() == Page::Dots) =>
+            {
+                spot::in_bar(self, job)
+            }
             _ => living.bar(),
         };
         if let Some(view) = &*self.view.borrow() {

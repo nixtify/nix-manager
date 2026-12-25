@@ -48,7 +48,7 @@ impl Sidebar {
 
         let spot = Rc::new(Spot::new(app));
         let mut buttons: Vec<(Page, gtk::ToggleButton)> = Vec::new();
-        for page in Page::ALL {
+        for page in app.pages_here() {
             if page == Page::Activity {
                 widget.append(&gtk::Box::builder().vexpand(true).build());
                 spot.widget.set_group(buttons.first().map(|(_, first)| first));
@@ -73,7 +73,7 @@ impl Sidebar {
         widget.add_css_class("strip");
         widget.set_widget_name("sidebar");
         let mut buttons: Vec<(Page, gtk::ToggleButton)> = Vec::new();
-        for page in Page::ALL {
+        for page in app.pages_here() {
             if page == Page::Activity {
                 widget.append(&gtk::Box::builder().hexpand(true).build());
                 continue;
@@ -112,7 +112,7 @@ impl Sidebar {
     }
 
     /// Shows only the symbols where there is not enough room for words.
-    pub fn set_compact(&self, is_compact: bool) {
+    pub fn set_compact(&self, app: &App, is_compact: bool) {
         let Some(spot) = &self.spot else { return };
         spot.set_small(is_compact);
         set_class(&self.widget, "compact", is_compact);
@@ -121,7 +121,7 @@ impl Sidebar {
             if let Some(content) = button.child() {
                 content.set_halign(if is_compact { Align::Center } else { Align::Start });
             }
-            if let Some(keys) = page.keys() {
+            if let Some(keys) = app.keys_to(*page) {
                 // The name is not said twice.
                 button.set_tooltip_text(Some(&if is_compact { hint(*page, &keys) } else { keys }));
             }
@@ -146,7 +146,7 @@ fn hide_words(widget: &gtk::Widget, is_hidden: bool) {
 fn button(app: &Rc<App>, page: Page, content: &gtk::Box) -> gtk::ToggleButton {
     let button = gtk::ToggleButton::builder().child(content).css_classes(["nav"]).build();
     describe(&button, page.name());
-    button.set_tooltip_text(page.keys().map(|keys| hint(page, &keys)).as_deref());
+    button.set_tooltip_text(app.keys_to(page).map(|keys| hint(page, &keys)).as_deref());
     let app = Rc::clone(app);
     button.connect_clicked(move |_| app.go(page));
     button
