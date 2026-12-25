@@ -91,6 +91,20 @@ pub fn span(seconds: i64) -> String {
     }
 }
 
+/// "24 s", "2 min 30 s", "3 h 21 min", for places with little room.
+pub fn short_span(seconds: u64) -> String {
+    let (days, hours, minutes) = (seconds / 86_400, seconds / 3600 % 24, seconds / 60 % 60);
+    let (large, small) = match (days, hours, minutes) {
+        (0, 0, 0) => return format!("{seconds} s"),
+        (0, 0, minutes) => ((minutes, "min"), (seconds % 60, "s")),
+        (0, hours, minutes) => ((hours, "h"), (minutes, "min")),
+        (1, hours, _) => ((1, "day"), (hours, "h")),
+        (days, hours, _) => ((days, "days"), (hours, "h")),
+    };
+    let rest = if small.0 == 0 { String::new() } else { format!(" {} {}", small.0, small.1) };
+    format!("{} {}{rest}", large.0, large.1)
+}
+
 /// "5 minutes ago"
 pub fn ago(time: i64) -> String {
     match now() - time {
@@ -176,6 +190,8 @@ mod tests {
         assert_eq!(length(20 * 86_400), "2 weeks");
         assert_eq!((span(59), span(11_520)), ("0 min".into(), "3 hours, 12 min".into()));
         assert_eq!((span(90_000), span(172_800)), ("1 day, 1 hour".into(), "2 days".into()));
+        let spans = [24, 60, 150, 12_060, 90_000, 180_000].map(short_span);
+        assert_eq!(spans, ["24 s", "1 min", "2 min 30 s", "3 h 21 min", "1 day 1 h", "2 days 2 h"]);
         assert_eq!((thousands(204), thousands(1_204_000)), ("204".into(), "1,204,000".into()));
         assert_eq!(part_of(9_400_000_000, 32_000_000_000, size), "9.4 / 32.0 GB");
         assert_eq!(part_of(900_000_000, 32_000_000_000, size), "900.0 MB / 32.0 GB");
