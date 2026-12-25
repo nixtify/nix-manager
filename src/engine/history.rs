@@ -15,7 +15,7 @@ use std::{
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 
 use super::{
-    check,
+    check, dots,
     explain::Problem,
     lists::Change,
     live::{Live, State},
@@ -74,6 +74,7 @@ pub enum Task {
     SetSplash {
         name: String,
     },
+    Dots(dots::Order),
     /// Written by another version of the program.
     #[default]
     Unknown,
