@@ -97,8 +97,9 @@ impl App {
             return;
         }
         let turn = search.turn.get();
-        let known = self.slow.borrow().index.clone();
         let channel = self.channel();
+        let known = self.slow.borrow().index.clone().filter(|(name, _)| *name == channel);
+        let known = known.map(|(_, index)| index);
         if known.is_none() {
             search.waiting.set(true);
             show_results(self);
@@ -122,14 +123,14 @@ impl App {
                         is_blocked: one.is_blocked,
                     })
                     .collect();
-                anyhow::Ok((index, found))
+                Ok((channel, index, found))
             },
-            move |result: anyhow::Result<(Arc<Index>, Vec<Found>)>| {
+            move |result: anyhow::Result<(String, Arc<Index>, Vec<Found>)>| {
                 let search = app.search_field();
                 search.waiting.set(false);
                 match result {
-                    Ok((index, found)) => {
-                        app.slow.borrow_mut().index = Some(index);
+                    Ok((channel, index, found)) => {
+                        app.slow.borrow_mut().index = Some((channel, index));
                         if search.turn.get() == turn {
                             search.found.replace(found);
                         }

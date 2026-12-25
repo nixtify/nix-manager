@@ -139,10 +139,10 @@ struct Choices {
 #[derive(Default)]
 struct Busy {
     checking: Cell<bool>,
-    /// Whether nobody answered the last time that somebody asked. What was known before stays.
-    silent: Cell<bool>,
     weighing: Cell<bool>,
     loading: Cell<bool>,
+    /// Something has changed since the reading began.
+    load_again: Cell<bool>,
     comparing: Cell<bool>,
     /// The search for the exact list of packages.
     ahead: RefCell<Option<Cancel>>,
@@ -217,7 +217,8 @@ impl Command {
         };
         match words {
             [] => Ok(Self::Open { as_panel, page: None }),
-            ["status"] if !as_panel => Ok(Self::Status { is_new: false }),
+            // It never had another form, but some try it anyway.
+            ["status"] | ["status", "--json"] if !as_panel => Ok(Self::Status { is_new: false }),
             ["check"] if !as_panel => Ok(Self::Status { is_new: true }),
             ["--gapplication-service"] if !as_panel => Ok(Self::Service),
             ["--version"] if !as_panel => Ok(Self::Version),

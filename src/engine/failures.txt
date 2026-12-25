@@ -1,0 +1,1030 @@
+== build-collision
+title: Two packages bring the same file bin/tool
+reason: Both are called tool, and only one of them can have it.
+advice: Remove one of them from your packages, or say with lib.hiPrio which one wins.
+again: AfterChange
+| pkgs.buildEnv error: two given paths contain a conflicting subpath:
+| `/nix/store/5wm29igskg140d5s9whfgz2w0wn1vgv6-tool/bin/tool' and
+| `/nix/store/vb6a9n0x2a6405nx1ff3czlz2rwplx5a-tool/bin/tool'
+@nix {"action":"start","id":7,"level":3,"type":105,"fields":["/nix/store/cjqdbb4i99f7s3jjmn8rcsq5wrwcciaj-home-manager-path.drv"]}
+@nix {"action":"result","id":7,"type":101,"fields":["pkgs.buildEnv error: two given paths contain a conflicting subpath:"]}
+@nix {"action":"result","id":7,"type":101,"fields":["  `/nix/store/5wm29igskg140d5s9whfgz2w0wn1vgv6-tool/bin/tool' and"]}
+@nix {"action":"result","id":7,"type":101,"fields":["  `/nix/store/vb6a9n0x2a6405nx1ff3czlz2rwplx5a-tool/bin/tool'"]}
+@nix {"action":"result","id":7,"type":101,"fields":["hint: this may be caused by two different versions of the same package in buildEnv's `paths` parameter"]}
+@nix {"action":"result","id":7,"type":101,"fields":["hint: `pkgs.nix-diff` can be used to compare derivations"]}
+@nix {"action":"stop","id":7}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/cjqdbb4i99f7s3jjmn8rcsq5wrwcciaj-home-manager-path.drv'.\n       Reason: builder failed with exit code 255.\n       Output paths:\n         /nix/store/5jk2dyri22wfczd0s81ckpv36fsfgmng-home-manager-path"}
+
+== build-compiler-killed
+title: chromium 152.0 needs more memory than there is
+reason: A part of its build was stopped, because the memory was full.
+advice: Close large programs, then try again. Later on it can often be downloaded instead.
+again: Helps
+| [31021/52233] CXX obj/content/browser.o
+| c++: fatal error: Killed signal terminated program cc1plus
+| compilation terminated.
+| ninja: build stopped: subcommand failed.
+@nix {"action":"start","id":5,"level":3,"type":105,"fields":["/nix/store/gj47d1bd4w9arid4x6h04i2hmm172c0r-chromium-152.0.drv"]}
+@nix {"action":"result","id":5,"type":101,"fields":["[31021/52233] CXX obj/content/browser.o"]}
+@nix {"action":"result","id":5,"type":101,"fields":["c++: fatal error: Killed signal terminated program cc1plus"]}
+@nix {"action":"result","id":5,"type":101,"fields":["compilation terminated."]}
+@nix {"action":"result","id":5,"type":101,"fields":["ninja: build stopped: subcommand failed."]}
+@nix {"action":"stop","id":5}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/gj47d1bd4w9arid4x6h04i2hmm172c0r-chromium-152.0.drv'.\n       Reason: builder failed with exit code 1.\n       Output paths:\n         /nix/store/rfq732fzr01h32s6wxxa7yzdrk74dmcl-chromium-152.0"}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/j8xn1r3pnd7746n5gl8pmygc131inb9g-nixos-system-demo-27.05.drv'.\n       Reason: 1 dependency failed.\n       Output paths:\n         /nix/store/2q36a5hik8983606m6nxcdsxqlvqlk6l-nixos-system-demo-27.05"}
+@nix {"action":"msg","level":0,"msg":"error: Build failed due to failed dependency"}
+
+== build-dependency
+title: bad 1.0 could not be built
+reason: Its build ended with exit code 2. Another package waits for it.
+advice: Often the next update brings a version that works.
+again: AfterChange
+| compiling
+| src/main.c:12:5: error: expected expression
+| make: *** [Makefile:12: all] Error 1
+@nix {"action":"start","id":4,"level":3,"type":105,"fields":["/nix/store/4q77zqfavri7qgnhcsla2lhjbplxqjdv-bad-1.0.drv"]}
+@nix {"action":"result","id":4,"type":101,"fields":["compiling"]}
+@nix {"action":"result","id":4,"type":101,"fields":["src/main.c:12:5: error: expected expression"]}
+@nix {"action":"result","id":4,"type":101,"fields":["make: *** [Makefile:12: all] Error 1"]}
+@nix {"action":"stop","id":4}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/4q77zqfavri7qgnhcsla2lhjbplxqjdv-bad-1.0.drv'.\n       Reason: builder failed with exit code 2.\n       Output paths:\n         /nix/store/233vzgmi8hw29qjzrnbsdx6r4jllavdi-bad-1.0"}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/bmxsfbnhxjxw1x6ic6ajryzji37hw0bj-mid-2.0.drv'.\n       Reason: 1 dependency failed.\n       Output paths:\n         /nix/store/m5j82ggy0vqcx3q5a3dfxkn1ahlsmkxs-mid-2.0"}
+@nix {"action":"msg","level":0,"msg":"error: Build failed due to failed dependency"}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/0w772i5xyyacdxa8qnhrkcmnzfm31rrf-nixos-system-demo-27.05.drv'.\n       Reason: 1 dependency failed.\n       Output paths:\n         /nix/store/yyvhb8ll8ac63p3agpdrcdcrpy9894jr-nixos-system-demo-27.05"}
+@nix {"action":"msg","level":0,"msg":"error: Build failed due to failed dependency"}
+
+== build-disk-full
+title: The disk is full
+reason: There was no room left while firefox-unwrapped 151.0 was built.
+advice: Free some space on the page Storage, then try again.
+again: AfterChange
+| linking
+| sh: write error: No space left on device
+@nix {"action":"start","id":5,"level":3,"type":105,"fields":["/nix/store/hf36m991l46pishv58alhdw34zqw8zf4-firefox-unwrapped-151.0.drv"]}
+@nix {"action":"result","id":5,"type":101,"fields":["linking"]}
+@nix {"action":"result","id":5,"type":101,"fields":["sh: write error: No space left on device"]}
+@nix {"action":"stop","id":5}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/hf36m991l46pishv58alhdw34zqw8zf4-firefox-unwrapped-151.0.drv'.\n       Reason: builder failed with exit code 1.\n       Output paths:\n         /nix/store/9s2ns0jc4c9msyw6fkgrq3xxyx9dp0g1-firefox-unwrapped-151.0"}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/b5bbxrwrkb4hlkr0ilfp4x0vnv2qzs57-nixos-system-demo-27.05.drv'.\n       Reason: 1 dependency failed.\n       Output paths:\n         /nix/store/ninsbnqk8rbva3m7wrpw8c7cnjl9wbcw-nixos-system-demo-27.05"}
+@nix {"action":"msg","level":0,"msg":"error: Build failed due to failed dependency"}
+
+== build-enormous-log
+title: loud 1.0 could not be built
+reason: Its build ended with exit code 1.
+advice: Often the next update brings a version that works.
+again: AfterChange
+| [ 199994/200000] Compiling C++ object src/libutil.so.p/args.cc.o
+| [ 199995/200000] Compiling C++ object src/libutil.so.p/args.cc.o
+| [ 199996/200000] Compiling C++ object src/libutil.so.p/args.cc.o
+| [ 199997/200000] Compiling C++ object src/libutil.so.p/args.cc.o
+| [ 199998/200000] Compiling C++ object src/libutil.so.p/args.cc.o
+| [ 199999/200000] Compiling C++ object src/libutil.so.p/args.cc.o
+@nix {"action":"start","id":4,"level":3,"type":105,"fields":["/nix/store/rpayypfy9gxyadw163a3pnyvzy1mmsby-loud-1.0.drv"]}
+@nix {"action":"result","id":4,"type":101,"fields":["[ 199994/200000] Compiling C++ object src/libutil.so.p/args.cc.o"]}
+@nix {"action":"result","id":4,"type":101,"fields":["[ 199995/200000] Compiling C++ object src/libutil.so.p/args.cc.o"]}
+@nix {"action":"result","id":4,"type":101,"fields":["[ 199996/200000] Compiling C++ object src/libutil.so.p/args.cc.o"]}
+@nix {"action":"result","id":4,"type":101,"fields":["[ 199997/200000] Compiling C++ object src/libutil.so.p/args.cc.o"]}
+@nix {"action":"result","id":4,"type":101,"fields":["[ 199998/200000] Compiling C++ object src/libutil.so.p/args.cc.o"]}
+@nix {"action":"result","id":4,"type":101,"fields":["[ 199999/200000] Compiling C++ object src/libutil.so.p/args.cc.o"]}
+@nix {"action":"stop","id":4}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/rpayypfy9gxyadw163a3pnyvzy1mmsby-loud-1.0.drv'.\n       Reason: builder failed with exit code 1.\n       Output paths:\n         /nix/store/z470fqcn4ci3g4ivm7h9qdf55ycndmxa-loud-1.0"}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/2kyisjnn7pr2bcr1x513nq9zsygvi2ra-nixos-system-demo-27.05.drv'.\n       Reason: 1 dependency failed.\n       Output paths:\n         /nix/store/2kza9d5sz57p17wm29wjpyqiyyrxdyfh-nixos-system-demo-27.05"}
+@nix {"action":"msg","level":0,"msg":"error: Build failed due to failed dependency"}
+
+== build-foreign-system
+title: aarch-thing 1.0 is made for another kind of computer
+reason: Only computers with an ARM processor can build it.
+advice: Remove it, or add “aarch64-linux” to boot.binfmt.emulatedSystems.
+again: AfterChange
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/5irzmck5wp96076bck6yp455rvpza0xf-aarch-thing-1.0.drv'.\n       Reason: platform mismatch\n       Required system: 'aarch64-linux'\n       Current system: 'x86_64-linux'"}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/azlkkmv6cfqn6p1srjminl3f061nj04a-nixos-system-demo-27.05.drv'.\n       Reason: 1 dependency failed.\n       Output paths:\n         /nix/store/v81hmbj9g6cyqv69a51k7gmk386csb86-nixos-system-demo-27.05"}
+@nix {"action":"msg","level":0,"msg":"error: Build failed due to failed dependency"}
+
+== build-hash-mismatch
+title: The download of source-of-something 1.2 is not what it should be
+reason: It does not match the checksum in the configuration. Mostly its author has changed the file.
+advice: Usually the next update knows the new one. In a package of your own, write it in yourself.
+again: AfterChange
+| specified: sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+|    got:    sha256-f4sd/EZrYknwbL5VyRdN8leOd1TaeT/e0kTvXLoqOPE=
+@nix {"action":"start","id":4,"level":3,"type":105,"fields":["/nix/store/hxbzdkcb72b5l480h1p5m80i08x36r5r-source-of-something-1.2.tar.gz.drv"]}
+@nix {"action":"stop","id":4}
+@nix {"action":"msg","level":0,"msg":"error: hash mismatch in fixed-output derivation '/nix/store/hxbzdkcb72b5l480h1p5m80i08x36r5r-source-of-something-1.2.tar.gz.drv':\n         specified: sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n            got:    sha256-f4sd/EZrYknwbL5VyRdN8leOd1TaeT/e0kTvXLoqOPE="}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/gbzvwi8j4cm8w7lvyvhkdj5r7dlhavbh-nixos-system-demo-27.05.drv'.\n       Reason: 1 dependency failed.\n       Output paths:\n         /nix/store/w5jky95xpcf33xiqa4nv93pscz028zxd-nixos-system-demo-27.05"}
+@nix {"action":"msg","level":0,"msg":"error: Build failed due to failed dependency"}
+
+== build-killed-by-signal
+title: linux 7.2 needs more memory than there is
+reason: A part of its build was stopped, because the memory was full.
+advice: Close large programs, then try again. Later on it can often be downloaded instead.
+again: Helps
+| LD      vmlinux.o
+@nix {"action":"start","id":4,"level":3,"type":105,"fields":["/nix/store/rp6x30jqblwvrq03cczh36sp7yshzlla-linux-7.2.drv"]}
+@nix {"action":"result","id":4,"type":101,"fields":["  LD      vmlinux.o"]}
+@nix {"action":"stop","id":4}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/rp6x30jqblwvrq03cczh36sp7yshzlla-linux-7.2.drv'.\n       Reason: builder failed due to signal 9 (Killed).\n       Output paths:\n         /nix/store/zj8wf9qjgk0aqlrcl44kfwmdkdi0c9g9-linux-7.2"}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/4rg4yczph0zllw4fixvm543h5y18d7ax-nixos-system-demo-27.05.drv'.\n       Reason: 1 dependency failed.\n       Output paths:\n         /nix/store/3gapql4vq5rq5zvdkm4g00cndn3z4s7q-nixos-system-demo-27.05"}
+@nix {"action":"msg","level":0,"msg":"error: Build failed due to failed dependency"}
+
+== build-missing-feature
+title: vm-test-run-x cannot be built on this computer
+reason: It needs something that this computer does not offer: big-parallel, gccarch-znver5, kvm.
+advice: If the computer can do it, add it to “system-features” in nix.settings.
+again: AfterChange
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/5p5dzsvsh089wng0l2p0sb1m1cn8hj8q-vm-test-run-x.drv'.\n       Reason: missing system features\n       Required features: {big-parallel, gccarch-znver5, kvm}\n       Available features: {benchmark, nixos-test}"}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/7jj1bx3ii863y7204d2ar51hjxsj7sy6-nixos-system-demo-27.05.drv'.\n       Reason: 1 dependency failed.\n       Output paths:\n         /nix/store/acxbfb8l0wa86cnm9f847dzcgjjdvq7y-nixos-system-demo-27.05"}
+@nix {"action":"msg","level":0,"msg":"error: Build failed due to failed dependency"}
+
+== build-one-fails-forty-depend
+title: gcc 15.3 could not be built
+reason: Its build ended with exit code 1. 3 other packages wait for it.
+advice: Often the next update brings a version that works.
+again: AfterChange
+| cc1plus: internal compiler error
+@nix {"action":"start","id":4,"level":3,"type":105,"fields":["/nix/store/pgfv8gv8vxq3zhxwadk72hc0c6awpvrg-gcc-15.3.drv"]}
+@nix {"action":"result","id":4,"type":101,"fields":["cc1plus: internal compiler error"]}
+@nix {"action":"stop","id":4}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/pgfv8gv8vxq3zhxwadk72hc0c6awpvrg-gcc-15.3.drv'.\n       Reason: builder failed with exit code 1.\n       Output paths:\n         /nix/store/9crqc1dbqlkc5kfd3vpww9gxcs328c6g-gcc-15.3"}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/la355aacfai7qbwhhz3dwsszv89a971d-part-0.drv'.\n       Reason: 1 dependency failed.\n       Output paths:\n         /nix/store/sqx4j45ngbqvz58ihpkh72f7r1084vk8-part-0"}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/vy170kln5pzg5jw0zc4950aay52pvxvf-part-1.drv'.\n       Reason: 1 dependency failed.\n       Output paths:\n         /nix/store/r3ysmy9z5a7x32s24ihndcnaa8nimzxf-part-1"}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/9c2d7k2w23daifa5024kb179vhamwz3k-part-10.drv'.\n       Reason: 1 dependency failed.\n       Output paths:\n         /nix/store/rmxyxm6466wrihls8vnbw5anlhzx6chm-part-10"}
+@nix {"action":"msg","level":0,"msg":"error: Build failed due to failed dependency"}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/43119hhsjkqbnnw470rqd7lh8p14q6w8-nixos-system-demo-27.05.drv'.\n       Reason: 1 dependency failed.\n       Output paths:\n         /nix/store/nbq6dszx4s83xwdw038nldnpn7ldxzwh-nixos-system-demo-27.05"}
+@nix {"action":"msg","level":0,"msg":"error: Build failed due to failed dependency"}
+
+== build-silent
+title: chromium 150.0 took too long
+reason: Its build was stopped after 2 s, because the settings of Nix allow no more.
+advice: Raise “timeout” or “max-silent-time” in nix.settings, then try again.
+again: AfterChange
+@nix {"action":"start","id":4,"level":3,"type":105,"fields":["/nix/store/4slpim9gyg96cjjr853ganyqh1084mac-chromium-150.0.drv"]}
+@nix {"action":"result","id":4,"type":101,"fields":["start"]}
+@nix {"action":"stop","id":4}
+@nix {"action":"msg","level":0,"msg":"error: timed out after 2 seconds"}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/1z6r838h5fwklbj7wk20c1fcsjrxn7b0-nixos-system-demo-27.05.drv'.\n       Reason: 1 dependency failed.\n       Output paths:\n         /nix/store/hpzxc6pbhwylqir60k43zs75yq1rzcz3-nixos-system-demo-27.05"}
+@nix {"action":"msg","level":0,"msg":"error: Build failed due to failed dependency"}
+
+== build-tests
+title: The tests of python3.14-thing 4.2 fail
+reason: It was built, but its own tests say that something is wrong.
+advice: Some tests fail by chance, so try it once more. After that, wait for the next update.
+again: Helps
+| Running phase: buildPhase
+| no Makefile or custom buildPhase, doing nothing
+| Running phase: checkPhase
+| FAILED tests/test_clock.py::test_year - AssertionError: 2027 != 2026
+| 1 failed, 812 passed in 14.02s
+@nix {"action":"start","id":5,"level":3,"type":105,"fields":["/nix/store/wrzw3mjimj6kni8yzp7g2fil8z1xis30-python3.14-thing-4.2.drv"]}
+@nix {"action":"result","id":5,"type":104,"fields":["checkPhase"]}
+@nix {"action":"result","id":5,"type":101,"fields":["Running phase: buildPhase"]}
+@nix {"action":"result","id":5,"type":104,"fields":["buildPhase"]}
+@nix {"action":"result","id":5,"type":101,"fields":["no Makefile or custom buildPhase, doing nothing"]}
+@nix {"action":"result","id":5,"type":101,"fields":["Running phase: checkPhase"]}
+@nix {"action":"result","id":5,"type":101,"fields":["FAILED tests/test_clock.py::test_year - AssertionError: 2027 != 2026"]}
+@nix {"action":"result","id":5,"type":101,"fields":["1 failed, 812 passed in 14.02s"]}
+@nix {"action":"stop","id":5}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/wrzw3mjimj6kni8yzp7g2fil8z1xis30-python3.14-thing-4.2.drv'.\n       Reason: builder failed with exit code 1.\n       Output paths:\n         /nix/store/q0jm5bghl4rs6zkwgnpsicqzvrsm3c2v-python3.14-thing-4.2"}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/srgy9l27vz6ih3hl7cghrdafgj37k7k7-nixos-system-demo-27.05.drv'.\n       Reason: 1 dependency failed.\n       Output paths:\n         /nix/store/wsc0577h2vqnw8nvgj3x01q93v0fd14f-nixos-system-demo-27.05"}
+@nix {"action":"msg","level":0,"msg":"error: Build failed due to failed dependency"}
+
+== build-three-fail-keep-going
+title: first 1.0 could not be built
+reason: Its build ended with exit code 1. second 1.0 and third 1.0 failed as well.
+advice: Often the next update brings a version that works.
+again: AfterChange
+| one
+@nix {"action":"start","id":4,"level":3,"type":105,"fields":["/nix/store/jmdhp9pwk7g8yib98fkir7c2vwmxs6pa-first-1.0.drv"]}
+@nix {"action":"start","id":5,"level":3,"type":105,"fields":["/nix/store/a11k27dblz1milrj54v0pdm3ldlj5rxr-second-1.0.drv"]}
+@nix {"action":"start","id":6,"level":3,"type":105,"fields":["/nix/store/1cxp1w892ff83ilkrgwm3mmmbdhk8ikr-third-1.0.drv"]}
+@nix {"action":"result","id":4,"type":101,"fields":["one"]}
+@nix {"action":"stop","id":4}
+@nix {"action":"result","id":5,"type":101,"fields":["two"]}
+@nix {"action":"stop","id":5}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/jmdhp9pwk7g8yib98fkir7c2vwmxs6pa-first-1.0.drv'.\n       Reason: builder failed with exit code 1.\n       Output paths:\n         /nix/store/rl6diz97d053nr32f2jn0f63421vd9ym-first-1.0"}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/a11k27dblz1milrj54v0pdm3ldlj5rxr-second-1.0.drv'.\n       Reason: builder failed with exit code 3.\n       Output paths:\n         /nix/store/idy3c9dqim6h0g5lnymx49r2s77ps05f-second-1.0"}
+@nix {"action":"stop","id":6}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/1cxp1w892ff83ilkrgwm3mmmbdhk8ikr-third-1.0.drv'.\n       Reason: builder failed with exit code 1.\n       Output paths:\n         /nix/store/jlv31x43r4pvw6cvmwkaavbs867zjlj0-third-1.0"}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/ix55ysclcj6713kpalxrjb91pskbvxxr-nixos-system-demo-27.05.drv'.\n       Reason: 3 dependencies failed.\n       Output paths:\n         /nix/store/9dzxhsmj1y14x93zsarp9p3yxdl1kjrg-nixos-system-demo-27.05"}
+@nix {"action":"msg","level":0,"msg":"error: Build failed due to failed dependency"}
+
+== build-timeout
+title: chromium 151.0 took too long
+reason: Its build was stopped after 2 s, because the settings of Nix allow no more.
+advice: Raise “timeout” or “max-silent-time” in nix.settings, then try again.
+again: AfterChange
+@nix {"action":"start","id":4,"level":3,"type":105,"fields":["/nix/store/yiprmw63yi59xxsjvpm9bsrkjmxa88kc-chromium-151.0.drv"]}
+@nix {"action":"result","id":4,"type":101,"fields":["working"]}
+@nix {"action":"result","id":4,"type":101,"fields":["working"]}
+@nix {"action":"result","id":4,"type":101,"fields":["working"]}
+@nix {"action":"result","id":4,"type":101,"fields":["working"]}
+@nix {"action":"result","id":4,"type":101,"fields":["working"]}
+@nix {"action":"result","id":4,"type":101,"fields":["working"]}
+@nix {"action":"stop","id":4}
+@nix {"action":"msg","level":0,"msg":"error: timed out after 2 seconds"}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/z23sxcf2xjsjj7m6vavv76v98lr3am8n-nixos-system-demo-27.05.drv'.\n       Reason: 1 dependency failed.\n       Output paths:\n         /nix/store/8d5cvvrgjpdgmpg6i1wwwh1c2pvabxng-nixos-system-demo-27.05"}
+@nix {"action":"msg","level":0,"msg":"error: Build failed due to failed dependency"}
+
+== build-wants-network
+title: python3.13-something 2.0 could not be built
+reason: It wants to load something from the internet, and builds have no connection to it.
+advice: This is a mistake of the package. Often the next update brings a version that works.
+again: AfterChange
+| curl: (6) Could not resolve host: github.com
+@nix {"action":"start","id":4,"level":3,"type":105,"fields":["/nix/store/asax7sf8zihyly3ssjp10hqxc270v01m-python3.13-something-2.0.drv"]}
+@nix {"action":"result","id":4,"type":101,"fields":["curl: (6) Could not resolve host: github.com"]}
+@nix {"action":"stop","id":4}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/asax7sf8zihyly3ssjp10hqxc270v01m-python3.13-something-2.0.drv'.\n       Reason: builder failed with exit code 6.\n       Output paths:\n         /nix/store/qwmw5znpxpby1zpjd8qc0zas64jvfwq9-python3.13-something-2.0"}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/8kgggiirvmwp0x2qfraaz83a46n7k0xi-nixos-system-demo-27.05.drv'.\n       Reason: 1 dependency failed.\n       Output paths:\n         /nix/store/zkwynf8rcgpn39mf7cj1a3fh8q7j8ai3-nixos-system-demo-27.05"}
+@nix {"action":"msg","level":0,"msg":"error: Build failed due to failed dependency"}
+
+== build-without-output
+title: empty 1.0 made no files
+reason: Its build ended without an error, but there is no result. This is a mistake of the package.
+advice: Often the next update brings a version that works.
+again: AfterChange
+@nix {"action":"start","id":4,"level":3,"type":105,"fields":["/nix/store/96bcrwc3n837vldasibnv28z9b8d5qf9-empty-1.0.drv"]}
+@nix {"action":"result","id":4,"type":101,"fields":["done"]}
+@nix {"action":"stop","id":4}
+@nix {"action":"msg","level":0,"msg":"error: builder for '/nix/store/96bcrwc3n837vldasibnv28z9b8d5qf9-empty-1.0.drv' failed to produce output path for output 'out' at \"/nix/store/96bcrwc3n837vldasibnv28z9b8d5qf9-empty-1.0.drv.chroot/root/nix/store/4avav3grg302pjzzafm43iqlnz1amcv5-empty-1.0\""}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/d4rr82zy471981rnsvz3zi02fxclh0il-nixos-system-demo-27.05.drv'.\n       Reason: 1 dependency failed.\n       Output paths:\n         /nix/store/xfp1kxw2c5mzm883apgxp8zabryg8ysp-nixos-system-demo-27.05"}
+@nix {"action":"msg","level":0,"msg":"error: Build failed due to failed dependency"}
+
+== download-cache-403
+title: 127.0.0.1 does not answer
+reason: Everything that is new comes from this cache. Without it, this computer has to build it all.
+advice: Try again later.
+again: Helps
+| unable to download 'http://127.0.0.1:18080/nix-cache-info': HTTP error 403
+@nix {"action":"msg","level":1,"msg":"warning: unable to download 'http://127.0.0.1:18080/nix-cache-info': HTTP error 403\n\n         response body:\n\n         {\"message\":\"no\"}"}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/ddj86iggzkhnai7mrdbkcpnrgq4yj85n-mesa-26.3.2.drv'.\n       Reason: local builds are disabled (max-jobs = 0)\n       Hint: set 'max-jobs' to a non-zero value to enable local builds, or configure remote builders via 'builders'"}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/433vfypyz75ffll4syykmgsp400kr92i-nixos-system-demo-27.05.drv'.\n       Reason: 1 dependency failed.\n       Output paths:\n         /nix/store/hnz72927mbpfbnb7v81hqs24yp78nbjp-nixos-system-demo-27.05"}
+@nix {"action":"msg","level":0,"msg":"error: Build failed due to failed dependency"}
+
+== download-cache-500
+title: 127.0.0.1 does not answer
+reason: Everything that is new comes from this cache. Without it, this computer has to build it all.
+advice: Try again later.
+again: Helps
+| unable to download 'http://127.0.0.1:18080/nix-cache-info': HTTP error 500
+@nix {"action":"msg","level":1,"msg":"warning: unable to download 'http://127.0.0.1:18080/nix-cache-info': HTTP error 500\n\nresponse body:\n\nInternal Server Error; retrying in 335 ms (attempt 1/3)"}
+@nix {"action":"msg","level":1,"msg":"warning: unable to download 'http://127.0.0.1:18080/nix-cache-info': HTTP error 500\n\n         response body:\n\n         Internal Server Error"}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/ddj86iggzkhnai7mrdbkcpnrgq4yj85n-mesa-26.3.2.drv'.\n       Reason: local builds are disabled (max-jobs = 0)\n       Hint: set 'max-jobs' to a non-zero value to enable local builds, or configure remote builders via 'builders'"}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/433vfypyz75ffll4syykmgsp400kr92i-nixos-system-demo-27.05.drv'.\n       Reason: 1 dependency failed.\n       Output paths:\n         /nix/store/hnz72927mbpfbnb7v81hqs24yp78nbjp-nixos-system-demo-27.05"}
+@nix {"action":"msg","level":0,"msg":"error: Build failed due to failed dependency"}
+
+== download-cache-unreachable
+title: 127.0.0.1 does not answer
+reason: Everything that is new comes from this cache. Without it, this computer has to build it all.
+advice: Try again later.
+again: Helps
+| unable to download 'http://127.0.0.1:18081/nix-cache-info': Could not connect to server (7) Failed to connect to 127.0.0.1 port 18081 after 0 ms: Could not connect to server
+@nix {"action":"msg","level":1,"msg":"warning: unable to download 'http://127.0.0.1:18081/nix-cache-info': Could not connect to server (7) Failed to connect to 127.0.0.1 port 18081 after 0 ms: Could not connect to server; retrying in 265 ms (attempt 1/2)"}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/ddj86iggzkhnai7mrdbkcpnrgq4yj85n-mesa-26.3.2.drv'.\n       Reason: local builds are disabled (max-jobs = 0)\n       Hint: set 'max-jobs' to a non-zero value to enable local builds, or configure remote builders via 'builders'"}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/433vfypyz75ffll4syykmgsp400kr92i-nixos-system-demo-27.05.drv'.\n       Reason: 1 dependency failed.\n       Output paths:\n         /nix/store/hnz72927mbpfbnb7v81hqs24yp78nbjp-nixos-system-demo-27.05"}
+@nix {"action":"msg","level":0,"msg":"error: Build failed due to failed dependency"}
+
+== download-captive-portal
+title: This network wants you to log in first
+reason: Something in between answers in place of the cache, as in a hotel or a train.
+advice: Open any page in the browser and log in, then try again.
+again: Helps
+@nix {"action":"msg","level":0,"msg":"error: NAR info file 'hnz72927mbpfbnb7v81hqs24yp78nbjp.narinfo' is corrupt: expecting ':' at line 1"}
+
+== download-corrupted
+title: mesa 26.3.2 arrived damaged
+reason: What came is not what the cache has promised.
+advice: Try again. If it happens every time, something in your network changes files.
+again: Helps
+@nix {"action":"msg","level":0,"msg":"error: hash mismatch importing path '/nix/store/48cwpdmjw451k0kghcnvpbp0jc6h9nac-mesa-26.3.2';\n         specified: sha256:1y1iy80n0yv2iqajjzdm293nnywxpl3y0iwbmsqnrpg1lfv63xv6\n         got:       sha256:04pmfi5hwbj9xpimgz23l29bhzq54j2jsk6bg6j7y61kwk45km2v"}
+@nix {"action":"msg","level":0,"msg":"error: path '/nix/store/48cwpdmjw451k0kghcnvpbp0jc6h9nac-mesa-26.3.2' is required, but there is no substituter that can build it"}
+@nix {"action":"msg","level":0,"msg":"error: some substitutes for the outputs of derivation '/nix/store/ddj86iggzkhnai7mrdbkcpnrgq4yj85n-mesa-26.3.2.drv' failed (usually happens due to networking issues); try '--fallback' to build derivation from source"}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/433vfypyz75ffll4syykmgsp400kr92i-nixos-system-demo-27.05.drv'.\n       Reason: 1 dependency failed.\n       Output paths:\n         /nix/store/hnz72927mbpfbnb7v81hqs24yp78nbjp-nixos-system-demo-27.05"}
+@nix {"action":"msg","level":0,"msg":"error: Build failed due to failed dependency"}
+
+== download-cut-off
+title: The download was cut off
+reason: The connection to 127.0.0.1 ended in the middle.
+advice: Try again. What has arrived already is still there.
+again: Helps
+@nix {"action":"msg","level":0,"msg":"error: unable to download 'http://127.0.0.1:18080/nar/1y1iy80n0yv2iqajjzdm293nnywxpl3y0iwbmsqnrpg1lfv63xv6.nar': HTTP error 200 (curl error: Transferred a partial file)"}
+@nix {"action":"msg","level":0,"msg":"error: path '/nix/store/48cwpdmjw451k0kghcnvpbp0jc6h9nac-mesa-26.3.2' is required, but there is no substituter that can build it"}
+@nix {"action":"msg","level":0,"msg":"error: some substitutes for the outputs of derivation '/nix/store/ddj86iggzkhnai7mrdbkcpnrgq4yj85n-mesa-26.3.2.drv' failed (usually happens due to networking issues); try '--fallback' to build derivation from source"}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/433vfypyz75ffll4syykmgsp400kr92i-nixos-system-demo-27.05.drv'.\n       Reason: 1 dependency failed.\n       Output paths:\n         /nix/store/hnz72927mbpfbnb7v81hqs24yp78nbjp-nixos-system-demo-27.05"}
+@nix {"action":"msg","level":0,"msg":"error: Build failed due to failed dependency"}
+
+== download-nar-404
+title: mesa 26.3.2 is not in the cache any more
+reason: 127.0.0.1 has lost it, and this computer is not allowed to build it itself.
+advice: Allow builds with “max-jobs” in nix.settings, or wait for the next update.
+again: AfterChange
+@nix {"action":"msg","level":1,"msg":"warning: file 'nar/1y1iy80n0yv2iqajjzdm293nnywxpl3y0iwbmsqnrpg1lfv63xv6.nar' does not exist in binary cache 'http://127.0.0.1:18080'"}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/ddj86iggzkhnai7mrdbkcpnrgq4yj85n-mesa-26.3.2.drv'.\n       Reason: local builds are disabled (max-jobs = 0)\n       Hint: set 'max-jobs' to a non-zero value to enable local builds, or configure remote builders via 'builders'"}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/433vfypyz75ffll4syykmgsp400kr92i-nixos-system-demo-27.05.drv'.\n       Reason: 1 dependency failed.\n       Output paths:\n         /nix/store/hnz72927mbpfbnb7v81hqs24yp78nbjp-nixos-system-demo-27.05"}
+@nix {"action":"msg","level":0,"msg":"error: Build failed due to failed dependency"}
+
+== download-nar-500
+title: 127.0.0.1 has trouble
+reason: It answered with error 500. That is not your configuration.
+advice: Try again later.
+again: Helps
+@nix {"action":"msg","level":1,"msg":"warning: unable to download 'http://127.0.0.1:18080/nar/1y1iy80n0yv2iqajjzdm293nnywxpl3y0iwbmsqnrpg1lfv63xv6.nar': HTTP error 500\n\nresponse body:\n\ngone; retrying in 335 ms (attempt 1/3)"}
+@nix {"action":"msg","level":0,"msg":"error: unable to download 'http://127.0.0.1:18080/nar/1y1iy80n0yv2iqajjzdm293nnywxpl3y0iwbmsqnrpg1lfv63xv6.nar': HTTP error 500\n\n       response body:\n\n       gone"}
+@nix {"action":"msg","level":0,"msg":"error: path '/nix/store/48cwpdmjw451k0kghcnvpbp0jc6h9nac-mesa-26.3.2' is required, but there is no substituter that can build it"}
+@nix {"action":"msg","level":0,"msg":"error: some substitutes for the outputs of derivation '/nix/store/ddj86iggzkhnai7mrdbkcpnrgq4yj85n-mesa-26.3.2.drv' failed (usually happens due to networking issues); try '--fallback' to build derivation from source"}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/433vfypyz75ffll4syykmgsp400kr92i-nixos-system-demo-27.05.drv'.\n       Reason: 1 dependency failed.\n       Output paths:\n         /nix/store/hnz72927mbpfbnb7v81hqs24yp78nbjp-nixos-system-demo-27.05"}
+@nix {"action":"msg","level":0,"msg":"error: Build failed due to failed dependency"}
+
+== download-source-404
+title: The source of tool 3.1 cannot be downloaded
+reason: cache.nixos.org answered with error 404.
+advice: The file may have moved. Often the next update knows where it is.
+again: AfterChange
+| error: unable to download 'https://cache.nixos.org/round3/does-not-exist.tar.gz': HTTP error 404
+@nix {"action":"start","id":4,"level":3,"type":105,"fields":["/nix/store/4i0gilg7lb6l9b910pbzjj5dwn7y7h49-tool-3.1.tar.gz.drv"]}
+@nix {"action":"result","id":4,"type":101,"fields":["error:"]}
+@nix {"action":"result","id":4,"type":101,"fields":["       … writing file \"/nix/store/r0i7asbpraw4dranvllpbwf6nswz8mrj-tool-3.1.tar.gz\""]}
+@nix {"action":"result","id":4,"type":101,"fields":["       error: unable to download 'https://cache.nixos.org/round3/does-not-exist.tar.gz': HTTP error 404"]}
+@nix {"action":"result","id":4,"type":101,"fields":["       response body:"]}
+@nix {"action":"result","id":4,"type":101,"fields":["       404"]}
+@nix {"action":"stop","id":4}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/4i0gilg7lb6l9b910pbzjj5dwn7y7h49-tool-3.1.tar.gz.drv'.\n       Reason: builder failed with exit code 1.\n       Output paths:\n         /nix/store/r0i7asbpraw4dranvllpbwf6nswz8mrj-tool-3.1.tar.gz"}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/670ljpagy9srbb99y0jcza2wj2mih18p-nixos-system-demo-27.05.drv'.\n       Reason: 1 dependency failed.\n       Output paths:\n         /nix/store/ks81n03h9vdhlzp66ahv76i3hmy5cz3k-nixos-system-demo-27.05"}
+@nix {"action":"msg","level":0,"msg":"error: Build failed due to failed dependency"}
+
+== download-stands-still
+title: The download stood still
+reason: Nothing more came from 127.0.0.1, so Nix gave up.
+advice: Try again. What has arrived already is still there.
+again: Helps
+@nix {"action":"msg","level":0,"msg":"error: unable to download 'http://127.0.0.1:18080/nar/1y1iy80n0yv2iqajjzdm293nnywxpl3y0iwbmsqnrpg1lfv63xv6.nar': HTTP error 200 (curl error: Timeout was reached)"}
+@nix {"action":"msg","level":0,"msg":"error: path '/nix/store/48cwpdmjw451k0kghcnvpbp0jc6h9nac-mesa-26.3.2' is required, but there is no substituter that can build it"}
+@nix {"action":"msg","level":0,"msg":"error: some substitutes for the outputs of derivation '/nix/store/ddj86iggzkhnai7mrdbkcpnrgq4yj85n-mesa-26.3.2.drv' failed (usually happens due to networking issues); try '--fallback' to build derivation from source"}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/433vfypyz75ffll4syykmgsp400kr92i-nixos-system-demo-27.05.drv'.\n       Reason: 1 dependency failed.\n       Output paths:\n         /nix/store/hnz72927mbpfbnb7v81hqs24yp78nbjp-nixos-system-demo-27.05"}
+@nix {"action":"msg","level":0,"msg":"error: Build failed due to failed dependency"}
+
+== download-unsigned
+title: 127.0.0.1 is not trusted
+reason: It has mesa 26.3.2, but Nix does not know the key of this cache.
+advice: Add its key to “trusted-public-keys” in nix.settings, or remove the cache.
+again: AfterChange
+@nix {"action":"msg","level":1,"msg":"warning: ignoring substitute for '/nix/store/48cwpdmjw451k0kghcnvpbp0jc6h9nac-mesa-26.3.2' from 'http://127.0.0.1:18080', as it's not signed by any of the keys in 'trusted-public-keys'"}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/ddj86iggzkhnai7mrdbkcpnrgq4yj85n-mesa-26.3.2.drv'.\n       Reason: local builds are disabled (max-jobs = 0)\n       Hint: set 'max-jobs' to a non-zero value to enable local builds, or configure remote builders via 'builders'"}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/433vfypyz75ffll4syykmgsp400kr92i-nixos-system-demo-27.05.drv'.\n       Reason: 1 dependency failed.\n       Output paths:\n         /nix/store/hnz72927mbpfbnb7v81hqs24yp78nbjp-nixos-system-demo-27.05"}
+@nix {"action":"msg","level":0,"msg":"error: Build failed due to failed dependency"}
+
+== eval-abort
+title: Stop
+reason: This is a message of the configuration itself. It stops on purpose.
+advice: Change what it asks for, then build again.
+again: AfterChange
+@nix {"action":"msg","level":0,"msg":"error:\n       … while calling the 'abort' builtin\n         at /home/demo/e/flake.nix:1:81:\n            1| { outputs = { self }: { nixosConfigurations.demo.config.system.build.toplevel = abort \"stop\"; }; }\n             |                                                                                 ^\n\n       error: evaluation aborted with the following error message: 'stop'"}
+
+== eval-flake-not-tracked
+title: Git does not know flake.nix yet
+reason: Nix sees only files that Git knows.
+advice: Run “git add flake.nix” in the folder of the configuration, then try again.
+again: AfterChange
+@nix {"action":"msg","level":0,"msg":"error: Path 'flake.nix' in the repository \"/home/demo/e\" is not tracked by Git.\n\n       To make it visible to Nix, run:\n\n       git -C \"/home/demo/e\" add \"flake.nix\""}
+
+== eval-flake-syntax
+title: Syntax error in flake.nix:1
+reason: There is ';' where nobody expects it. Often a bracket is missing before it.
+advice: Correct the file, then build again.
+again: AfterChange
+| at flake.nix:1:52:
+|      1| { outputs = { self }: { nixosConfigurations.demo = ; }; }
+|       |                                                    ^
+@nix {"action":"msg","level":0,"msg":"error: syntax error, unexpected ';'\n       at /home/demo/e/flake.nix:1:52:\n            1| { outputs = { self }: { nixosConfigurations.demo = ; }; }\n             |                                                    ^"}
+
+== eval-import-from-derivation-fails
+title: generated.nix could not be made
+reason: The configuration cannot be read without it. Its build ended with exit code 1.
+advice: Look at the last lines. They say what is wrong with it.
+again: AfterChange
+| cargo2nix: cannot parse Cargo.lock
+@nix {"action":"start","id":2,"level":3,"type":105,"fields":["/nix/store/k7c47kayr1wihza8w1wkh835fi38n779-generated.nix.drv"]}
+@nix {"action":"result","id":2,"type":101,"fields":["cargo2nix: cannot parse Cargo.lock"]}
+@nix {"action":"stop","id":2}
+@nix {"action":"msg","level":0,"msg":"error:\n       … while evaluating derivation 'nixos-system-demo-27.05'\n         whose name attribute is located at /home/demo/f2/flake.nix:4:53\n\n       … while evaluating attribute 'dep' of derivation 'nixos-system-demo-27.05'\n         at /home/demo/f2/flake.nix:5:71:\n            4|     mk = name: script: extra: derivation ({ inherit name; system = sys; builder = \"/bin/sh\"; args = [ \"-c\" script ]; } // extra);\n            5|     top = dep: mk \"nixos-system-demo-27.05\" \"echo x > $out\" { inherit dep; };\n             |                                                                       ^\n            6|   in {\n\n       error: Cannot build '/nix/store/k7c47kayr1wihza8w1wkh835fi38n779-generated.nix.drv'.\n       Reason: builder failed with exit code 1.\n       Output paths:\n         /nix/store/1i6p4y3r2j5ghagjfg9j7qcf05ywqaka-generated.nix"}
+
+== eval-infinite-recursion
+title: The configuration refers to itself without end
+reason: Something at flake.nix:1 needs itself before it is known.
+advice: Look for “config” in “imports”, or in the condition of the value that it reads.
+again: AfterChange
+| at flake.nix:1:89:
+|      1| { outputs = { self }: { nixosConfigurations.demo.config.system.build.toplevel = let a = b; b = a; in a; }; }
+|       |                                                                                         ^
+@nix {"action":"msg","level":0,"msg":"error: infinite recursion encountered\n       at /home/demo/e/flake.nix:1:89:\n            1| { outputs = { self }: { nixosConfigurations.demo.config.system.build.toplevel = let a = b; b = a; in a; }; }\n             |                                                                                         ^"}
+
+== eval-lock-broken
+title: flake.lock cannot be read
+reason: It has the marks of a merge conflict.
+advice: Take the version of one side with Git, then try again.
+again: AfterChange
+@nix {"action":"msg","level":0,"msg":"error:\n       error: Could not parse '/home/demo/e/flake.lock': [json.exception.parse_error.101] parse error at line 1, column 1: syntax error while parsing value - invalid literal; last read: '<'"}
+
+== eval-merge-conflict
+title: host.nix:2 has an unsolved merge conflict
+reason: The marks of Git are still in the file.
+advice: Decide which side is right and remove the marks, then build again.
+again: AfterChange
+| at host.nix:2:1:
+|      1| {
+|      2| <<<<<<< HEAD
+|       | ^
+|      3|   a = 1;
+@nix {"action":"msg","level":0,"msg":"error:\n       … while calling the 'import' builtin\n         at /home/demo/e/flake.nix:1:81:\n            1| { outputs = { self }: { nixosConfigurations.demo.config.system.build.toplevel = import ./host.nix; }; }\n             |                                                                                 ^\n\n       error: syntax error, unexpected '<', expecting 'inherit'\n       at /home/demo/e/host.nix:2:1:\n            1| {\n            2| <<<<<<< HEAD\n             | ^\n            3|   a = 1;"}
+
+== eval-missing-attribute
+title: There is nothing called firefxo
+reason: flake.nix:1 asks for it.
+advice: If it is a package, look for its right name on the page Programs.
+again: AfterChange
+| at flake.nix:1:81:
+|      1| { outputs = { self }: { nixosConfigurations.demo.config.system.build.toplevel = ({ a = 1; }).firefxo; }; }
+|       |                                                                                 ^
+@nix {"action":"msg","level":0,"msg":"error: attribute 'firefxo' missing\n       at /home/demo/e/flake.nix:1:81:\n            1| { outputs = { self }: { nixosConfigurations.demo.config.system.build.toplevel = ({ a = 1; }).firefxo; }; }\n             |                                                                                 ^"}
+
+== eval-missing-file
+title: gone.nix is missing
+reason: The configuration needs this file, but it is not there.
+advice: Bring it back, or remove the line that names it.
+again: AfterChange
+@nix {"action":"msg","level":0,"msg":"error:\n       error: Path 'gone.nix' does not exist in Git repository \"/home/demo/e\"."}
+
+== eval-no-flake
+title: There is no flake.nix in this folder
+reason: Without this file, Nix does not know what to build.
+advice: Choose the folder of your configuration on the page Settings.
+again: AfterChange
+@nix {"action":"msg","level":0,"msg":"error: path \"/home/demo/e\" is not part of a flake (neither it nor its parent directories contain a 'flake.nix' file)"}
+
+== eval-no-host
+title: There is no computer called demo in flake.nix
+reason: This is the name that the program looks for.
+advice: Choose the right name on the page Settings.
+again: AfterChange
+@nix {"action":"msg","level":0,"msg":"error: flake 'git+file:///home/demo/e' does not provide attribute 'packages.x86_64-linux.nixosConfigurations.\"demo\".config.system.build.toplevel.drvPath', 'legacyPackages.x86_64-linux.nixosConfigurations.\"demo\".config.system.build.toplevel.drvPath' or 'nixosConfigurations.\"demo\".config.system.build.toplevel.drvPath'"}
+
+== eval-not-tracked
+title: Git does not know new.nix yet
+reason: Nix sees only files that Git knows.
+advice: Run “git add new.nix” in the folder of the configuration, then try again.
+again: AfterChange
+@nix {"action":"msg","level":0,"msg":"error:\n       error: Path 'new.nix' in the repository \"/home/demo/e\" is not tracked by Git.\n\n       To make it visible to Nix, run:\n\n       git -C \"/home/demo/e\" add \"new.nix\""}
+
+== eval-pure-path
+title: The configuration reads a file outside of its folder
+reason: It needs /etc/nixos/hardware-configuration.nix, and Nix does not allow that.
+advice: Copy the file into the folder, add it to Git, and use the copy.
+again: AfterChange
+@nix {"action":"msg","level":0,"msg":"error:\n       error: access to absolute path '/etc/nixos/hardware-configuration.nix' is forbidden in pure evaluation mode (use '--impure' to override)"}
+
+== eval-stack-overflow
+title: The configuration refers to itself without end
+reason: Something at flake.nix:1 needs itself before it is known.
+advice: Look for “config” in “imports”, or in the condition of the value that it reads.
+again: AfterChange
+| at flake.nix:1:96:
+|      1| { outputs = { self }: { nixosConfigurations.demo.config.system.build.toplevel = let f = x: 1 + f (x + 1); in f 1; }; }
+|       |                                                                                                ^
+@nix {"action":"msg","level":0,"msg":"error: stack overflow; max-call-depth exceeded\n       at /home/demo/e/flake.nix:1:96:\n            1| { outputs = { self }: { nixosConfigurations.demo.config.system.build.toplevel = let f = x: 1 + f (x + 1); in f 1; }; }\n             |                                                                                                ^"}
+
+== eval-syntax-brace
+title: Syntax error in host.nix:2
+reason: There is ';' where nobody expects it. Often a bracket is missing before it.
+advice: Correct the file, then build again.
+again: AfterChange
+| at host.nix:2:13:
+|      1| {
+|      2|   a = [ 1 2 ;
+|       |             ^
+|      3| }
+@nix {"action":"msg","level":0,"msg":"error:\n       … while calling the 'import' builtin\n         at /home/demo/e/flake.nix:1:81:\n            1| { outputs = { self }: { nixosConfigurations.demo.config.system.build.toplevel = import ./host.nix; }; }\n             |                                                                                 ^\n\n       error: syntax error, unexpected ';'\n       at /home/demo/e/host.nix:2:13:\n            1| {\n            2|   a = [ 1 2 ;\n             |             ^\n            3| }"}
+
+== eval-syntax
+title: Syntax error in host.nix:3
+reason: There is '=' where ';' should be. Often the mistake is at the end of the line before.
+advice: Correct the file, then build again.
+again: AfterChange
+| at host.nix:3:23:
+|      2|   services.sshd.enable = true
+|      3|   networking.hostName = "demo";
+|       |                       ^
+|      4| }
+@nix {"action":"msg","level":0,"msg":"error:\n       … while calling the 'import' builtin\n         at /home/demo/e/flake.nix:1:81:\n            1| { outputs = { self }: { nixosConfigurations.demo.config.system.build.toplevel = import ./host.nix; }; }\n             |                                                                                 ^\n\n       error: syntax error, unexpected '=', expecting ';'\n       at /home/demo/e/host.nix:3:23:\n            2|   services.sshd.enable = true\n            3|   networking.hostName = \"demo\";\n             |                       ^\n            4| }"}
+
+== eval-throw
+title: This option was removed. Use services.foo.bar instead.
+reason: This is a message of the configuration or of a package. It stops on purpose.
+advice: Change what it asks for, then build again.
+again: AfterChange
+@nix {"action":"msg","level":0,"msg":"error:\n       … while calling the 'throw' builtin\n         at /home/demo/e/flake.nix:1:81:\n            1| { outputs = { self }: { nixosConfigurations.demo.config.system.build.toplevel = throw \"This option was removed. Use services.foo.bar instead.\"; }; }\n             |                                                                                 ^\n\n       error: This option was removed. Use services.foo.bar instead."}
+
+== eval-wrong-type-plain
+title: There is a mistake in flake.nix:1
+reason: Cannot add a string to an integer.
+advice: Correct the file, then build again.
+again: AfterChange
+| at flake.nix:1:97:
+|      1| { outputs = { self }: { nixosConfigurations.demo.config.system.build.toplevel = { drvPath = 1 + "a"; }; }; }
+|       |                                                                                                 ^
+@nix {"action":"msg","level":0,"msg":"error: cannot add a string to an integer\n       at /home/demo/e/flake.nix:1:97:\n            1| { outputs = { self }: { nixosConfigurations.demo.config.system.build.toplevel = { drvPath = 1 + \"a\"; }; }; }\n             |                                                                                                 ^"}
+
+== input-http-401
+title: The source thing cannot be read
+reason: 127.0.0.1 says that it is not there or not for you. It was renamed or deleted, or it is private.
+advice: Look at its address in flake.nix. A private one needs a key in “access-tokens” of Nix.
+again: AfterChange
+source: thing
+| unable to download 'http://127.0.0.1:18091/archive.tar.gz': HTTP error 401
+@nix {"action":"msg","level":0,"msg":"error:\n       … while updating the flake input 'thing'\n\n       … while fetching the input 'http://127.0.0.1:18091/archive.tar.gz'\n\n       error: unable to download 'http://127.0.0.1:18091/archive.tar.gz': HTTP error 401\n\n              response body:\n\n              {\"message\":\"no\"})"}
+
+== input-http-403
+title: The source thing cannot be read
+reason: 127.0.0.1 says that it is not there or not for you. It was renamed or deleted, or it is private.
+advice: Look at its address in flake.nix. A private one needs a key in “access-tokens” of Nix.
+again: AfterChange
+source: thing
+| unable to download 'http://127.0.0.1:18092/archive.tar.gz': HTTP error 403
+@nix {"action":"msg","level":0,"msg":"error:\n       … while updating the flake input 'thing'\n\n       … while fetching the input 'http://127.0.0.1:18092/archive.tar.gz'\n\n       error: unable to download 'http://127.0.0.1:18092/archive.tar.gz': HTTP error 403\n\n              response body:\n\n              {\"message\":\"no\"})"}
+
+== input-http-404
+title: The source thing cannot be read
+reason: 127.0.0.1 says that it is not there or not for you. It was renamed or deleted, or it is private.
+advice: Look at its address in flake.nix. A private one needs a key in “access-tokens” of Nix.
+again: AfterChange
+source: thing
+| unable to download 'http://127.0.0.1:18093/archive.tar.gz': HTTP error 404
+@nix {"action":"msg","level":0,"msg":"error:\n       … while updating the flake input 'thing'\n\n       … while fetching the input 'http://127.0.0.1:18093/archive.tar.gz'\n\n       error: unable to download 'http://127.0.0.1:18093/archive.tar.gz': HTTP error 404\n\n              response body:\n\n              {\"message\":\"no\"})"}
+
+== input-http-429
+title: Nix was stopped
+reason: Something outside of this program told it to stop.
+advice: Try again.
+again: Helps
+source: thing
+@nix {"action":"msg","level":1,"msg":"warning: unable to download 'http://127.0.0.1:18094/archive.tar.gz': HTTP error 429\n\nresponse body:\n\nslow down; retrying in 71632 ms (attempt 1/5)"}
+@nix {"action":"msg","level":0,"msg":"error:\n       … while updating the flake input 'thing'\n\n       … while fetching the input 'http://127.0.0.1:18094/archive.tar.gz'\n\n       error: interrupted by the user)"}
+
+== input-http-500
+title: The server of thing has trouble
+reason: 127.0.0.1 answered with error 500. That is not your configuration.
+advice: Try again later, or leave thing out of this update.
+again: Helps
+source: thing
+| unable to download 'http://127.0.0.1:18095/archive.tar.gz': HTTP error 500
+@nix {"action":"msg","level":1,"msg":"warning: unable to download 'http://127.0.0.1:18095/archive.tar.gz': HTTP error 500\n\nresponse body:\n\nInternal Server Error; retrying in 314 ms (attempt 1/5)"}
+@nix {"action":"msg","level":0,"msg":"error:\n       … while updating the flake input 'thing'\n\n       … while fetching the input 'http://127.0.0.1:18095/archive.tar.gz'\n\n       error: unable to download 'http://127.0.0.1:18095/archive.tar.gz': HTTP error 500\n\n              response body:\n\n              Internal Server Error)"}
+
+== input-path-gone
+title: thing points to a folder that is not there
+reason: There is nothing at /home/demo/not-here.
+advice: Put the folder back, or change the address of thing in flake.nix.
+again: AfterChange
+source: thing
+@nix {"action":"msg","level":0,"msg":"error:\n       … while updating the flake input 'thing'\n\n       … while fetching the input 'path:/home/demo/not-here'\n\n       error: path '//home/demo/not-here' does not exist"}
+
+== input-ssh-refused
+title: No access to thing over SSH
+reason: 127.0.0.1 did not let this computer in.
+advice: Look whether your SSH key is loaded, for example with “ssh-add -l”. Then try again.
+again: Helps
+source: thing
+| ssh -oBatchMode=yes: 1: ssh: not found
+| fatal: Could not read from remote repository.
+ssh -oBatchMode=yes: 1: ssh: not found
+fatal: Could not read from remote repository.
+Please make sure you have the correct access rights
+and the repository exists.
+ssh -oBatchMode=yes: 1: ssh: not found
+fatal: Could not read from remote repository.
+Please make sure you have the correct access rights
+and the repository exists.
+@nix {"action":"msg","level":0,"msg":"error:\n       … while updating the flake input 'thing'\n\n       … while fetching the input 'git+ssh://git@127.0.0.1:18088/demo/private'\n\n       error: Failed to fetch git repository 'ssh://git@127.0.0.1:18088/demo/private'"}
+
+== input-unreachable
+title: 127.0.0.1 does not answer
+reason: The source thing comes from there.
+advice: Try again later, or leave thing out of this update.
+again: Helps
+source: thing
+| unable to download 'http://127.0.0.1:18089/a.tar.gz': Could not connect to server (7) Failed to connect to 127.0.0.1 port 18089 after 0 ms: Could not connect to server)
+@nix {"action":"msg","level":1,"msg":"warning: unable to download 'http://127.0.0.1:18089/a.tar.gz': Could not connect to server (7) Failed to connect to 127.0.0.1 port 18089 after 0 ms: Could not connect to server; retrying in 301 ms (attempt 1/5)"}
+@nix {"action":"msg","level":0,"msg":"error:\n       … while updating the flake input 'thing'\n\n       … while fetching the input 'http://127.0.0.1:18089/a.tar.gz'\n\n       error: unable to download 'http://127.0.0.1:18089/a.tar.gz': Could not connect to server (7) Failed to connect to 127.0.0.1 port 18089 after 0 ms: Could not connect to server)"}
+
+== lix-build-dependency
+title: bad 1.0 could not be built
+reason: Its build ended with exit code 2. Another package waits for it.
+advice: Often the next update brings a version that works.
+again: AfterChange
+| compiling
+| src/main.c:12:5: error: expected expression
+| make: *** [Makefile:12: all] Error 1
+@nix {"action":"start","id":4,"level":3,"type":105,"fields":["/nix/store/4q77zqfavri7qgnhcsla2lhjbplxqjdv-bad-1.0.drv"]}
+@nix {"action":"result","id":4,"type":101,"fields":["compiling"]}
+@nix {"action":"result","id":4,"type":101,"fields":["src/main.c:12:5: error: expected expression"]}
+@nix {"action":"result","id":4,"type":101,"fields":["make: *** [Makefile:12: all] Error 1"]}
+@nix {"action":"stop","id":4}
+@nix {"action":"msg","level":0,"msg":"error: builder for '/nix/store/4q77zqfavri7qgnhcsla2lhjbplxqjdv-bad-1.0.drv' failed with exit code 2"}
+@nix {"action":"msg","level":0,"msg":"error: 1 dependencies of derivation '/nix/store/bmxsfbnhxjxw1x6ic6ajryzji37hw0bj-mid-2.0.drv' failed to build"}
+@nix {"action":"msg","level":0,"msg":"error: 1 dependencies of derivation '/nix/store/0w772i5xyyacdxa8qnhrkcmnzfm31rrf-nixos-system-demo-27.05.drv' failed to build"}
+
+== lix-feature
+title: vm-test-run-x cannot be built on this computer
+reason: It needs something that this computer does not offer: gccarch-znver5, kvm.
+advice: If the computer can do it, add it to “system-features” in nix.settings.
+again: AfterChange
+@nix {"action":"msg","level":0,"msg":"error: a 'x86_64-linux' with features {big-parallel, gccarch-znver5, kvm} is required to build '/nix/store/5p5dzsvsh089wng0l2p0sb1m1cn8hj8q-vm-test-run-x.drv', but I am a 'x86_64-linux' with features {benchmark, big-parallel, nixos-test, uid-range}"}
+
+== lix-foreign
+title: aarch-thing 1.0 is made for another kind of computer
+reason: Only computers with an ARM processor can build it.
+advice: Remove it, or add “aarch64-linux” to boot.binfmt.emulatedSystems.
+again: AfterChange
+@nix {"action":"msg","level":0,"msg":"error: a 'aarch64-linux' with features {} is required to build '/nix/store/5irzmck5wp96076bck6yp455rvpza0xf-aarch-thing-1.0.drv', but I am a 'x86_64-linux' with features {benchmark, big-parallel, nixos-test, uid-range}"}
+
+== lix-silent
+title: chromium 150.0 took too long
+reason: Its build was stopped after 3 s, because the settings of Nix allow no more.
+advice: Raise “timeout” or “max-silent-time” in nix.settings, then try again.
+again: AfterChange
+@nix {"action":"start","id":4,"level":3,"type":105,"fields":["/nix/store/4slpim9gyg96cjjr853ganyqh1084mac-chromium-150.0.drv"]}
+@nix {"action":"result","id":4,"type":101,"fields":["start"]}
+@nix {"action":"stop","id":4}
+@nix {"action":"msg","level":0,"msg":"error: building of '/nix/store/4slpim9gyg96cjjr853ganyqh1084mac-chromium-150.0.drv^out' from .drv file timed out after 3 seconds"}
+@nix {"action":"msg","level":0,"msg":"error: 1 dependencies of derivation '/nix/store/1z6r838h5fwklbj7wk20c1fcsjrxn7b0-nixos-system-demo-27.05.drv' failed to build"}
+
+== nixos-alias-gone
+title: neofetch is gone from nixpkgs
+reason: It was removed because it was unmaintained upstream. Consider using the updated fork 'neowofetch' provided by the 'hyfetch' package or the alternative 'fastfetch' instead.
+advice: Remove it from the configuration, or take something else.
+again: AfterChange
+@nix {"action":"msg","level":0,"msg":"error:\n       … while evaluating definitions from `/nix/store/h7gsvdsacjr4mir3bk1zjqq89p1szmz7-source/host.nix':\n\n       error: 'neofetch' has been removed because it was unmaintained upstream. Consider using the updated fork 'neowofetch' provided by the 'hyfetch' package or the alternative 'fastfetch' instead."}
+
+== nixos-assertion
+title: NixOS refuses this configuration
+reason: You have set services.power-profiles-daemon.enable = true; which conflicts with services.tlp.enable = true.
+advice: Change what is named there, then build again.
+again: AfterChange
+| - You have set services.power-profiles-daemon.enable = true;
+| which conflicts with services.tlp.enable = true;
+@nix {"action":"msg","level":0,"msg":"error:\n       error:\n       Failed assertions:\n       - You have set services.power-profiles-daemon.enable = true;\n       which conflicts with services.tlp.enable = true;"}
+
+== nixos-broken
+title: hello 2.12.3 is marked as broken in nixpkgs
+reason: Nixpkgs says: This package is broken.
+advice: Leave it out until an update repairs it.
+again: AfterChange
+@nix {"action":"msg","level":0,"msg":"error:\n       error: Refusing to evaluate package 'hello-2.12.3' in /nix/store/5q9z4gxizaxcifgzyvg7nzccqi2chxm5-source/pkgs/by-name/he/hello/package.nix:15 because it has problems:\n       - broken: This package is broken.\n\n       See also https://nixos.org/manual/nixpkgs/unstable#sec-problems\n       To allow evaluation regardless, use:\n       - Nixpkgs import: import nixpkgs { config = <below code>; }\n       - NixOS: nixpkgs.config = <below code>;\n       - nix-* commands: Put below code in ~/.config/nixpkgs/config.nix\n\n         {\n           problems.handlers = {\n             hello.broken = \"warn\"; # or \"ignore\"\n           };\n         }"}
+
+== nixos-conflict
+title: networking.hostName is set twice
+reason: host.nix says "two" and "one".
+advice: Remove one of them, or let one win with lib.mkForce.
+again: AfterChange
+@nix {"action":"msg","level":0,"msg":"error:\n       error: The option `networking.hostName' has conflicting definition values:\n       - In `/nix/store/g75c9bcxgw6764q6w9v0y6b7088gsw20-source/host.nix': \"two\"\n       - In `/nix/store/g75c9bcxgw6764q6w9v0y6b7088gsw20-source/host.nix': \"one\"\n       Use `lib.mkForce value` or `lib.mkDefault value` to change the priority on any of these definitions."}
+
+== nixos-insecure
+title: hello 2.12.3 has known security holes
+reason: Nobody repairs them, so nixpkgs refuses it: CVE-2026-1234.
+advice: Remove it. If you need it anyway, add it to “nixpkgs.config.permittedInsecurePackages”.
+again: AfterChange
+@nix {"action":"msg","level":0,"msg":"error:\n       error: Refusing to evaluate package 'hello-2.12.3' in /nix/store/5q9z4gxizaxcifgzyvg7nzccqi2chxm5-source/pkgs/by-name/he/hello/package.nix:15 because it is marked as insecure\n\n       Known issues:\n        - CVE-2026-1234\n\n       You can install it anyway by allowing this package, using the\n       following methods:\n\n       a) To temporarily allow all insecure packages, you can use an environment\n          variable for a single invocation of the nix tools:\n\n            $ export NIXPKGS_ALLOW_INSECURE=1\n\n          Note: When using `nix shell`, `nix build`, `nix develop`, etc with a flake,"}
+
+== nixos-no-root-fs
+title: NixOS refuses this configuration
+reason: The ‘fileSystems’ option does not specify your root file system.
+advice: Change what is named there, then build again.
+again: AfterChange
+| - The ‘fileSystems’ option does not specify your root file system.
+| - You must set the option ‘boot.loader.grub.devices’ or 'boot.loader.grub.mirroredBoots' to make the system bootable.
+@nix {"action":"msg","level":0,"msg":"error:\n       error:\n       Failed assertions:\n       - The ‘fileSystems’ option does not specify your root file system.\n       - You must set the option ‘boot.loader.grub.devices’ or 'boot.loader.grub.mirroredBoots' to make the system bootable."}
+
+== nixos-null-option
+title: networking.hostName has the wrong kind of value
+reason: host.nix gives null. It has to be: text in the right form.
+advice: Correct the file, then build again.
+again: AfterChange
+@nix {"action":"msg","level":0,"msg":"error:\n       error: A definition for option `networking.hostName' is not of type `string matching the pattern ^$|^[[:alnum:]]([[:alnum:]_-]{0,61}[[:alnum:]])?$'. Definition values:\n       - In `/nix/store/drdy01a1rr81mwk0d3cld2lgr83mw46l-source/host.nix': null"}
+
+== nixos-platform
+title: hello 2.12.3 does not run on this computer
+reason: It is made for another processor or system.
+advice: Remove it from the configuration.
+again: AfterChange
+@nix {"action":"msg","level":0,"msg":"error:\n       error: Refusing to evaluate package 'hello-2.12.3' in /nix/store/5q9z4gxizaxcifgzyvg7nzccqi2chxm5-source/pkgs/by-name/he/hello/package.nix:15 because it is not available on the requested hostPlatform:\n         hostPlatform.system = \"x86_64-linux\"\n         package.meta.platforms = [\n           \"aarch64-darwin\"\n         ]\n         package.meta.badPlatforms = [ ]\n\n       a) To temporarily allow packages that are unsupported for this system, you can use an environment variable\n          for a single invocation of the nix tools.\n\n            $ export NIXPKGS_ALLOW_UNSUPPORTED_SYSTEM=1\n\n          Note: When using `nix shell`, `nix build`, `nix develop`, etc with a flake,\n                then pass `--impure` in order to allow use of environment variables."}
+
+== nixos-removed-option
+title: The option sound.enable is gone
+reason: NixOS does not have it any more. The option was heavily overloaded and can be removed from most configurations. To specifically configure the user space part of ALSA, see `hardware.alsa`.
+advice: Remove it from host.nix.
+again: AfterChange
+| - The option definition `sound.enable' in `host.nix' no longer has any effect; please remove it.
+| The option was heavily overloaded and can be removed from most configurations.
+| To specifically configure the user space part of ALSA, see `hardware.alsa`.
+|
+|
+| - The option definition `hardware.opengl.driSupport' in `host.nix' no longer has any effect; please remove it.
+| The setting can be removed.
+@nix {"action":"msg","level":0,"msg":"error:\n       error:\n       Failed assertions:\n       - The option definition `sound.enable' in `/nix/store/3lgp7xn5xlk59pb8vkdn1k98ks5v0n2q-source/host.nix' no longer has any effect; please remove it.\n       The option was heavily overloaded and can be removed from most configurations.\n       To specifically configure the user space part of ALSA, see `hardware.alsa`.\n\n       error:\n       Failed assertions:\n       - The option definition `sound.enable' in `/nix/store/3lgp7xn5xlk59pb8vkdn1k98ks5v0n2q-source/host.nix' no longer has any effect; please remove it.\n       The option was heavily overloaded and can be removed from most configurations.\n       To specifically configure the user space part of ALSA, see `hardware.alsa`.\n\n\n       - The option definition `hardware.opengl.driSupport' in `/nix/store/3lgp7xn5xlk59pb8vkdn1k98ks5v0n2q-source/host.nix' no longer has any effect; please remove it.\n       The setting can be removed."}
+
+== nixos-undefined-package
+title: There is nothing called firefxo
+reason: host.nix:1 uses this name.
+advice: If it is a package, look for its right name on the page Programs.
+again: AfterChange
+| at host.nix:1:64:
+|      1| { pkgs, ... }: { environment.systemPackages = with pkgs; [ git firefxo ]; }
+|       |                                                                ^
+|      2|
+@nix {"action":"msg","level":0,"msg":"error:\n       … while evaluating definitions from `/nix/store/1zrda2xg984cpa732230darm0frfsycb-source/host.nix':\n\n       error: undefined variable 'firefxo'\n       at /home/demo/n/host.nix:1:64:\n            1| { pkgs, ... }: { environment.systemPackages = with pkgs; [ git firefxo ]; }\n             |                                                                ^\n            2|"}
+
+== nixos-unfree
+title: vscode 1.150.0 is not free software
+reason: Nixpkgs installs it only if the configuration allows that.
+advice: If you want it, set “nixpkgs.config.allowUnfree = true”.
+again: AfterChange
+@nix {"action":"msg","level":0,"msg":"error:\n       error: Refusing to evaluate package 'vscode-1.150.0' in /nix/store/5q9z4gxizaxcifgzyvg7nzccqi2chxm5-source/pkgs/applications/editors/vscode/vscode.nix:105 because it has an unfree license (‘unfree’)\n       a) To temporarily allow unfree packages, you can use an environment variable\n          for a single invocation of the nix tools.\n\n            $ export NIXPKGS_ALLOW_UNFREE=1\n\n          Note: When using `nix shell`, `nix build`, `nix develop`, etc with a flake,\n                then pass `--impure` in order to allow use of environment variables.\n\n       b) For `nixos-rebuild` you can set\n         { nixpkgs.config.allowUnfree = true; }\n       in configuration.nix to override this.\n\n       Alternatively you can configure a predicate to allow specific packages:"}
+
+== nixos-unknown-option
+title: There is no option services.pipewrie
+reason: It is set in host.nix. Did you mean services.pipewire?
+advice: Correct the name, or remove the line.
+again: AfterChange
+| - In `host.nix':
+|     {
+|       enable = true;
+|     }
+|
+| Did you mean `services.pipewire'?
+@nix {"action":"msg","level":0,"msg":"error:\n       error: The option `services.pipewrie' does not exist. Definition values:\n       - In `/nix/store/sky64dpsi0c9wxhzra07qmgg5djqd9s3-source/host.nix':\n           {\n             enable = true;\n           }\n\n       error: The option `services.pipewrie' does not exist. Definition values:\n       - In `/nix/store/sky64dpsi0c9wxhzra07qmgg5djqd9s3-source/host.nix':\n           {\n             enable = true;\n           }\n\n       Did you mean `services.pipewire'?"}
+
+== nixos-wrong-argument
+title: A module asks for “inputs”, but nobody passes it
+reason: It is one of the names at the top of host.nix.
+advice: Add “inputs” to “specialArgs” in flake.nix.
+again: AfterChange
+@nix {"action":"msg","level":0,"msg":"error:\n       … while evaluating definitions from `/nix/store/0lqab8914lzalr62p5c2dqdicql2lh60-source/host.nix':\n\n       … while evaluating the module argument `inputs' in \"/nix/store/0lqab8914lzalr62p5c2dqdicql2lh60-source/host.nix\":\n\n       … noting that argument `inputs` is not externally provided, so querying `_module.args` instead, requiring `config`\n\n       error: attribute 'inputs' missing\n       at «github:NixOS/nixpkgs/23bf3288d87fd6d46b0f2ef6e7050b770839f5d6»/lib/modules.nix:824:13:\n          823|             \"noting that argument `${name}` is not externally provided, so querying `_module.args` instead, requiring `config`\"\n          824|             config._module.args.${name}\n             |             ^\n          825|           )"}
+
+== nixos-wrong-type
+title: networking.firewall.allowedTCPPorts has the wrong kind of value
+reason: host.nix gives "22". It has to be: a number between 0 and 65535.
+advice: Correct the file, then build again.
+again: AfterChange
+@nix {"action":"msg","level":0,"msg":"error:\n       … while evaluating definitions from `/nix/store/5q9z4gxizaxcifgzyvg7nzccqi2chxm5-source/nixos/modules/system/boot/systemd.nix':\n\n       … while evaluating definitions from `/nix/store/5q9z4gxizaxcifgzyvg7nzccqi2chxm5-source/nixos/modules/services/networking/firewall-iptables.nix':\n\n       … while evaluating definitions from `/nix/store/5q9z4gxizaxcifgzyvg7nzccqi2chxm5-source/nixos/modules/services/networking/firewall.nix':\n\n       error: A definition for option `networking.firewall.allowedTCPPorts.\"[definition 1-entry 1]\"' is not of type `16 bit unsigned integer; between 0 and 65535 (both inclusive)'. Definition values:\n       - In `/nix/store/2a9ndycl5khjjxsbb9dyflq4q9382rsi-source/host.nix': \"22\""}
+
+== more-no-dns
+title: cache.nixos.org cannot be found
+reason: There is no answer to this name. Either it is wrong, or the internet cannot be reached.
+advice: Open a page in the browser. If that works, look at the address in flake.nix.
+again: Helps
+| unable to download 'https://cache.nixos.org/x.narinfo': Could not resolve hostname (6) Could not resolve host: cache.nixos.org
+@nix {"action":"msg","level":0,"msg":"error: unable to download 'https://cache.nixos.org/x.narinfo': Could not resolve hostname (6) Could not resolve host: cache.nixos.org"}
+
+== more-rate-limit
+title: api.github.com wants a break
+reason: There were too many questions in a short time.
+advice: Try again in an hour.
+again: Helps
+source: thing
+@nix {"action":"msg","level":0,"msg":"error:\n       … while updating the flake input 'thing'\n\n       error: unable to download 'https://api.github.com/repos/o/r/commits/HEAD': HTTP error 403\n\n       response body:\n\n       {\"message\":\"API rate limit exceeded for 192.0.2.1.\"}"}
+
+== more-certificate
+title: The connection to cache.nixos.org is not safe
+reason: Its certificate was not accepted. That also happens when the clock of this computer is wrong.
+advice: Look at the date and the time, then try again.
+again: Helps
+| unable to download 'https://cache.nixos.org/nix-cache-info': SSL peer certificate or SSH remote key was not OK (60) SSL certificate problem: certificate is not yet valid
+@nix {"action":"msg","level":0,"msg":"error: unable to download 'https://cache.nixos.org/nix-cache-info': SSL peer certificate or SSH remote key was not OK (60) SSL certificate problem: certificate is not yet valid"}
+
+== more-cut-off
+title: The download was cut off
+reason: The connection to cache.nixos.org ended in the middle.
+advice: Try again. What has arrived already is still there.
+again: Helps
+@nix {"action":"msg","level":0,"msg":"error: unable to download 'https://cache.nixos.org/nar/x.nar.xz': HTTP error 200 (curl error: Stream error in the HTTP/2 framing layer)"}
+
+== more-disk-full
+title: The disk is full
+reason: There is no room left for new files.
+advice: Free some space on the page Storage, then try again.
+again: AfterChange
+| writing to file '/nix/store/2a9ndycl5khjjxsbb9dyflq4q9382rsi-mpv-0.42.0/bin/mpv': No space left on device
+@nix {"action":"msg","level":0,"msg":"error: writing to file '/nix/store/2a9ndycl5khjjxsbb9dyflq4q9382rsi-mpv-0.42.0/bin/mpv': No space left on device"}
+
+== more-daemon-gone
+title: Nix does not answer
+reason: Its service “nix-daemon” does not run, and only that can build.
+advice: Restart the computer, then try again.
+again: Helps
+@nix {"action":"msg","level":0,"msg":"error: cannot connect to socket at '/nix/var/nix/daemon-socket/socket': Connection refused"}
+
+== more-busy
+title: Another program uses Nix
+reason: It holds the list of everything that is installed.
+advice: Wait until it is done, then try again.
+again: Helps
+@nix {"action":"msg","level":0,"msg":"error: SQLite database '/nix/var/nix/db/db.sqlite' is busy"}
+
+== more-cleaned-up
+title: Something cleaned up in the meantime
+reason: mpv 0.42.0 is gone, although it was needed.
+advice: Try again. What is missing is downloaded once more.
+again: Helps
+@nix {"action":"msg","level":0,"msg":"error: path '/nix/store/2a9ndycl5khjjxsbb9dyflq4q9382rsi-mpv-0.42.0' is not valid"}
+
+== more-renamed-package
+title: libsForQt5.kate has a new name
+reason: In nixpkgs it is called kdePackages.kate now.
+advice: Write the new name into the configuration.
+again: AfterChange
+@nix {"action":"msg","level":0,"msg":"error: 'libsForQt5.kate' has been renamed to/replaced by 'kdePackages.kate'"}
+
+== more-defined-twice
+title: networking.hostName is set twice
+reason: desk.nix and host.nix say something different.
+advice: Remove one of them, or let one win with lib.mkForce.
+again: AfterChange
+| Definition values:
+| - In `desk.nix': "one"
+| - In `host.nix': "two"
+| Use `lib.mkForce value` or `lib.mkDefault value` to change the priority on any of these definitions.
+@nix {"action":"msg","level":0,"msg":"error: The option `networking.hostName' is defined multiple times while it's expected to be unique.\n\n       Definition values:\n       - In `/nix/store/2a9ndycl5khjjxsbb9dyflq4q9382rsi-source/desk.nix': \"one\"\n       - In `/nix/store/2a9ndycl5khjjxsbb9dyflq4q9382rsi-source/host.nix': \"two\"\n       Use `lib.mkForce value` or `lib.mkDefault value` to change the priority on any of these definitions."}
+
+== more-no-value
+title: services.demo.package needs a value
+reason: Something in the configuration reads it, but nothing sets it.
+advice: Set it, then build again.
+again: AfterChange
+@nix {"action":"msg","level":0,"msg":"error: The option `services.demo.package' was accessed but has no value defined. Try setting the option."}
+
+== more-same-value-twice
+title: services.demo.settings is set twice
+reason: desk.nix and host.nix say something different.
+advice: Remove one of them, or let one win with lib.mkForce.
+again: AfterChange
+| - In `desk.nix':
+|     {
+|       a = 1;
+|     }
+| - In `host.nix':
+|     {
+|       a = 2;
+|     }
+| Use `lib.mkForce value`.
+@nix {"action":"msg","level":0,"msg":"error: The option `services.demo.settings' has conflicting definition values:\n       - In `/nix/store/2a9ndycl5khjjxsbb9dyflq4q9382rsi-source/desk.nix':\n           {\n             a = 1;\n           }\n       - In `/nix/store/2a9ndycl5khjjxsbb9dyflq4q9382rsi-source/host.nix':\n           {\n             a = 2;\n           }\n       Use `lib.mkForce value`."}
+
+== more-mistake-in-nixpkgs
+title: Value is null while a set was expected
+reason: Nix noticed it in lib/lists.nix:8. What leads there begins in host.nix.
+advice: Look at what is new in this file. If nothing is, wait for the next update.
+again: AfterChange
+| at lib/lists.nix:8:1:
+|      8| x
+@nix {"action":"msg","level":0,"msg":"error:\n       … while calling the 'head' builtin\n         at /home/demo/f2/host.nix:3:5:\n\n       error: value is null while a set was expected\n       at «github:NixOS/nixpkgs/23bf3288d87fd6d46b0f2ef6e7050b770839f5d6»/lib/lists.nix:8:1:\n            8| x\n"}
+
+== more-source-404
+title: The source of mpv 0.42.0 cannot be downloaded
+reason: example.org answered with error 404.
+advice: The file may have moved. Often the next update knows where it is.
+again: AfterChange
+| trying https://example.org/mpv-0.42.0.tar.gz
+| curl: (22) The requested URL returned error: 404
+@nix {"action":"start","id":1,"level":3,"type":105,"fields":["/nix/store/2a9ndycl5khjjxsbb9dyflq4q9382rsi-mpv-0.42.0.tar.gz.drv"]}
+@nix {"action":"result","id":1,"type":101,"fields":["trying https://example.org/mpv-0.42.0.tar.gz"]}
+@nix {"action":"result","id":1,"type":101,"fields":["curl: (22) The requested URL returned error: 404"]}
+@nix {"action":"result","id":1,"type":101,"fields":["error: cannot download mpv-0.42.0.tar.gz from any mirror"]}
+@nix {"action":"stop","id":1}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/2a9ndycl5khjjxsbb9dyflq4q9382rsi-mpv-0.42.0.tar.gz.drv'.\n       Reason: builder failed with exit code 1."}
+
+== more-source-offline
+title: The source of mpv 0.42.0 cannot be downloaded
+reason: The name example.org is not known here, or there is no connection to the internet.
+advice: Look whether you are online, then try again.
+again: Helps
+| trying https://example.org/mpv-0.42.0.tar.gz
+| curl: (6) Could not resolve host: example.org
+| error: cannot download mpv-0.42.0.tar.gz from any mirror
+@nix {"action":"start","id":1,"level":3,"type":105,"fields":["/nix/store/2a9ndycl5khjjxsbb9dyflq4q9382rsi-mpv-0.42.0.tar.gz.drv"]}
+@nix {"action":"result","id":1,"type":101,"fields":["trying https://example.org/mpv-0.42.0.tar.gz"]}
+@nix {"action":"result","id":1,"type":101,"fields":["curl: (6) Could not resolve host: example.org"]}
+@nix {"action":"result","id":1,"type":101,"fields":["error: cannot download mpv-0.42.0.tar.gz from any mirror"]}
+@nix {"action":"stop","id":1}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/2a9ndycl5khjjxsbb9dyflq4q9382rsi-mpv-0.42.0.tar.gz.drv'.\n       Reason: builder failed with exit code 1."}
+
+== more-own-settings
+title: waybar-config.json could not be built
+reason: Its build ended with exit code 5. It has no version, so it is most likely made from your configuration.
+advice: Look at the last lines. They say what is wrong with it.
+again: AfterChange
+| parse error: Expected separator between values at line 3, column 5
+@nix {"action":"start","id":1,"level":3,"type":105,"fields":["/nix/store/2a9ndycl5khjjxsbb9dyflq4q9382rsi-waybar-config.json.drv"]}
+@nix {"action":"result","id":1,"type":101,"fields":["parse error: Expected separator between values at line 3, column 5"]}
+@nix {"action":"stop","id":1}
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/2a9ndycl5khjjxsbb9dyflq4q9382rsi-waybar-config.json.drv'.\n       Reason: builder failed with exit code 5."}
+
+== more-crash
+title: mpv 0.42.0 could not be built
+reason: Its build ended due to signal 11 (Segmentation fault).
+advice: Often the next update brings a version that works.
+again: AfterChange
+@nix {"action":"msg","level":0,"msg":"error: Cannot build '/nix/store/2a9ndycl5khjjxsbb9dyflq4q9382rsi-mpv-0.42.0.drv'.\n       Reason: builder failed due to signal 11 (Segmentation fault)."}
+
+== more-changed-source
+title: thing is not what flake.lock says
+reason: Its content has changed, although its version is the same.
+advice: Update thing. That writes down what it is now.
+again: AfterChange
+source: thing
+@nix {"action":"msg","level":0,"msg":"error:\n       … while updating the flake input 'thing'\n\n       error: NAR hash mismatch in input 'github:o/r/23bf' (/nix/store/x), expected 'sha256-A', got 'sha256-B'"}
+
+== more-unknown-server
+title: git.example.org is not known to this computer
+reason: SSH connects only to servers that somebody has allowed once. thing comes from there.
+advice: Run “ssh git.example.org” once and say yes, then try again.
+again: AfterChange
+source: thing
+| Host key verification failed.
+| fatal: Could not read from remote repository.
+Host key verification failed.
+fatal: Could not read from remote repository.
+@nix {"action":"msg","level":0,"msg":"error:\n       … while updating the flake input 'thing'\n\n       error: Failed to fetch git repository 'ssh://git@git.example.org/o/r'"}
+
+== more-other-owner
+title: The configuration belongs to somebody else
+reason: Git does not read /etc/nixos, because the folder is not yours.
+advice: Give the folder to your own user, then try again.
+again: AfterChange
+@nix {"action":"msg","level":0,"msg":"error: repository path '/etc/nixos' is not owned by current user"}
+
+== more-older-nixpkgs
+title: hello 2.12 is marked as broken in nixpkgs
+reason: Nobody could build it when this version came out.
+advice: Leave it out until an update repairs it.
+again: AfterChange
+@nix {"action":"msg","level":0,"msg":"error: Package ‘hello-2.12’ in /nix/store/2a9ndycl5khjjxsbb9dyflq4q9382rsi-source/pkgs/hello/default.nix:1 is marked as broken, refusing to evaluate."}
+
+== more-older-insecure
+title: hello 2.12 has known security holes
+reason: Nobody repairs them, so nixpkgs refuses it: CVE-2026-1, CVE-2026-2.
+advice: Remove it. If you need it anyway, add it to “nixpkgs.config.permittedInsecurePackages”.
+again: AfterChange
+@nix {"action":"msg","level":0,"msg":"error: Package ‘hello-2.12’ in /nix/store/2a9ndycl5khjjxsbb9dyflq4q9382rsi-source/pkgs/hello/default.nix:1 is marked as insecure, refusing to evaluate.\n\n\n       Known issues:\n        - CVE-2026-1\n        - CVE-2026-2\n\n       You can install it anyway"}
+
+== more-unknown
+title: Cannot do this strange thing
+reason: These are the words of Nix. This program knows no better ones.
+advice: If this does not help you, copy the report and show it to somebody who knows Nix.
+again: Helps
+| with more words
+@nix {"action":"msg","level":0,"msg":"error: cannot do this strange thing\n       with more words"}
+
+== more-unknown-and-long
+title: Nix found a problem
+reason: These are the words of Nix. This program knows no better ones.
+advice: If this does not help you, copy the report and show it to somebody who knows Nix.
+again: Helps
+| a very long line about something that nobody has seen before, a very long line about something that nobody has seen before, a very long line about something that nobody has seen before,
+@nix {"action":"msg","level":0,"msg":"error: a very long line about something that nobody has seen before, a very long line about something that nobody has seen before, a very long line about something that nobody has seen before, "}
+
+== more-git-no-answer
+title: git.example.org does not answer
+reason: The source thing comes from there.
+advice: Try again later, or leave thing out of this update.
+again: Helps
+source: thing
+| fatal: unable to access 'https://git.example.org/o/r/': Failed to connect to git.example.org port 443 after 0 ms: Couldn't connect to server
+fatal: unable to access 'https://git.example.org/o/r/': Failed to connect to git.example.org port 443 after 0 ms: Couldn't connect to server
+@nix {"action":"msg","level":0,"msg":"error:\n       … while updating the flake input 'thing'\n\n       error: Failed to fetch git repository 'https://git.example.org/o/r'"}
+
+== more-git-rate-limit
+title: git.example.org wants a break
+reason: There were too many questions in a short time.
+advice: Try again in an hour.
+again: Helps
+source: thing
+| fatal: unable to access 'https://git.example.org/o/r/': The requested URL returned error: 429
+fatal: unable to access 'https://git.example.org/o/r/': The requested URL returned error: 429
+@nix {"action":"msg","level":0,"msg":"error:\n       … while updating the flake input 'thing'\n\n       error: Failed to fetch git repository 'https://git.example.org/o/r'"}
+
+== more-ssh-refused
+title: No access to thing over SSH
+reason: git.example.org did not let this computer in.
+advice: Look whether your SSH key is loaded, for example with “ssh-add -l”. Then try again.
+again: Helps
+source: thing
+| git@git.example.org: Permission denied (publickey).
+| fatal: Could not read from remote repository.
+git@git.example.org: Permission denied (publickey).
+fatal: Could not read from remote repository.
+@nix {"action":"msg","level":0,"msg":"error:\n       … while updating the flake input 'thing'\n\n       error: Failed to fetch git repository 'ssh://git@git.example.org/o/r'"}
+
+== more-lix-no-daemon
+title: Nix does not answer
+reason: Its service “nix-daemon” does not run, and only that can build.
+advice: Restart the computer, then try again.
+again: Helps
+@nix {"action":"msg","level":0,"msg":"error: Could not connect to any lix socket (tried /nix/var/nix/daemon-socket/socket)"}
+

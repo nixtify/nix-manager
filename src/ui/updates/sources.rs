@@ -25,7 +25,7 @@ use super::{
     choice_changed,
 };
 use crate::engine::{
-    check::State,
+    check::{self, State},
     commits,
     lock::Input,
     pull::{Commit, Remote},
@@ -529,7 +529,10 @@ fn story(shown: &Details) -> String {
         }
         (State::New(_), Some(Way::Gone(text))) => text.clone(),
         (State::New(_), _) => "Asking GitHub what is new".into(),
-        (State::Failed(error), _) => error.clone(),
+        (State::Failed(said), _) => {
+            let problem = check::reason(&shown.input.name, said);
+            format!("{}. {}", problem.title, problem.text())
+        }
         (State::Current, _) if shown.input.modified > 0 => {
             format!("Nothing is newer. This revision is from {}", words::date(shown.input.modified))
         }
@@ -687,7 +690,8 @@ mod tests {
         assert_eq!(Group::of(&failed), Group::Silent);
         assert_eq!(Group::of(&State::Unknown), Group::Unasked);
         assert!(sign(&failed).2.contains("did not answer"));
-        let shown = Details { input: Input::default(), state: failed, way: None, is_working: false };
-        assert_eq!(story(&shown), "No route");
+        let input = Input { name: "stylix".into(), ..Input::default() };
+        let shown = Details { input, state: failed, way: None, is_working: false };
+        assert!(story(&shown).starts_with("stylix did not answer. No route."), "{}", story(&shown));
     }
 }
