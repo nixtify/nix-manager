@@ -2,9 +2,8 @@
 //! the background and kept for as long as the configuration has the same sources.
 
 use std::{
-    collections::{BTreeMap, hash_map::DefaultHasher},
+    collections::BTreeMap,
     fs,
-    hash::{Hash, Hasher},
     path::{Path, PathBuf},
 };
 
@@ -17,7 +16,7 @@ use super::{
     place::{self, Place},
     prepare,
 };
-use crate::util::Cancel;
+use crate::util::{Cancel, Fingerprint};
 
 /// The recipe, and the parts of the package that come into the system.
 const QUESTION: &str = r#"package: [ package.drvPath (package.meta.outputsToInstall or [ "out" ]) ]"#;
@@ -53,9 +52,8 @@ fn file() -> PathBuf {
 
 impl Answers {
     fn recall(place: &Place) -> Self {
-        let mut hasher = DefaultHasher::new();
-        (fs::read(place.lock()).unwrap_or_default(), &place.host).hash(&mut hasher);
-        let lock = format!("{:016x}", hasher.finish());
+        let lock = fs::read(place.lock()).unwrap_or_default();
+        let lock = Fingerprint::default().with(lock).with(&place.host).to_string();
         let known: Option<Self> = place::recall(&file());
         known.filter(|known| known.lock == lock).unwrap_or(Self { lock, ..Self::default() })
     }

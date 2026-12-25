@@ -165,6 +165,10 @@ mod imp {
                 return (least, least, -1, -1);
             }
             let width = if size < 0 { own.width().max(own.least_width()) } else { size };
+            if let Some(shares) = shares(own.map(width)) {
+                let least = own.least_height(width, &shares);
+                return (least, least, -1, -1);
+            }
             let (rows, _) = own.rows(width);
             let gaps = own.gaps(&rows);
             let sum = |of: fn(&(i32, i32)) -> i32| rows.iter().map(of).sum::<i32>() + gaps;
@@ -381,6 +385,20 @@ impl Mosaic {
         widths.into_iter().max().unwrap_or(0)
     }
 
+    /// The height at which every part gets enough, if the rows have fixed shares of it.
+    fn least_height(&self, width: i32, shares: &[f64]) -> i32 {
+        let map = self.map(width);
+        let (count, gap) = (count(map), self.gap());
+        let all: f64 = shares.iter().sum();
+        let heights = self.visible(map, |part, (columns, rows)| {
+            let (_, wide) = self.side(&columns, count, width);
+            let (least, ..) = part.widget.measure(Orientation::Vertical, wide);
+            let own: f64 = shares[rows].iter().sum();
+            (f64::from(least + gap) * all / own.max(f64::MIN_POSITIVE)).ceil() as i32 - gap
+        });
+        heights.into_iter().max().unwrap_or(0)
+    }
+
     /// The least and the wanted height of every row, and whether it takes the room that is left.
     fn rows(&self, width: i32) -> (Vec<(i32, i32)>, Vec<bool>) {
         let map = self.map(width);
@@ -424,18 +442,20 @@ impl Mosaic {
 
     fn arrange(&self, width: i32, height: i32) {
         let map = self.map(width);
-        let count = count(map);
-        let (rows, grows) = self.rows(width);
-        let room = height - self.gaps(&rows);
-        let heights =
-            shares(map).map_or_else(|| spread(&rows, &grows, room), |all| divide(&rows, &all, room));
-        let gap = self.gap();
-        let mut starts = Vec::new();
-        let mut start = 0;
-        for height in &heights {
-            starts.push(start);
-            start += if *height > 0 { height + gap } else { 0 };
-        }
+        let (count, gap) = (count(map), self.gap());
+        // Where every row begins, and where one after the last would.
+        let edges = shares(map).map_or_else(
+            || {
+                let (rows, grows) = self.rows(width);
+                let mut edges = vec![0];
+                for tall in spread(&rows, &grows, height - self.gaps(&rows)) {
+                    let last = edges[edges.len() - 1];
+                    edges.push(last + if tall > 0 { tall + gap } else { 0 });
+                }
+                edges
+            },
+            |shares| divide(&shares, height + gap),
+        );
         let far = f64::from(pxf(48.0));
         // A map can leave something out.
         let own = self.imp();
@@ -448,9 +468,8 @@ impl Mosaic {
         }
         self.visible(map, |part, (columns, rows)| {
             let (x, wide) = self.side(&columns, count, width);
-            let y = starts[rows.start];
-            let last = rows.end - 1;
-            let tall = starts[last] + heights[last] - y;
+            let y = edges[rows.start];
+            let tall = (edges[rows.end] - gap - y).max(0);
             let goal = [x, y, wide, tall].map(f64::from);
             let field = match part.before.get().filter(|_| own.moves.get()) {
                 Some(before) => between(before, goal, own.moved.at()),
@@ -486,30 +505,15 @@ fn shares(map: &[&str]) -> Option<Vec<f64>> {
     map.iter().map(|row| row.split_once(' ')?.1.parse().ok()).collect()
 }
 
-/// Divides the height as the numbers say, after every row has got the least that it needs.
-fn divide(rows: &[(i32, i32)], shares: &[f64], height: i32) -> Vec<i32> {
-    let least = |row: usize| f64::from(rows[row].0);
-    let mut is_least = vec![false; rows.len()];
-    loop {
-        let (mut left, mut sum) = (f64::from(height), 0.0);
-        for row in 0..rows.len() {
-            if is_least[row] { left -= least(row) } else { sum += shares[row] }
-        }
-        let part = left.max(0.0) / sum.max(f64::MIN_POSITIVE);
-        let too_small = (0..rows.len()).find(|row| !is_least[*row] && shares[*row] * part < least(*row));
-        let Some(row) = too_small else {
-            // Rounded as a sum, so that the last row ends where the page does.
-            let (mut given, mut end) = (0, 0.0);
-            let tall = |row: usize| {
-                end += if is_least[row] { least(row) } else { shares[row] * part };
-                let tall = f64::round(end) as i32 - given;
-                given += tall;
-                tall
-            };
-            return (0..rows.len()).map(tall).collect();
-        };
-        is_least[row] = true;
-    }
+/// Where every row begins if the height is divided as the numbers say. Every row has the gap below it.
+fn divide(shares: &[f64], height: i32) -> Vec<i32> {
+    let all = shares.iter().sum::<f64>().max(f64::MIN_POSITIVE);
+    let mut sum = 0.0;
+    let ends = shares.iter().map(|share| {
+        sum += share;
+        (f64::from(height) * sum / all).round() as i32
+    });
+    std::iter::once(0).chain(ends).collect()
 }
 
 fn between(before: Field, goal: Field, part: f64) -> Field {
@@ -594,12 +598,8 @@ mod tests {
         assert_eq!(shares(&map), Some(vec![340.0, 110.0, 50.0]));
         assert_eq!(shares(&["aab", "ccb"]), None);
         assert_eq!(place(&map, 'c'), Some((0..2, 1..3)));
-        let least = [(20, 20); 3];
-        assert_eq!(divide(&least, &[340.0, 110.0, 50.0], 1000), [680, 220, 100]);
-        // One row needs more than its share, and the others get less for it.
-        assert_eq!(divide(&least, &[340.0, 110.0, 5.0], 470), [340, 110, 20]);
-        assert_eq!(divide(&least, &[1.0; 3], 10), [20, 20, 20]);
-        assert_eq!(divide(&[(0, 0); 3], &[1.0; 3], 100).iter().sum::<i32>(), 100);
+        assert_eq!(divide(&[340.0, 110.0, 50.0], 1000), [0, 680, 900, 1000]);
+        assert_eq!(divide(&[1.0; 3], 100), [0, 33, 67, 100]);
     }
 
     #[test]

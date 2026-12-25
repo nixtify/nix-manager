@@ -18,7 +18,10 @@
   "bar": {
     "updates": "Updates",
     "none": "Keine",
+    "unknown": "Nichts bekannt",
     "more": "{count} weitere",
+    "silent": "Keine Antwort von",
+    "failed": "Hat nicht geklappt",
     "packages": "Pakete",
     "checked": "Letzte Prüfung",
     "system": "System",
@@ -41,7 +44,7 @@
     },
     "hide_when_current": {
       "label": "Ohne Updates ausblenden",
-      "description": "Das Widget bleibt auch sichtbar, wenn ein neues System bereit ist oder ein Neustart nötig ist."
+      "description": "Das Widget bleibt auch sichtbar, wenn ein neues System bereit ist, ein Neustart nötig ist oder etwas nicht geklappt hat."
     }
   }
 }

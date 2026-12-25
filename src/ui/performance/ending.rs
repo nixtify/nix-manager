@@ -12,6 +12,7 @@ use super::program::Subject;
 use crate::{
     engine::{
         ending::{Ending, Refusal},
+        explain::Problem,
         groups::Group,
         performance::Moment,
         processes::Process,
@@ -167,24 +168,31 @@ impl Endings {
         self.tell(None);
         let (endings, turn) = (Rc::clone(self), self.turn.get());
         let name = self.case.borrow().as_ref().map(|case| case.name.clone()).unwrap_or_default();
-        background(act, move |result| {
-            let is_current = endings.turn.get() == turn;
-            let outcome = match result {
-                Ok((ending, 1..)) if is_current => {
-                    if let Some(case) = &mut *endings.case.borrow_mut() {
-                        (case.stage, case.ending) = (Stage::Stuck, Some(ending));
+        background(
+            move || Ok(act()?),
+            move |result| {
+                let is_current = endings.turn.get() == turn;
+                let outcome = match result {
+                    Ok((ending, 1..)) if is_current => {
+                        if let Some(case) = &mut *endings.case.borrow_mut() {
+                            (case.stage, case.ending) = (Stage::Stuck, Some(ending));
+                        }
+                        None
                     }
-                    None
+                    Ok((_, 1..)) => Some((format!("{name} does not close"), false)),
+                    Ok((_, 0)) => Some((format!("{name} has ended"), false)),
+                    Err(error) => Some(match error.downcast_ref::<Refusal>() {
+                        Some(Refusal::Gone) => (format!("{name} has ended"), false),
+                        Some(refusal) => (format!("{name} still runs. {refusal}"), true),
+                        None => (format!("{name} may still run. {}", Problem::of(&error).text()), true),
+                    }),
+                };
+                if is_current && outcome.is_some() {
+                    endings.case.take();
                 }
-                Ok((_, 1..)) => Some((format!("{name} does not close"), false)),
-                Ok((_, 0)) | Err(Refusal::Gone) => Some((format!("{name} has ended"), false)),
-                Err(refusal) => Some((format!("{name} still runs. {refusal}"), true)),
-            };
-            if is_current && outcome.is_some() {
-                endings.case.take();
-            }
-            endings.tell(outcome);
-        });
+                endings.tell(outcome);
+            },
+        );
     }
 
     /// What the bar says about it.
