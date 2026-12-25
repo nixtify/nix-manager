@@ -79,6 +79,10 @@ impl<R: Row> List<R> {
         self.widget.renew(anchor);
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.store.count() == 0
+    }
+
     /// Goes back to the first row, because this is another list now.
     pub fn start(&self) {
         self.is_other.set(true);

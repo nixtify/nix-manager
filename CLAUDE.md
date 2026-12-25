@@ -11,7 +11,9 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
   - `place.rs`, `lock.rs`, `check.rs`, `commits.rs`, `pull.rs`: the configuration, its sources, and
     what is new.
   - `prepare.rs`: update and build. `ahead.rs` looks for what would go wrong before that. `nixlog.rs` reads what Nix says
-    about it into `live.rs`, with `silence.rs` for what a job waits for.
+    about it into `live.rs`, with `silence.rs` for what a job waits for, `course.rs` for how fast it went, `reading.rs`
+    for the files that Nix reads, and `past.rs` for how long everything took the last times. `parts.rs` sorts what is
+    different into the groups that people think in.
   - `explain.rs` turns errors into a `Problem` that people understand. `reasons.rs` has the texts as rules, `rules.rs`
     finds the one that fits, `known.rs` gives names to what Nix names by its path, `blame.rs` says which source brought
     it. `failures.txt` has real failures and what comes out of each.
@@ -55,7 +57,14 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
   - Each page has its own file, and a folder if it has parts. The Overview is made of modules: `mosaic.rs` lays them
     out, `pulse.rs` has those with live numbers. In `programs/`, `known.rs` and `facts.rs` find out what the page says:
     the first from the index and at once, the second in the background and for the chosen program only. A job is shown
-    by `activity.rs`: `stage.rs` while it runs, with `verses.rs` for its steps and `ticker.rs` for lines that move up.
+    by `activity.rs`, see below.
+  - The page of a job: `stage.rs` has everything while it runs, and stays when the job is over. `verses.rs` are its
+    steps, below each other. Each step has details: `sources.rs` to look up, `load.rs` to download and build, and
+    `counting.rs` for all others. `lanes.rs` has the rows of what is in progress, `seats.rs` says who gets one,
+    `latest.rs` is what is done, `network.rs` how fast it arrives. After that, `review.rs` says what the new system
+    brings, with the list from `brings.rs`, `landing.rs` how a switch ended, and `failure.rs` why something did not work.
+    `numbers.rs`, `names.rs` and `countdown.rs` are the parts they are made of, and `pen.rs` writes for those that draw
+    themselves. Numbers change once in a second and all together (`Beat`), only drawings move in between.
   - `dots/`: `known.rs` has what is known and chosen, `loading.rs` reads it, `orders.rs` asks and starts what changes
     something, and the others show one part each.
   - `performance/`: `mod.rs` is the page, `feed.rs` asks for numbers while somebody can see it, and `record.rs` keeps the

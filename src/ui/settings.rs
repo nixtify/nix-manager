@@ -22,7 +22,9 @@ use super::{
 };
 use crate::{
     NAME, TITLE,
-    config::{Appearance, Corners, Emblem, Mistakes, Programs, Settings, Side, Size, Style, WindowMode},
+    config::{
+        Appearance, Corners, Detail, Emblem, Mistakes, Programs, Settings, Side, Size, Style, WindowMode,
+    },
     paths,
     theme::{self, Source},
 };
@@ -330,6 +332,9 @@ fn updates(rows: &Rc<Rows>, settings: &Settings) -> Group {
 
 fn jobs(rows: &Rc<Rows>, settings: &Settings) -> Group {
     let jobs = Group::new(rows, "Jobs");
+    let list = [("Tidy", Detail::Tidy), ("Detailed", Detail::Detailed)];
+    let words = "Detailed has more packages, their sizes and the network";
+    jobs.options("While a job runs", words, value!(jobs.detail), list);
     let days = |days: u32| if days == 0 { "Always".into() } else { count(days as usize, "day") };
     let list = with_current(&[7, 30, 0], settings.jobs.keep, days);
     let words = "With the full log. The newest ten always stay";
