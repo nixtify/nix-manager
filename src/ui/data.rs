@@ -6,6 +6,7 @@ use crate::{
     config::Settings,
     engine::{
         check::{Check, State},
+        explain::Problem,
         facts::Health,
         generations::{self, Generation},
         index::{self, Index},
@@ -27,6 +28,8 @@ pub struct Data {
     pub place: Option<Place>,
     pub generations: Vec<Generation>,
     pub inputs: Vec<Input>,
+    /// Why nobody knows which sources there are.
+    pub lock_problem: Option<Problem>,
     pub check: Check,
     /// Sources by name that nobody wants to hear about.
     pub ignored: Vec<String>,
@@ -53,7 +56,11 @@ impl Data {
     /// Everything that can be read in a moment, and nothing from the network.
     pub fn load(settings: &Settings) -> Self {
         let place = Place::find(&settings.configuration.folder, &settings.configuration.host);
-        let inputs = place.as_ref().and_then(|place| lock::read(&place.lock()).ok()).unwrap_or_default();
+        let (inputs, lock_problem) = match place.as_ref().map(|place| lock::read(&place.lock())) {
+            Some(Ok(inputs)) => (inputs, None),
+            Some(Err(problem)) => (Vec::new(), Some(problem)),
+            None => (Vec::new(), None),
+        };
         let check = Check::recall();
         let programs = profiles::read();
         let prepared = Prepared::recall();
@@ -77,6 +84,7 @@ impl Data {
             prepared,
             programs,
             inputs,
+            lock_problem,
             check,
             place,
         }
@@ -95,6 +103,14 @@ impl Data {
         let mut news = self.check.news(&self.inputs);
         news.retain(|(name, _)| !self.ignored.contains(name));
         news
+    }
+
+    /// How the sources stand, in a few words. Without a lock file nobody knows that.
+    pub fn about_sources(&self) -> String {
+        match &self.lock_problem {
+            Some(problem) => problem.title.clone(),
+            None => self.check.summary(self.watched()).title(),
+        }
     }
 
     /// The sources that are asked for something new.
@@ -131,5 +147,6 @@ impl Data {
 pub struct Slow {
     pub installed: Option<Arc<Packages>>,
     pub store: Option<Arc<storage::Store>>,
-    pub index: Option<Arc<Index>>,
+    /// The list of packages that was searched last, and its channel.
+    pub index: Option<(String, Arc<Index>)>,
 }

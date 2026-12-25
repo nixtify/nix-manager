@@ -1,6 +1,11 @@
 //! Everything that the program knows about NixOS. Nothing in here knows about windows.
 
+use std::sync::OnceLock;
+
+pub mod ahead;
 pub mod battery;
+mod blame;
+pub mod changed;
 pub mod check;
 pub mod clients;
 pub mod commits;
@@ -19,6 +24,7 @@ pub mod groups;
 pub mod history;
 pub mod index;
 pub mod kernel;
+pub mod known;
 pub mod listfile;
 pub mod lists;
 pub mod live;
@@ -40,11 +46,14 @@ pub mod processor;
 pub mod profiles;
 pub mod program;
 pub mod pull;
+mod reasons;
 pub mod recorder;
 pub mod redact;
 pub mod report;
 pub mod root;
+mod rules;
 pub mod run;
+mod silence;
 pub mod splash;
 pub mod status;
 pub mod storage;
@@ -53,6 +62,18 @@ pub mod switches;
 pub mod traffic;
 pub mod vitals;
 pub mod weight;
+
+/// Puts in order what was in the middle of something when the program or the computer stopped. That happens once and
+/// before a job can begin, and everybody who asks waits for it. The answer is what could not be put in order.
+pub fn pick_up() -> Option<&'static str> {
+    static LEFT: OnceLock<Option<String>> = OnceLock::new();
+    let left = LEFT.get_or_init(|| {
+        let result = prepare::clean_up();
+        history::History::open().settle();
+        result.err().map(|error| format!("Files of the configuration could not be put back: {error:#}"))
+    });
+    left.as_deref()
+}
 
 /// Runs against a real Nix. Set `NIX_MANAGER_DEMO` to the folder of a configuration whose host is `demo`, and run
 /// `cargo test -- --ignored`.
@@ -112,7 +133,7 @@ mod real {
         let (live, cancel) = (live::Live::new(&prepare::STEPS), Cancel::default());
         let order = prepare::Order { place: place.clone(), updates: updates.clone(), ..Default::default() };
         let start = Instant::now();
-        let prepared = prepare::prepare(&order, &live, &cancel).unwrap();
+        let prepared = prepare::prepare(&order, &|_| true, &live, &cancel).unwrap();
         for step in &live.lock().steps {
             eprintln!("{} {:?} {:?}", step.name, step.state, step.time());
         }
@@ -140,7 +161,7 @@ mod real {
             if let Some(waiting) = prepare::Prepared::recall() {
                 order.include(&waiting);
             }
-            prepare::prepare(&order, &live::Live::new(&prepare::STEPS), &Cancel::default())
+            prepare::prepare(&order, &|_| true, &live::Live::new(&prepare::STEPS), &Cancel::default())
         };
         let read = || switches::read(&place).unwrap()["virtualisation"].clone();
         let before = read();

@@ -70,8 +70,8 @@ impl App {
                 if *app.choices.borrow().draft.now() != wanted {
                     return;
                 }
-                let Problem { title, advice, .. } = Problem::of(&error);
-                app.tell(format!("{title}. {advice}"), true);
+                let problem = Problem::of(&error);
+                app.tell(format!("{problem}. {}", problem.text()), true);
                 app.undo();
                 app.try_lists();
                 // Perhaps somebody has changed the file, and the page still shows how it was.

@@ -16,7 +16,7 @@ use super::super::{
     page::{Page, What},
     pane::Pane,
     seek::Seek,
-    widgets::{Wrap, button, column, empty, label, line, px, set_class, set_text, spinner},
+    widgets::{Wrap, button, column, empty, label, line, paragraph, px, set_class, set_text, spinner},
 };
 use crate::engine::{
     explain::Problem,
@@ -120,10 +120,11 @@ impl Content {
 enum Reason {
     NothingChosen,
     Waiting(&'static str),
-    /// Only Nix can say more, if somebody wants that.
-    Unknown,
+    /// Only Nix can say more, if somebody wants that. With the reason why nobody else can.
+    Unknown(String),
     NothingChanges,
-    Broken(Problem),
+    /// A title, and what to do about it.
+    Broken(String, String),
     /// Nothing to update, and nothing known about the last time.
     Quiet,
     NotFound(String),
@@ -249,10 +250,7 @@ impl Packages {
             Reason::NotFound(sought) => {
                 quiet("Nothing found", &format!("No package here is called “{sought}”."))
             }
-            Reason::Broken(problem) => {
-                empty("alert", &format!("This update would not work: {}", problem.title), &problem.advice)
-                    .upcast()
-            }
+            Reason::Broken(title, text) => empty("alert", title, text).upcast(),
             Reason::Waiting(text) => {
                 let row = line(10.0);
                 row.set_halign(Align::Center);
@@ -260,10 +258,10 @@ impl Packages {
                 row.append(&label(text, &["dim"]));
                 row.upcast()
             }
-            Reason::Unknown => {
+            Reason::Unknown(why) => {
                 let whole = column(12.0);
                 whole.set_halign(Align::Center);
-                let text = label("Only Nix can tell which packages this changes.", &["dim"]);
+                let text = paragraph(why, &["dim"]);
                 let looking = Rc::clone(&self.app);
                 let look = button("search", "Work it out", &[], move || looking.look_closer());
                 look.set_tooltip_text(Some(
@@ -283,6 +281,9 @@ fn content(app: &Rc<App>) -> Result<Content, Reason> {
     if !data.is_loaded {
         return Err(Reason::Waiting("Reading your system"));
     }
+    if let Some(problem) = &data.lock_problem {
+        return Err(Reason::Broken(problem.title.clone(), problem.text()));
+    }
     if data.news().is_empty() {
         return latest(app).ok_or(Reason::Quiet);
     }
@@ -290,7 +291,8 @@ fn content(app: &Rc<App>) -> Result<Content, Reason> {
         return Err(Reason::NothingChosen);
     }
     if let Some(problem) = &*app.busy.problem.borrow() {
-        return Err(Reason::Broken(problem.clone()));
+        let title = format!("This update would not work: {}", problem.title);
+        return Err(Reason::Broken(title, problem.text()));
     }
     // The last list stays until there is a new one, so that it is not gone for a moment after every click.
     let preview = app.preview.borrow();
@@ -304,7 +306,10 @@ fn content(app: &Rc<App>) -> Result<Content, Reason> {
         () if app.is_looking_closer() => Reason::Waiting("Nix works out the exact list"),
         () if preview.updates != app.chosen_updates() => Reason::Waiting("Finding out which packages change"),
         () if is_exact => Reason::NothingChanges,
-        () => Reason::Unknown,
+        () => {
+            let why = preview.trouble.as_ref().map(Problem::text);
+            Reason::Unknown(why.unwrap_or_else(|| "Only Nix can tell which packages this changes.".into()))
+        }
     })
 }
 

@@ -236,8 +236,13 @@ impl Head {
         }
         set(&self.number, number);
         set(&self.first, first);
-        self.second.set_visible(!second.is_empty());
-        set(&self.second, second);
+        self.pause(second);
+    }
+
+    /// Says something else in the second line.
+    fn pause(&self, text: &str) {
+        self.second.set_visible(!text.is_empty());
+        set(&self.second, text);
     }
 }
 
@@ -284,6 +289,15 @@ impl Body {
         }
     }
 
+    fn head(&self) -> &Head {
+        match self {
+            Self::Sources(sources) => &sources.head,
+            Self::Load(load) => &load.head,
+            Self::Count(count) => &count.head,
+            Self::Lines(head, _) => head,
+        }
+    }
+
     fn show(&self, state: &State, step: &Step, room: i32, has_network: bool) {
         // In sizes at 100%, as everything else here.
         let room = room as f32 / pxf(1.0);
@@ -297,6 +311,9 @@ impl Body {
                 ticker.set_visible(step.told > 0 && room > 200.0);
                 ticker.show(step);
             }
+        }
+        if let Some(pause) = state.pause() {
+            self.head().pause(&pause);
         }
     }
 }

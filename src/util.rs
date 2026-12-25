@@ -60,6 +60,33 @@ pub fn shorten(line: &str, most: usize) -> Cow<'_, str> {
     format!("{} [… {} bytes …] {}", &line[..start], end - start, &line[end..]).into()
 }
 
+/// A number for some texts. It is the same in every version of the program, so it can be written down and compared later.
+#[derive(Clone, Copy)]
+pub struct Fingerprint(u64);
+
+impl Default for Fingerprint {
+    fn default() -> Self {
+        Self(0xcbf2_9ce4_8422_2325)
+    }
+}
+
+impl Fingerprint {
+    /// Adds a text. Where one ends and the next one begins counts as well.
+    #[must_use]
+    pub fn with(self, bytes: impl AsRef<[u8]>) -> Self {
+        let bytes = bytes.as_ref();
+        let length = (bytes.len() as u64).to_le_bytes();
+        let add = |hash: u64, byte: &u8| (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3);
+        Self(length.iter().chain(bytes).fold(self.0, add))
+    }
+}
+
+impl fmt::Display for Fingerprint {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        write!(formatter, "{:016x}", self.0)
+    }
+}
+
 /// Writes a file so that readers see either the old or the new content, never half of it.
 pub fn write_atomic(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
     let parent = path.parent().context("path has no parent directory")?;
@@ -103,6 +130,17 @@ impl Drop for Scratch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fingerprints_stay_the_same() {
+        let of = |texts: &[&str]| {
+            texts.iter().fold(Fingerprint::default(), |sum, text| sum.with(text)).to_string()
+        };
+        assert_eq!(of(&[]), "cbf29ce484222325");
+        // Whoever changes this makes everything look new that was written down before.
+        assert_eq!(of(&["a", "bc"]), "ba1e1f0e0704d8ea");
+        assert_ne!(of(&["a", "bc"]), of(&["ab", "c"]));
+    }
 
     #[test]
     fn long_lines_lose_their_middle() {
