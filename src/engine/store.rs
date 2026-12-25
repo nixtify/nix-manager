@@ -111,6 +111,15 @@ impl Set {
         Self(self.0.iter().zip(&other.0).map(|(word, other)| word & !other).collect())
     }
 
+    /// What is in this one and in the other one.
+    pub fn both(&self, other: &Self) -> Self {
+        Self(self.0.iter().zip(&other.0).map(|(word, other)| word & other).collect())
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.iter().all(|word| *word == 0)
+    }
+
     fn nodes(&self) -> impl Iterator<Item = u32> + '_ {
         self.0.iter().enumerate().flat_map(|(index, &word)| {
             (0..64).filter(move |bit| word >> bit & 1 == 1).map(move |bit| index as u32 * 64 + bit)
@@ -260,6 +269,12 @@ impl Graph {
         Set::with_room(self.nodes.len())
     }
 
+    pub fn all(&self) -> Set {
+        let mut all = self.nothing();
+        (0..self.nodes.len() as u32).for_each(|node| _ = all.add(node));
+        all
+    }
+
     /// Everything that these paths need, and they themselves.
     pub fn below<'a>(&self, roots: impl IntoIterator<Item = &'a str>) -> Set {
         self.below_without(roots, |_, _| false)
@@ -371,6 +386,13 @@ pub struct Package {
     pub versions: BTreeSet<String>,
     pub size: u64,
     pub(super) paths: BTreeSet<String>,
+}
+
+impl Package {
+    /// How many paths it has.
+    pub fn count(&self) -> usize {
+        self.paths.len()
+    }
 }
 
 /// Packages by name, and the names of those that somebody chose.
@@ -505,6 +527,21 @@ pub fn reason(system: &str, package: &str) -> Result<Option<Reason>> {
 pub fn target(link: impl AsRef<Path>) -> Option<String> {
     let path = fs::canonicalize(link).ok()?;
     path.starts_with(STORE).then(|| path.to_string_lossy().into_owned())
+}
+
+/// A small store for tests: each path with its size and what it needs.
+#[cfg(test)]
+pub fn sample(paths: &[(&str, u64, &[&str])]) -> Graph {
+    let info = |(name, size, needs): &(&str, u64, &[&str])| {
+        let references = needs.iter().map(|name| sample_path(name)).collect();
+        (sample_path(name), Some(Info { size: *size, references }))
+    };
+    Graph::build(paths.iter().map(info).collect())
+}
+
+#[cfg(test)]
+pub fn sample_path(name: &str) -> String {
+    format!("{STORE}{}-{name}", "a".repeat(32))
 }
 
 #[cfg(test)]

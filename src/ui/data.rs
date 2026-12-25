@@ -17,9 +17,10 @@ use crate::{
         preview,
         profiles::{self, Entry, LastChange},
         pull::Remote,
-        storage::{self, Disk, Usage},
+        storage::{self, Disk},
         store::Packages,
         switches::{self, Catalog, Value, Values},
+        usage::{Store, Usage},
     },
 };
 
@@ -160,5 +161,5 @@ impl Data {
 #[derive(Default)]
 pub struct Slow {
     pub installed: Option<Arc<Packages>>,
-    pub store: Option<Arc<storage::Store>>,
+    pub store: Option<Arc<Store>>,
 }

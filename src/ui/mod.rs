@@ -24,6 +24,7 @@ mod outlook;
 mod overview;
 mod page;
 mod pane;
+mod performance;
 #[cfg(debug_assertions)]
 mod places;
 mod programs;
@@ -62,7 +63,9 @@ use signal_hook::{
 use crate::{
     ID, NAME,
     config::{Emblem, Settings, Style, Ui, WindowMode},
-    engine::{draft::Draft, preview::Preview, status, status::Status},
+    engine::{
+        draft::Draft, explain::Problem, links::Removed, preview::Preview, status, status::Status, usage::Part,
+    },
     theme::{self, Palette, Theme},
 };
 use bar::Bar;
@@ -130,6 +133,12 @@ struct Choices {
     source: Option<String>,
     /// What somebody looks for among the packages of the update.
     packages: updates::Choice,
+    /// The part of the store whose packages are listed.
+    part: Part,
+    /// Builds that somebody has let go. They can be taken back until the next clean up.
+    let_go: Vec<Removed>,
+    /// What somebody looks at on the page about performance.
+    performance: performance::Choice,
     /// The tab that was seen last on a page without room for everything at once.
     tabs: BTreeMap<Page, char>,
 }
@@ -139,6 +148,10 @@ struct Choices {
 struct Busy {
     checking: Cell<bool>,
     weighing: Cell<bool>,
+    /// Whether the store has changed while somebody was looking into it.
+    is_outdated: Cell<bool>,
+    /// Why nobody could look into the store the last time.
+    unreadable: RefCell<Option<Problem>>,
     loading: Cell<bool>,
     /// Something has changed since the reading began.
     load_again: Cell<bool>,
@@ -178,6 +191,8 @@ pub struct App {
     activity: RefCell<Option<activity::Parts>>,
     /// The new system that has already come in on its page.
     presented: Cell<i64>,
+    /// What the computer does, for as long as somebody looks.
+    performance: Rc<performance::Feed>,
     overview: overview::Known,
     page: Cell<Page>,
     monitors: RefCell<Vec<gio::FileMonitor>>,
@@ -349,6 +364,7 @@ impl App {
             wanted: Cell::new(None),
             activity: RefCell::default(),
             presented: Cell::default(),
+            performance: Rc::default(),
             overview: overview::Known::default(),
             page: Cell::new(Page::ALL[0]),
             monitors: RefCell::default(),

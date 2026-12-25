@@ -6,11 +6,11 @@ use std::{
     rc::Rc,
 };
 
-use gtk::prelude::*;
+use gtk::{gdk, prelude::*};
 
 use super::{
-    App, activity, bar::Bar, filled::Filled, generations, overview::Overview, programs::Programs, settings,
-    spot, storage, system, updates::Updates,
+    App, activity, bar::Bar, filled::Filled, generations::Generations, overview::Overview,
+    performance::Performance, programs::Programs, settings, spot, storage::Storage, system, updates::Updates,
 };
 use crate::config::WindowMode;
 
@@ -24,6 +24,7 @@ pub enum Page {
     Generations,
     Storage,
     Programs,
+    Performance,
     System,
     /// The job. Its button is the place for the job in the sidebar.
     Activity,
@@ -31,12 +32,13 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Overview,
         Self::Updates,
         Self::Generations,
         Self::Storage,
         Self::Programs,
+        Self::Performance,
         Self::System,
         Self::Activity,
         Self::Settings,
@@ -67,6 +69,7 @@ impl Page {
             Self::Generations => "Generations",
             Self::Storage => "Storage",
             Self::Programs => "Programs",
+            Self::Performance => "Performance",
             Self::System => "System",
             Self::Settings => "Settings",
             Self::Activity => "Activity",
@@ -80,6 +83,7 @@ impl Page {
             Self::Generations => "layers",
             Self::Storage => "drive",
             Self::Programs => "box",
+            Self::Performance => "cpu",
             Self::System => "switches",
             Self::Settings => "settings",
             Self::Activity => "flake",
@@ -101,8 +105,9 @@ impl Page {
             Self::Overview => return Rc::new(Overview::new(app)),
             Self::Updates => return Rc::new(Updates::new(app)),
             Self::Programs => return Programs::new(app),
-            Self::Generations => generations::fill,
-            Self::Storage => storage::fill,
+            Self::Performance => return Performance::new(app),
+            Self::Generations => return Rc::new(Generations::new(app)),
+            Self::Storage => return Rc::new(Storage::new(app)),
             Self::System => system::fill,
             Self::Settings => settings::fill,
             Self::Activity => activity::fill,
@@ -158,13 +163,18 @@ pub trait Living {
     /// What stands in the bar, asked after every update. Without anything to do right now, the bar is there and empty.
     fn bar(&self) -> Bar;
 
-    /// Goes one step back on the page, as Esc does, and says whether there was one.
-    fn back(&self) -> bool {
+    /// Somebody looks at the page now, or not any more. For what moves or measures on its own.
+    fn shown(&self, _is_shown: bool) {}
+
+    /// A key without Ctrl or Alt that nothing with the focus wanted for itself. Says whether the page did something.
+    fn press(&self, _key: gdk::Key) -> bool {
         false
     }
 
-    /// Somebody looks at the page now, or not any more. For what moves or measures on its own.
-    fn shown(&self, _is_shown: bool) {}
+    /// Esc takes back one thing that somebody has opened or chosen. Says whether there was one.
+    fn back(&self) -> bool {
+        false
+    }
 }
 
 struct Built {
@@ -277,6 +287,15 @@ impl App {
         pages.stack.set_visible_child_name(page.name());
     }
 
+    /// Lets the page take back one thing before Esc closes the window.
+    pub(super) fn step_back(&self) -> bool {
+        self.pages().and_then(|pages| pages.find(self.page.get())).is_some_and(|living| living.back())
+    }
+
+    pub(super) fn press(&self, key: gdk::Key) -> bool {
+        self.pages().and_then(|pages| pages.find(self.page.get())).is_some_and(|living| living.press(key))
+    }
+
     /// Tells all pages what is different. Those that are away hear of it when somebody comes back to them.
     pub(super) fn changed(self: &Rc<Self>, what: What) {
         self.changed_on(&Page::ALL, what);
@@ -288,10 +307,6 @@ impl App {
             pages.miss(on, what);
             self.catch_up();
         }
-    }
-
-    pub(super) fn go_back(&self) -> bool {
-        self.pages().and_then(|pages| pages.find(self.page.get())).is_some_and(|living| living.back())
     }
 
     /// Brings the page that somebody sees in line, and everything around it.

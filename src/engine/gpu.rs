@@ -45,14 +45,6 @@ pub enum Fan {
     Part(f64),
 }
 
-/// Why a card is slower than it could be. At full load it is normal that power is the limit, but heat is not.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Held {
-    pub by_power: bool,
-    pub by_current: bool,
-    pub by_heat: bool,
-}
-
 /// How a card is connected: 4 and 16 for "PCIe 4.0 x16". While there is little to do, this is less than what it could
 /// be.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,13 +65,13 @@ pub struct Details {
     pub power: Option<f64>,
     pub power_limit: Option<f64>,
     pub fan: Option<Fan>,
-    pub voltage: Option<f64>,
     pub hot_spot: Option<f64>,
     pub memory_heat: Option<f64>,
     /// Bytes that it borrows from the memory of the computer.
     pub borrowed: Option<u64>,
     pub link: Option<Link>,
-    pub held: Option<Held>,
+    /// Whether it is slower than it could be because it is hot. Its other limits are normal when it has a lot to do.
+    pub is_slowed: bool,
     /// How long it was switched off and on since the computer started.
     pub slept: Option<Duration>,
     pub worked: Option<Duration>,
@@ -373,12 +365,11 @@ impl Card {
             power: micro("power1_average").or_else(|| micro("power1_input")),
             power_limit: if is_thorough { micro("power1_cap") } else { self.details.power_limit },
             fan: sensor("fan1_input").map(Fan::Turns),
-            voltage: sensor("in0_input").map(|milli| milli / 1000.0),
             hot_spot: degrees("temp2_input"),
             memory_heat: degrees("temp3_input"),
             borrowed: self.number("mem_info_gtt_used"),
             // A card with little to do is not held back by anything.
-            held: is_busy.then(|| fs::read(self.folder().join("gpu_metrics")).ok()).flatten().and_then(held),
+            is_slowed: is_busy && fs::read(self.folder().join("gpu_metrics")).is_ok_and(is_slowed),
             ..Details::default()
         }
     }
@@ -513,17 +504,17 @@ pub fn watch(cards: &mut [Card], end: Instant) -> Vec<Option<Load>> {
 }
 
 /// Looks into the table of the driver that has everything in it. Most of it differs from card to card, but some
-/// versions of the table have these reasons in a form that is the same for all.
-fn held(table: Vec<u8>) -> Option<Held> {
-    let place = match (table.get(2)?, table.get(3)?) {
-        (1, 3) => 112,
-        (2, 2..=4) => 120,
-        _ => return None,
+/// versions of the table have the reasons to be slow in a form that is the same for all.
+fn is_slowed(table: Vec<u8>) -> bool {
+    let place = match table.get(2..4) {
+        Some([1, 3]) => 112,
+        Some([2, 2..=4]) => 120,
+        _ => return false,
     };
-    let bits = u64::from_le_bytes(table.get(place..place + 8)?.try_into().ok()?);
-    let is = |first: u32, last: u32| (first..=last).any(|bit| bits >> bit & 1 == 1);
-    // What a card cannot say is filled with ones.
-    (bits != u64::MAX).then(|| Held { by_power: is(0, 15), by_current: is(16, 31), by_heat: is(32, 55) })
+    let Some(Ok(bits)) = table.get(place..place + 8).map(TryInto::try_into) else { return false };
+    let bits = u64::from_le_bytes(bits);
+    // What a card cannot say is filled with ones. These here are about heat.
+    bits != u64::MAX && bits & 0x00ff_ffff_0000_0000 != 0
 }
 
 #[cfg(test)]
@@ -574,7 +565,6 @@ pub mod tests {
             ("fan1_input", "1430\n"),
             ("freq1_input", "2430000000\n"),
             ("freq2_input", "1249000000\n"),
-            ("in0_input", "1081\n"),
         ];
         computer.write_all(&format!("{CARDS}/{name}/device/hwmon/hwmon3"), &sensors);
         computer.write(format!("{CARDS}/{name}/{name}-DP-1/status"), "connected\n");
@@ -727,12 +717,11 @@ pub mod tests {
             power: Some(263.0),
             power_limit: Some(263.0),
             fan: Some(Fan::Turns(1430.0)),
-            voltage: Some(1.081),
             hot_spot: Some(78.0),
             memory_heat: Some(84.0),
             borrowed: Some(5),
             link: Some(Link { generation: 4, lanes: 16 }),
-            held: Some(Held { by_power: true, by_current: false, by_heat: true }),
+            is_slowed: true,
             slept: None,
             worked: None,
         };
@@ -744,10 +733,13 @@ pub mod tests {
         let less = Details { link: None, power_limit: None, ..wanted };
         assert_eq!(card.details(true), less);
         // An empty table and one that is cut off say nothing.
-        assert_eq!((held(vec![]), held(vec![120, 0, 1, 3, 0])), (None, None));
-        let mut unknown = vec![0xff; 168];
-        unknown[2..4].copy_from_slice(&[2, 4]);
-        assert_eq!(held(unknown), None);
+        assert!(!is_slowed(vec![]) && !is_slowed(vec![120, 0, 1, 3, 0]));
+        let mut table = vec![0xff; 168];
+        table[2..4].copy_from_slice(&[2, 4]);
+        assert!(!is_slowed(table.clone()));
+        // That power is the limit is what a busy card does.
+        table[120..128].copy_from_slice(&1u64.to_le_bytes());
+        assert!(!is_slowed(table));
     }
 
     #[test]

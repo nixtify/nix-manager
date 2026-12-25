@@ -133,6 +133,16 @@ pane:not(.console) shelf.choosing > .chosen {{ background: {surface}; }}
 .turning widget {{ animation: turn {turn} linear infinite; }}
 .after {{ color: {variant}; }}
 .removed .after {{ color: {error}; }}
+.parts button {{ background: transparent; border-color: transparent; font-weight: 400; padding: {space_xs} {space_s}; }}
+.parts button:hover {{ background: {low}; color: {on_surface}; }}
+.parts {{ padding-bottom: {space_m}; }}
+.parts button:checked {{ background: {container}; color: {on_surface}; border-color: transparent; box-shadow: inset {edge} 0 0 0 {on_surface}; }}
+.package {{ padding: 0 {space_s}; min-height: {row}; }}
+.keepers {{ padding-bottom: {space_s}; border-bottom: 1px solid {outline}; }}
+.gain {{ padding: {space_xs} {space_s}; border-radius: {r_md}; }}
+.gain:hover {{ background: {low}; }}
+.gain button {{ background: transparent; }}
+.foot {{ padding: {space_s}; }}
 .tabs {{ border: 1px solid {outline}; border-radius: {r_md}; padding: {tab}; }}
 
 button {{
@@ -218,8 +228,6 @@ tooltip label {{ padding: {space_xs}; }}
 
 progressbar > trough {{ background: {highest}; border: none; border-radius: {bar_radius}; min-height: {bar}; min-width: 0; }}
 progressbar > trough > progress {{ margin: 0; background: {primary}; border: none; border-radius: {bar_radius}; min-height: {bar}; min-width: 0; }}
-progressbar.usage > trough > progress {{ background: {secondary}; }}
-progressbar.full > trough > progress {{ background: {error}; }}
 
 list {{ background: transparent; color: inherit; }}
 list > row {{ background: transparent; color: inherit; border-radius: {r_lg}; padding: 0; outline: none; }}
@@ -343,6 +351,34 @@ button.shortcut {{ background: {container}; border-color: transparent; }}
 .card.wrong {{ color: {error}; border-color: {error}; background: {error_tint}; }}
 verses {{ color: {on_surface}; }}
 
+/* Performance */
+canvas {{ font-size: {caption}; font-variant-numeric: tabular-nums; }}
+pane.console canvas, pane.console .number, pane.console .figure-now, pane.console .figure-heat {{ font-family: monospace; }}
+.number, .figure-now {{ font-size: {caption}; font-weight: 600; font-variant-numeric: tabular-nums; }}
+.figure-heat {{ font-size: {caption}; font-variant-numeric: tabular-nums; color: {variant}; }}
+.figure-heat.bad, .number.bad {{ color: {error}; }}
+.number.none, .figure-now.idle, .idle .number {{ color: {variant}; font-weight: 400; }}
+.captioned {{ min-height: {row}; }}
+.captioned.low {{ min-height: {low_row}; }}
+button.small.icon {{ min-width: {row}; padding: 0; }}
+button.grow, .heads button {{ background: transparent; border-color: transparent; color: {variant}; }}
+button.grow {{ opacity: 0.6; margin: 0 -{space_s} 0 -{space_xs}; }}
+.devices button {{ background: transparent; border-color: transparent; padding: 0 {space_s}; min-height: {row}; }}
+.devices button:hover {{ background: {hover}; color: {on_hover}; }}
+.devices button:hover label {{ color: inherit; }}
+pane.large > .card {{ border-color: {variant}; }}
+button.grow:hover, .heads button:hover {{ background: {hover}; color: {on_hover}; opacity: 1; }}
+button.grow:focus-visible {{ opacity: 1; }}
+.heads {{ padding: 0 {space_s} {space_xs}; }}
+.heads button {{ min-height: {row}; padding: 0; font-size: {caption}; font-weight: 400; }}
+.heads button.sorted:not(:hover) {{ color: {on_surface}; }}
+.program {{ min-height: {program}; padding: 0 {space_s}; }}
+.program .name {{ color: {variant}; }}
+.program.main .name {{ color: {on_surface}; font-weight: 600; }}
+.program.process .name {{ margin-left: {space_m}; }}
+.program.foreign {{ opacity: 0.65; }}
+.remark {{ box-shadow: inset {edge} 0 0 0 {secondary}; padding: {space_xs} 0 {space_xs} {space_m}; }}
+
 .card button.open, button.open {{ background: transparent; border-color: transparent; padding: 0; font-weight: 400; outline-offset: {space_xs}; }}
 .card button.open:hover, button.open:hover {{ background: transparent; color: {primary}; border-color: transparent; }}
 .card button.open:active, button.open:active {{ background: transparent; color: {primary}; }}
@@ -402,6 +438,8 @@ scrolledwindow undershoot, scrolledwindow overshoot {{ background: none; }}
         control = px(34.0),
         control_l = px(42.0),
         row = px(ROW),
+        program = px(30.0),
+        low_row = px(21.0),
         r_sm = radius(3.0),
         r_md = radius(6.0),
         r_lg = radius(9.0),

@@ -164,20 +164,20 @@ impl Listing {
         };
         // While somebody still waits for an answer, it is the old list.
         if let Some(items) = items {
-            let first = items.first().map(|item| item.key.clone());
-            self.list.set(items);
             // Whoever types is ahead of what was found.
             let answered = self.known.now().found.as_ref().map(|(words, _)| words.clone());
             let answered = answered.unwrap_or_default();
             if is_search && answered == sought && self.is_typed.take() {
-                self.choose_soon(answered.clone(), first);
+                self.choose_soon(answered.clone(), items.first().map(|item| item.key.clone()));
             }
             let shown = (answered, filter);
-            if self.shown.replace(shown.clone()) != shown {
+            let is_other = self.shown.replace(shown.clone()) != shown;
+            if is_other {
                 self.list.start();
-                if !is_search {
-                    self.list.reveal();
-                }
+            }
+            self.list.set(items);
+            if is_other && !is_search {
+                self.list.reveal();
             }
         }
         self.say(reason);

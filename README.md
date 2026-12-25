@@ -12,6 +12,8 @@
 - **Storage**: what uses the space in the Nix store, and cleaning it up.
 - **Programs**: search Nixpkgs, and see what a program is, how much comes with it and why it is there. Add it to your
   configuration, switch it off or take it out, and build all of that at once. Or install it only for your user.
+- **Performance**: processor, graphics card, memory, disks and network, and all programs with what they need. It shows
+  which programs still run an old version after an update, and can end them.
 - **System**: the switches of configurations that work with `nxctl`.
 
 An update is built first. Then you see every change and decide whether to switch now, after a restart or not at all.
@@ -102,20 +104,22 @@ nix-manager panel          # open the side panel, or close it
 nix-manager panel updates  # open the side panel on a page
 ```
 
-The pages are `overview`, `updates`, `generations`, `storage`, `programs`, `system` and `settings`. The side panel is a good
-fit for a key of your compositor. It closes with `Esc` or a click beside it.
+The pages are `overview`, `updates`, `generations`, `storage`, `programs`, `performance`, `system` and `settings`. The
+side panel is a good fit for a key of your compositor. It closes with `Esc` or a click beside it.
 
 It finds your configuration in `/etc/nixos`, or in the folder that `/etc/nxctl.conf` names. Any other folder can be set in
 the settings.
 
 | Key | |
 |---|---|
-| `Ctrl` `1` to `6` | Go to a page |
+| `Ctrl` `1` to `7` | Go to a page |
 | `Ctrl` `,` | Settings |
-| `Ctrl` `F` | Search for a program |
+| `Ctrl` `F` or `/` | Search in a page, or for a program |
 | `Ctrl` `R` | Look for updates |
 | `Ctrl` `B` | Rebuild without updates |
 | `Ctrl` `O` | Open the folder of the configuration |
+| `1` to `7` | Performance: make a part of it large, or small again |
+| `T` or `Delete` | Performance: end the chosen program, after a question |
 | `Esc` | Back, or close |
 
 A job goes on when you close the window. Open it again to see how far it is.
