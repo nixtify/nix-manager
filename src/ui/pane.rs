@@ -22,6 +22,8 @@ mod imp {
         /// The color behind everything, in the style that has a line around it.
         pub(super) fill: RefCell<Option<gtk::Box>>,
         pub(super) inside: RefCell<Option<gtk::Box>>,
+        /// The content, or the words that stand there without any.
+        pub(super) body: RefCell<Option<gtk::Stack>>,
     }
 
     #[glib::object_subclass]
@@ -90,7 +92,9 @@ mod imp {
                 } else {
                     let room = width - edges.title - name_end;
                     let wide = aside.measure(Orientation::Horizontal, -1).1.min(room);
-                    give(aside, width - edges.title - wide, 0, wide, row);
+                    // Buttons are a little higher than the title, and stand on the same line.
+                    let tall = aside.measure(Orientation::Vertical, wide).1;
+                    give(aside, width - edges.title - wide, (row - tall) / 2, wide, tall);
                 }
             }
             if let Some(inside) = &*self.inside.borrow() {
@@ -149,7 +153,7 @@ mod imp {
         type ParentType = gtk::Widget;
 
         fn class_init(class: &mut Self::Class) {
-            class.set_layout_manager_type::<gtk::BinLayout>();
+            class.set_css_name("soft");
         }
     }
 
@@ -162,11 +166,33 @@ mod imp {
     }
 
     impl WidgetImpl for Soft {
+        fn request_mode(&self) -> gtk::SizeRequestMode {
+            gtk::SizeRequestMode::HeightForWidth
+        }
+
+        fn measure(&self, orientation: Orientation, size: i32) -> (i32, i32, i32, i32) {
+            let Some(scroller) = &*self.scroller.borrow() else { return (0, 0, -1, -1) };
+            let beside = beside();
+            if orientation == Orientation::Horizontal {
+                let (least, wanted, ..) = scroller.measure(orientation, size);
+                return ((least - beside).max(0), (wanted - beside).max(0), -1, -1);
+            }
+            let (least, wanted, ..) =
+                scroller.measure(orientation, if size < 0 { size } else { size + beside });
+            (least, wanted, -1, -1)
+        }
+
+        fn size_allocate(&self, width: i32, height: i32, _: i32) {
+            if let Some(scroller) = &*self.scroller.borrow() {
+                scroller.size_allocate(&gtk::Allocation::new(0, 0, width + beside(), height), -1);
+            }
+        }
+
         fn snapshot(&self, snapshot: &gtk::Snapshot) {
             let own = self.obj();
             let Some(scroller) = &*self.scroller.borrow() else { return };
             let (above, below) = self.hidden.get();
-            let (width, height) = (own.width() as f32, own.height() as f32);
+            let (width, height) = ((own.width() + beside()) as f32, own.height() as f32);
             let edge = pxf(style::SOFT).round().min((height / 2.0).floor());
             if (above, below) == (0.0, 0.0) || width <= 0.0 || edge <= 0.0 {
                 own.snapshot_child(scroller, snapshot);
@@ -187,6 +213,11 @@ mod imp {
                 }
             }
         }
+    }
+
+    /// The scrollbar has its place between the content and the frame, so that it covers nothing.
+    pub(super) fn beside() -> i32 {
+        px(style::INSIDE.0) - px(2.0)
     }
 
     /// Draws a part of something that gets fainter from the inner to the outer edge.
@@ -305,14 +336,32 @@ impl Pane {
     pub fn set_content(&self, content: &impl IsA<gtk::Widget>) {
         if let Some(inside) = &*self.imp().inside.borrow() {
             content.add_css_class("content");
-            inside.append(&Soft::around(content));
+            let body = gtk::Stack::builder().vhomogeneous(false).vexpand(true).build();
+            body.add_child(&Soft::around(content));
+            inside.append(&body);
+            self.imp().body.replace(Some(body));
         }
+    }
+
+    /// Shows this in the middle, in place of the content. With `None` the content is there again.
+    pub fn say(&self, words: Option<&gtk::Widget>) {
+        let Some(body) = &*self.imp().body.borrow() else { return };
+        let Some(content) = body.first_child() else { return };
+        if let Some(words) = words {
+            words.set_valign(gtk::Align::Center);
+            body.add_child(words);
+        }
+        body.set_visible_child(words.unwrap_or(&content));
+        // Only one of them is needed at a time.
+        let others = std::iter::successors(content.next_sibling(), WidgetExt::next_sibling);
+        others.filter(|other| Some(other) != words).for_each(|other| body.remove(&other));
     }
 }
 
 impl Soft {
     fn around(content: &impl IsA<gtk::Widget>) -> Self {
         let soft: Self = glib::Object::new();
+        content.set_margin_end(imp::beside());
         let scroller = super::widgets::scrolled(content);
         scroller.set_propagate_natural_height(true);
         scroller.set_parent(&soft);
