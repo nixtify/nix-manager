@@ -49,6 +49,15 @@ impl Page {
         matches!(self, Self::Activity | Self::Settings)
     }
 
+    /// The keys that lead to it.
+    pub fn keys(self) -> Option<String> {
+        match self {
+            Self::Activity => None,
+            Self::Settings => Some("Ctrl+,".into()),
+            page => Self::ALL.iter().position(|other| *other == page).map(|at| format!("Ctrl+{}", at + 1)),
+        }
+    }
+
     pub fn named(word: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|page| page.name().eq_ignore_ascii_case(word))
     }
