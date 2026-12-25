@@ -28,6 +28,7 @@ mod pane;
 mod programs;
 mod pulse;
 mod rail;
+mod seek;
 mod settings;
 mod sheets;
 mod sidebar;

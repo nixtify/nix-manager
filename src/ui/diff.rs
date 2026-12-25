@@ -6,7 +6,8 @@ use gtk::{Align, glib, pango, prelude::*};
 
 use super::{
     App,
-    widgets::{button, card, clear, column, icon, label, line, paragraph, sides, titled},
+    seek::Seek,
+    widgets::{button, card, clear, column, label, line, paragraph, sides, titled},
     words,
 };
 use crate::engine::store::{Change, Changes, Kind};
@@ -139,31 +140,13 @@ impl List {
     }
 
     fn seek(self: &Rc<Self>) -> gtk::Box {
-        let row = line(10.0);
-        row.add_css_class("seek");
-        row.append(&icon("search"));
-        let entry = gtk::Entry::builder().placeholder_text("Find a package").hexpand(true).build();
-        entry.update_property(&[gtk::accessible::Property::Label("Find a package")]);
-        entry.set_text(&self.sought());
         let list = Rc::clone(self);
-        entry.connect_changed(move |entry| {
-            list.app.choices.borrow_mut().sought = (list.title.clone(), entry.text().into());
+        let seek = Seek::new("Find a package", move |text| {
+            list.app.choices.borrow_mut().sought = (list.title.clone(), text.into());
             list.show();
         });
-        // A page that is written anew gives the keyboard back, and GTK then selects what is there. The next letter
-        // would replace it.
-        if !self.sought().is_empty() {
-            entry.connect_map(|entry| {
-                let entry = entry.downgrade();
-                glib::idle_add_local_once(move || {
-                    if let Some(entry) = entry.upgrade() {
-                        entry.set_position(-1);
-                    }
-                });
-            });
-        }
-        row.append(&entry);
-        row
+        seek.set(&self.sought());
+        seek.widget
     }
 }
 
