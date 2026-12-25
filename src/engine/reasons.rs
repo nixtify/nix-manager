@@ -221,14 +221,24 @@ pub const MESSAGES: &[Rule] = &[
         .shows_nothing(),
     // Sources and servers
     when(
-        &["'{url}': HTTP error {*}rate limit exceeded", "'{url}': HTTP error 429", "{url} API rate limit exceeded"],
+        &[
+            "'{url}': HTTP error {*}rate limit exceeded",
+            "'{url}': HTTP error 429",
+            "'{url}': The requested URL returned error: 429",
+            "{url} API rate limit exceeded",
+        ],
         "{url:server} wants a break",
     )
     .because("There were too many questions in a short time.")
     .advice("Try again in an hour.")
     .shows_nothing(),
     when(
-        &["'{url}': HTTP error {code}\n", "'{url}': HTTP error {code})", "'{url}': HTTP error {code}"],
+        &[
+            "'{url}': HTTP error {code}\n",
+            "'{url}': HTTP error {code})",
+            "'{url}': HTTP error {code}",
+            "'{url}': The requested URL returned error: {code}",
+        ],
         "The server of {input} has trouble",
     )
     .only_if(is_its_fault)
@@ -236,7 +246,11 @@ pub const MESSAGES: &[Rule] = &[
     .advice("Try again later, or leave {input} out of this update.")
     .shows_match(),
     when(
-        &["'{url}': HTTP error {code}\n", "'{url}': HTTP error {code})"],
+        &[
+            "'{url}': HTTP error {code}\n",
+            "'{url}': HTTP error {code})",
+            "'{url}': The requested URL returned error: {code}",
+        ],
         "The source {input} cannot be read",
     )
     .only_if(is_refused)
@@ -277,6 +291,10 @@ pub const MESSAGES: &[Rule] = &[
     when(&["Failed to fetch git repository '{url}'"], "The source {input} cannot be read")
         .because("{url:server} did not give it out. It was renamed or deleted, or it is private.")
         .advice("Look at its address in flake.nix.")
+        .after_change(),
+    when(&["There is no branch called {branch}"], "The branch {branch} of {input} is gone")
+        .because("Its server has answered, but does not know this name any more.")
+        .advice("Look for the new name on its page, and write that into flake.nix.")
         .after_change(),
     when(&["path '{path}' does not exist"], "{input} points to a folder that is not there")
         .because("There is nothing at {path:file}.")

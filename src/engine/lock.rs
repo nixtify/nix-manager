@@ -1,10 +1,15 @@
 //! The lock file of a flake: which sources a system is made of, and how old they are.
 
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{collections::BTreeMap, fs, io::ErrorKind, path::Path};
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use serde_json::Value;
+
+use super::{
+    explain::{ASK_FOR_HELP, Problem},
+    known,
+};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Input {
@@ -168,9 +173,28 @@ pub fn is_revision(text: &str) -> bool {
     text.len() == 40 && text.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-pub fn read(path: &Path) -> Result<Vec<Input>> {
-    let text = fs::read_to_string(path).with_context(|| format!("Cannot read {}", path.display()))?;
-    parse(&text).with_context(|| format!("Cannot understand {}", path.display()))
+pub fn read(path: &Path) -> Result<Vec<Input>, Problem> {
+    let text = fs::read_to_string(path).map_err(|error| match error.kind() {
+        ErrorKind::NotFound => Problem::new("There is no flake.lock yet", "Rebuild once, and it is there.")
+            .because("It says which version of every source is in use, and comes with the first build."),
+        ErrorKind::PermissionDenied => {
+            Problem::new("flake.lock cannot be read", "Give the file to your own user, then try again.")
+                .because("Your user may not read it, so nobody knows which sources there are.")
+        }
+        _ => Problem::new("flake.lock cannot be read", ASK_FOR_HELP)
+            .because(known::sentence(&error.to_string())),
+    })?;
+    parse(&text).map_err(|error| {
+        if text.contains("\n<<<<<<< ") {
+            return Problem::new(
+                "flake.lock has a conflict",
+                "Take one of them with “git checkout --ours flake.lock”.",
+            )
+            .because("Git could not bring two versions of it together.");
+        }
+        Problem::new("flake.lock has a mistake", "Take the last good one with “git checkout flake.lock”.")
+            .because(format!("Nobody knows which sources there are. {}", known::sentence(&error.to_string())))
+    })
 }
 
 /// The sources that the flake itself names, without those that only follow another one.
@@ -194,6 +218,7 @@ pub fn parse(text: &str) -> Result<Vec<Input>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::util::Scratch;
 
     const LOCK: &str = r#"{ "nodes": {
         "root": { "inputs": { "nixpkgs": "nixpkgs_2", "tool": "tool", "same": ["tool", "nixpkgs"], "pinned": "pinned" } },
@@ -204,6 +229,19 @@ mod tests {
         "pinned": { "locked": { "rev": "ccc" },
             "original": { "type": "github", "owner": "a", "repo": "b", "rev": "ccc" } }
     }, "root": "root", "version": 7 }"#;
+
+    #[test]
+    fn a_file_that_cannot_be_read_has_a_reason() {
+        let scratch = Scratch::new("lock");
+        let path = scratch.0.join("flake.lock");
+        assert_eq!(read(&path).unwrap_err().title, "There is no flake.lock yet");
+        fs::write(&path, "{\n<<<<<<< HEAD\n").unwrap();
+        assert_eq!(read(&path).unwrap_err().title, "flake.lock has a conflict");
+        fs::write(&path, "{ \"nodes\": 5 }").unwrap();
+        assert_eq!(read(&path).unwrap_err().title, "flake.lock has a mistake");
+        fs::write(&path, LOCK).unwrap();
+        assert!(read(&path).is_ok());
+    }
 
     #[test]
     fn sources_of_a_flake() {

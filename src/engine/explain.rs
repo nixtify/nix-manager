@@ -15,6 +15,7 @@ use super::{
     lock::Input,
     reasons,
     rules::{self, Facts, Rule, find, fits, value},
+    run,
 };
 
 /// Something that went wrong: what, why, what to do about it, and the lines that show it.
@@ -86,8 +87,7 @@ impl Problem {
         if let Some(problem) = error.downcast_ref::<Self>() {
             return problem.clone();
         }
-        let said = format!("{error:#}");
-        Self::known(&said, None).unwrap_or_else(|| {
+        Self::known(&run::said(error), None).unwrap_or_else(|| {
             let chain: Vec<String> =
                 error.chain().skip(1).map(|cause| known::sentence(&cause.to_string())).collect();
             let reason = if chain.is_empty() {

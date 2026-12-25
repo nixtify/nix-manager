@@ -576,11 +576,10 @@ impl App {
                 })
             },
             move |(check, channels)| {
-                let is_offline = check.newest.is_empty() && !check.failed.is_empty();
-                if is_offline {
+                if !check.has_answers() && !check.failed.is_empty() {
                     app.busy.checking.set(false);
                     app.tell("No answer from any source. Is there a connection to the internet?", true);
-                    app.refresh();
+                    app.load(false);
                     return;
                 }
                 app.fetch_lists(channels);

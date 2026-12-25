@@ -688,10 +688,16 @@ fn updates(app: &Rc<App>, first: Need) -> gtk::Button {
     match () {
         _ if !known.is_loaded => say("Reading", "", "The state of your system", &plain(""), go),
         _ if app.busy.checking.get() => say("Looking", "", &all, &plain(&format!("Asking {sources}")), go),
+        _ if known.lock_problem.is_some() => {
+            say("Unknown", "", &known.about_sources(), &plain("Nobody knows which sources there are"), go)
+        }
         _ if known.inputs.is_empty() => {
             say("No sources", "", "They come with a configuration", &plain(""), go)
         }
         _ if known.check.time == 0 => say("Not checked", "yet", &all, &plain(&sources), go),
+        _ if count == 0 && known.check.summary(known.watched()).silent > 0 => {
+            say("No answer", "from some", &all, &plain(&known.about_sources()), go)
+        }
         _ if count == 0 => say("Up to date", "", &all, &plain(&format!("{sources}, nothing newer")), go),
         _ => {
             let preview = app.preview.borrow();

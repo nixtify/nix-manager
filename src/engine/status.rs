@@ -79,7 +79,7 @@ pub fn check(settings: &Settings) -> bool {
     let inputs = watched(settings);
     let programs = profiles::read();
     let origins = inputs.iter().map(|input| &input.origin).chain(programs.iter().map(|one| &one.origin));
-    !Check::run(origins).newest.is_empty()
+    Check::run(origins).has_answers()
 }
 
 fn packages(news: &BTreeMap<String, String>, counted: Option<Counted>) -> Option<usize> {

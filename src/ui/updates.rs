@@ -16,7 +16,7 @@ use super::{
     words,
 };
 use crate::engine::{
-    check::State,
+    check::{self, State},
     commits,
     lock::Input,
     preview::{Exact, Preview},
@@ -48,6 +48,9 @@ pub fn fill(app: &Rc<App>, content: &gtk::Box) {
         let title = format!("This update would not work: {}", problem.title);
         content.append(&notice("alert", &title, &problem.text(), true));
     }
+    if let Some(problem) = &data.lock_problem {
+        content.append(&notice("alert", &problem.reason, &problem.advice, true));
+    }
     if !data.unknown_files.is_empty() {
         let files = data.unknown_files.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
         let title = format!("Not in Git yet: {files}");
@@ -76,13 +79,7 @@ pub fn fill(app: &Rc<App>, content: &gtk::Box) {
 fn head(app: &Rc<App>) -> gtk::Box {
     let data = app.data.borrow();
     let is_checking = app.busy.checking.get();
-    let title = match (is_checking, data.news().len()) {
-        (true, _) => "Looking for updates".into(),
-        (_, 0) if data.check.time == 0 => "Not checked yet".into(),
-        (_, 0) => "Everything is up to date".into(),
-        (_, 1) => "1 source has news".into(),
-        (_, count) => format!("{} have news", words::count(count, "source")),
-    };
+    let title = if is_checking { "Looking for updates".into() } else { data.about_sources() };
     let head = column(4.0);
     head.append(&paragraph(&title, &["title"]));
     let row = line(10.0);
@@ -552,7 +549,10 @@ fn details(app: &Rc<App>, input: &Input, state: &State) -> gtk::Box {
                 }
             }
         }
-        State::Failed(error) => error.clone(),
+        State::Failed(said) => {
+            let problem = check::reason(&input.name, said);
+            format!("{}. {}", problem.title, problem.text())
+        }
         State::Current if input.modified > 0 => {
             format!("Nothing is newer. This revision is from {}", words::date(input.modified))
         }
