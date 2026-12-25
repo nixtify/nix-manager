@@ -263,15 +263,15 @@ flowbox, flowboxchild {{ padding: 0; margin: 0; background: transparent; }}
 .filters button:checked {{ background: {container}; border-color: {outline}; }}
 .filters button.all:checked {{ color: {on_surface}; }}
 /* Programs. */
-.program {{ padding: 0 {space_s}; min-height: {row}; border-top: 1px solid transparent; }}
-.program.first {{ border-top-color: {container}; }}
-.program .gone {{ color: {variant}; text-decoration: line-through; }}
-.program button.cell {{ background: transparent; border: 1px solid {outline}; border-radius: {r_sm}; min-width: {cell}; min-height: {cell}; padding: 0; }}
-.program button.cell.on {{ background: {variant}; border-color: {variant}; opacity: 0.6; }}
-.program button.cell.new {{ border-color: {primary}; opacity: 1; }}
-.program button.cell.new.on {{ background: {primary}; }}
-.program button.cell.none {{ border-color: transparent; }}
-.program button.cell:hover {{ border-color: {hover}; }}
+.wanted {{ padding: 0 {space_s}; min-height: {row}; border-top: 1px solid transparent; }}
+.wanted.first {{ border-top-color: {container}; }}
+.wanted .gone {{ color: {variant}; text-decoration: line-through; }}
+.wanted button.cell {{ background: transparent; border: 1px solid {outline}; border-radius: {r_sm}; min-width: {cell}; min-height: {cell}; padding: 0; }}
+.wanted button.cell.on {{ background: {variant}; border-color: {variant}; opacity: 0.6; }}
+.wanted button.cell.new {{ border-color: {primary}; opacity: 1; }}
+.wanted button.cell.new.on {{ background: {primary}; }}
+.wanted button.cell.none {{ border-color: transparent; }}
+.wanted button.cell:hover {{ border-color: {hover}; }}
 .selected {{ padding: {space_s} 0; }}
 .selected > .heading {{ margin-bottom: {space_xs}; }}
 .links {{ padding: {space_s} 0; }}
@@ -281,7 +281,7 @@ flowbox, flowboxchild {{ padding: 0; margin: 0; background: transparent; }}
 .warning {{ border-left: {edge} solid {on_surface}; padding: 0 0 0 {space_m}; margin: {space_m} 0 0 0; }}
 .warning.wrong {{ border-color: {error}; }}
 .prose {{ margin-top: {space_m}; }}
-.foot {{ border-top: 1px solid {outline}; padding: {space_m} 0; }}
+.choices {{ border-top: 1px solid {outline}; padding: {space_m} 0; }}
 .step {{ margin-top: {space_l}; }}
 /* Lists of changes, sources and generations. */
 .diff label {{ min-height: 0; }}

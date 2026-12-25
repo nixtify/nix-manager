@@ -192,7 +192,7 @@ impl Foot {
                 }
             };
             let widget = column(8.0);
-            widget.add_css_class("foot");
+            widget.add_css_class("choices");
             let states = Chips::new("state", then(|own, name| own.switch(name == "on")));
             let categories = Chips::new("category", then(Self::take_category));
             let lists = Chips::new("computer", then(Self::take_list));

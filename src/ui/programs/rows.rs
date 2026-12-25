@@ -36,7 +36,7 @@ pub struct Line {
 impl Line {
     pub fn new(turn: &Turn) -> Self {
         let widget = Columns::new(10.0);
-        widget.add_css_class("program");
+        widget.add_css_class("wanted");
         let [place, version, about, sign] = [["dim"]; 4].map(|classes| label("", &classes));
         let name = label("", &[]);
         for label in [&place, &name, &version, &about] {
