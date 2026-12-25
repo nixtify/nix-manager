@@ -28,7 +28,6 @@ impl Sources {
         let speed = label("", &["mono", "quiet"]);
         pane.set_aside(&speed);
         pane.add_row(&names);
-        pane.set_vexpand(true);
         for part in [head.row.upcast_ref::<gtk::Widget>(), blocks.area.upcast_ref(), pane.upcast_ref()] {
             whole.append(part);
         }
@@ -36,7 +35,6 @@ impl Sources {
     }
 
     pub fn show(&self, state: &State, step: &Step, reads: bool) {
-        self.names.beat();
         self.blocks.show(state.step_fraction().unwrap_or(0.0));
         if !reads {
             return;
@@ -45,6 +43,7 @@ impl Sources {
         let has_sources = !step.lines.is_empty();
         self.pane.set_visible(has_sources);
         self.blocks.area.set_visible(has_sources);
+        self.names.set_rows(step.lines.len());
         self.names.show(step.lines.iter().map(entry).collect());
         let here = step.lines.iter().filter(|line| line.doing == Doing::Done).count();
         let second = match state.received {

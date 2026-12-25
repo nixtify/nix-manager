@@ -1,8 +1,10 @@
 //! Numbers and times as people say them.
 
+use std::time::Duration;
+
 use gtk::glib;
 
-use crate::engine::check::now;
+use crate::engine::{check::now, nixlog::duration};
 
 pub fn size(bytes: u64) -> String {
     glib::format_size(bytes).replace('\u{a0}', " ")
@@ -90,6 +92,11 @@ pub fn thousands(number: usize) -> String {
 pub fn rate(bytes: f64) -> String {
     // Single bytes are nothing that anybody wants to read about.
     if bytes < 1000.0 { "0 kB/s".into() } else { format!("{}/s", size(bytes as u64)) }
+}
+
+/// How long something took, also if that was hardly anything.
+pub fn took(time: Duration) -> String {
+    if time.as_secs() > 0 { duration(time) } else { "under 1 s".into() }
 }
 
 /// "3 hours, 12 min", for something that goes on.

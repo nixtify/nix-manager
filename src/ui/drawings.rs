@@ -1,9 +1,6 @@
 //! Small pictures for numbers.
 
-use std::{
-    cell::Cell,
-    rc::Rc,
-};
+use std::{cell::Cell, rc::Rc};
 
 use gtk::{Align, cairo, prelude::*};
 

@@ -50,6 +50,8 @@ impl Head {
         self.number.set_text(Some(number));
         self.first.set_text(Some(first));
         self.second.set_text(Some(pause.as_deref().unwrap_or(second)));
+        // Beside a number there is always room for two lines, so that nothing moves when there is more to say.
+        self.second.set_visible(!number.is_empty() || !second.is_empty() || pause.is_some());
         // It can be longer than the line.
         self.second.set_tooltip_text(pause.as_deref());
     }
@@ -57,6 +59,23 @@ impl Head {
 
 pub fn percent(part: f64) -> String {
     format!("{} %", (part * 100.0).floor())
+}
+
+/// A number, how many letters it will have at most, and what it counts.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Figure {
+    pub number: String,
+    pub widest: usize,
+    pub name: &'static str,
+}
+
+impl Figure {
+    /// "858 / 1,200", with room for "1,200 / 1,200".
+    pub fn part(done: &str, all: &str, name: &'static str) -> Self {
+        let alone = all.split(' ').next().unwrap_or(all);
+        let widest = format!("{alone} / {all}").chars().count();
+        Self { number: format!("{done} / {all}"), widest, name }
+    }
 }
 
 /// Numbers with a name below them, side by side, each in a place of its own.
@@ -68,10 +87,10 @@ pub struct Figures {
 impl Figures {
     pub fn new() -> Self {
         let row = line(16.0);
-        row.set_homogeneous(true);
         let pairs = [0; 3].map(|_| {
             let pair = column(0.0);
-            let (number, name) = (fixed(12, &["figure"]), fixed(12, &["caption"]));
+            pair.set_hexpand(true);
+            let (number, name) = (fixed(0, &["figure"]), fixed(0, &["caption"]));
             pair.append(&number);
             pair.append(&name);
             pair.set_widget_name("job figure");
@@ -81,15 +100,16 @@ impl Figures {
         Self { row, pairs }
     }
 
-    /// They share the room there is. One without words keeps its place.
-    pub fn show(&self, figures: &[(String, &str)]) {
+    pub fn show(&self, figures: &[Figure]) {
         for (at, (number, name)) in self.pairs.iter().enumerate() {
             let figure = figures.get(at);
             if let Some(pair) = number.parent() {
                 pair.set_visible(figure.is_some());
             }
-            number.set_text(figure.map(|figure| figure.0.as_str()));
-            name.set_text(figure.map(|figure| figure.1));
+            let Some(figure) = figure else { continue };
+            number.set_nat_chars(figure.widest as u32);
+            number.set_text(Some(&figure.number));
+            name.set_text(Some(figure.name));
         }
     }
 }

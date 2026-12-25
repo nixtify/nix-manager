@@ -27,10 +27,8 @@ pub struct Network {
     area: gtk::DrawingArea,
     /// What has arrived, and how much there will be.
     shown: Rc<RefCell<(Course, u64)>>,
-    foot: gtk::Box,
     average: gtk::Inscription,
     fastest: gtk::Inscription,
-    pointer: gtk::EventControllerMotion,
 }
 
 impl Network {
@@ -56,20 +54,10 @@ impl Network {
         pane.add_row(&area);
         pane.add_row(&foot);
         foot.add_css_class("content");
-        let pointer = gtk::EventControllerMotion::new();
-        let pointed = foot.downgrade();
-        pointer.connect_contains_pointer_notify(move |pointer| {
-            if let Some(foot) = pointed.upgrade() {
-                foot.set_opacity(f64::from(u8::from(pointer.contains_pointer())));
-            }
-        });
-        pane.add_controller(pointer.clone());
-        Self { pane, now, area, shown, foot, average, fastest, pointer }
+        Self { pane, now, area, shown, average, fastest }
     }
 
-    /// Whoever points at it wants to know more, and so does somebody who wants to see everything.
-    pub fn show(&self, state: &State, is_detailed: bool) {
-        self.foot.set_opacity(f64::from(u8::from(is_detailed || self.pointer.contains_pointer())));
+    pub fn show(&self, state: &State) {
         let speed = state.speed();
         set_text(&self.now, &speed.map_or("Quiet".into(), words::rate));
         self.average

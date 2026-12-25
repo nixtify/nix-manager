@@ -86,7 +86,7 @@ impl Activity {
         if let Some(end) = &*job.end.borrow()
             && !stage.is_closed()
         {
-            stage.close(end, &[]);
+            stage.close(end, &[], None);
         }
     }
 

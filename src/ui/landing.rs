@@ -58,7 +58,7 @@ pub fn show(stage: &Stage, landing: &Landing) {
         parts.push(notice("power", "A restart brings the last part", text, false).upcast());
     }
     parts.push(paragraph(text, &["dim"]).upcast());
-    stage.close(title, &parts);
+    stage.close(title, &parts, None);
 }
 
 pub fn answers(app: &Rc<App>, landing: &Landing) -> Bar {

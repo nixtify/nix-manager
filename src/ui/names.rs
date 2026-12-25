@@ -1,22 +1,28 @@
 //! Names with a few words about each of them, in as many rows as there is room for. A row that gets another name lets its
-//! letters look for their place. Nothing in here ever changes its size.
+//! letters look for their place, and in a stack new ones push the others down.
 
 use std::{
     cell::{Cell, OnceCell, RefCell},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
-use gtk::{Orientation, glib, prelude::*, subclass::prelude::*};
+use gtk::{Orientation, glib, graphene, prelude::*, subclass::prelude::*};
 
 use super::{
     logo::decoded,
-    look,
-    pen::{APART, Pen, Size},
-    widgets::px,
+    look, motion,
+    motion::Spring,
+    pen::{self, APART, Pen, Size},
+    style::CAPTION,
+    widgets::{px, pxf},
 };
 
 /// Height of a row.
 const LINE: f32 = 26.0;
+/// So many rows a stack remembers, for the case that it gets taller.
+const KEPT: usize = 60;
+/// How often letters that look for their place are other ones.
+const TURN: Duration = Duration::from_millis(60);
 /// How long a name needs until all of its letters are found, in seconds.
 pub const DECODES: f64 = 0.45;
 /// How much light is on what is said about a name.
@@ -39,12 +45,23 @@ impl Entry {
     }
 }
 
-#[derive(Clone, Copy, Default)]
-struct Shape {
-    /// It wants exactly so many rows. Otherwise it takes the room there is.
-    rows: Option<usize>,
-    /// Whether all details begin at the same place.
-    is_table: bool,
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Form {
+    #[default]
+    List,
+    /// What everybody knows, so no letter has to look for its place.
+    Plain,
+    /// All details begin at the same place.
+    Table,
+    /// What is done, the newest at the top.
+    Stack,
+}
+
+impl Form {
+    /// Whether its letters look for their place. What comes into a stack has been seen before.
+    fn opens(self) -> bool {
+        matches!(self, Self::List | Self::Table)
+    }
 }
 
 mod imp {
@@ -52,11 +69,18 @@ mod imp {
 
     #[derive(Default)]
     pub struct Names {
-        pub(super) shape: Cell<Shape>,
+        pub(super) form: Cell<Form>,
+        /// It wants exactly so many rows. Otherwise it takes the room there is.
+        pub(super) rows: Cell<Option<usize>>,
         /// With the moment when each came into its row.
         pub(super) entries: RefCell<Vec<(Entry, Instant)>>,
         /// The row that `add` takes next, once all of them are taken.
         pub(super) next: Cell<usize>,
+        /// How far a stack still is from its place, in rows.
+        pub(super) away: Spring,
+        pub(super) moves: Cell<bool>,
+        /// Whether letters look for their place right now.
+        pub(super) stirs: Cell<bool>,
         pub(super) pen: OnceCell<Pen>,
     }
 
@@ -77,7 +101,7 @@ mod imp {
     impl WidgetImpl for Names {
         fn measure(&self, orientation: Orientation, _: i32) -> (i32, i32, i32, i32) {
             let rows = |count: usize| px(LINE) * count as i32;
-            match (orientation, self.shape.get().rows) {
+            match (orientation, self.rows.get()) {
                 (Orientation::Horizontal, _) => (0, px(300.0), -1, -1),
                 (_, Some(count)) => (rows(count), rows(count), -1, -1),
                 _ => (rows(1), rows(6), -1, -1),
@@ -97,26 +121,35 @@ glib::wrapper! {
 }
 
 impl Names {
-    fn with(shape: Shape) -> Self {
-        let names: Self = glib::Object::builder().property("hexpand", true).build();
-        names.set_vexpand(shape.rows.is_none());
+    fn with(form: Form) -> Self {
+        let names: Self = glib::Object::builder().property("hexpand", true).property("vexpand", true).build();
         names.add_css_class("content");
-        names.imp().shape.set(shape);
+        names.imp().form.set(form);
         names
     }
 
-    /// Takes the room there is.
-    pub fn new() -> Self {
-        Self::with(Shape::default())
+    pub fn list() -> Self {
+        Self::with(Form::List)
     }
 
-    /// Takes the room there is, and its details stand below each other.
+    pub fn plain() -> Self {
+        Self::with(Form::Plain)
+    }
+
     pub fn table() -> Self {
-        Self::with(Shape { is_table: true, ..Shape::default() })
+        Self::with(Form::Table)
     }
 
-    pub fn few(rows: usize) -> Self {
-        Self::with(Shape { rows: Some(rows), ..Shape::default() })
+    pub fn stack() -> Self {
+        Self::with(Form::Stack)
+    }
+
+    /// Asks for exactly so many rows from now on. Before that, it takes the room there is.
+    pub fn set_rows(&self, rows: usize) {
+        if self.imp().rows.replace(Some(rows)) != Some(rows) {
+            self.set_vexpand(false);
+            self.queue_resize();
+        }
     }
 
     /// How many rows there is room for.
@@ -166,6 +199,33 @@ impl Names {
         self.tell();
     }
 
+    /// Puts these on top of a stack. The others move down.
+    pub fn push(&self, new: Vec<Entry>) {
+        if new.is_empty() {
+            return;
+        }
+        let own = self.imp();
+        let count = new.len();
+        {
+            let (mut entries, now) = (own.entries.borrow_mut(), Instant::now());
+            entries.splice(0..0, new.into_iter().map(|entry| (entry, now)));
+            entries.truncate(KEPT);
+        }
+        self.tell();
+        if !look().animations || !self.is_mapped() {
+            return;
+        }
+        own.away.jump(own.away.at() - count as f64);
+        if !own.moves.replace(true) {
+            motion::run(self, |names, seconds| {
+                let moves = names.imp().away.step(0.0, seconds, 170.0, 0.0);
+                names.imp().moves.set(moves);
+                names.queue_draw();
+                moves
+            });
+        }
+    }
+
     fn tell(&self) {
         let entries = self.imp().entries.borrow();
         let words: Vec<String> = entries
@@ -175,19 +235,33 @@ impl Names {
             .collect();
         self.update_property(&[gtk::accessible::Property::Label(&words.join(", "))]);
         self.queue_draw();
+        self.stir();
     }
 
-    /// Draws again as long as letters look for their place.
-    pub fn beat(&self) {
-        let entries = self.imp().entries.borrow();
-        let is_open = |(entry, since): &(Entry, Instant)| entry.open > 0 || known(*since) < 1.0;
-        if look().animations && entries.iter().take(self.room()).any(is_open) {
-            self.queue_draw();
+    /// Draws again as long as letters look for their place, and once more when all of them are there.
+    fn stir(&self) {
+        let own = self.imp();
+        if !own.form.get().opens() || !look().animations || own.stirs.replace(true) {
+            return;
         }
+        let names = self.downgrade();
+        glib::timeout_add_local(TURN, move || {
+            let Some(names) = names.upgrade() else { return glib::ControlFlow::Break };
+            names.queue_draw();
+            let is_seen = names.is_mapped();
+            let is_open =
+                |(entry, since): &(Entry, Instant)| known(*since) < 1.0 || is_seen && entry.open > 0;
+            let goes_on = names.imp().entries.borrow().iter().any(is_open);
+            names.imp().stirs.set(goes_on);
+            if goes_on { glib::ControlFlow::Continue } else { glib::ControlFlow::Break }
+        });
     }
 
     fn draw(&self, snapshot: &gtk::Snapshot) {
         let own = self.imp();
+        if own.form.get() == Form::Stack {
+            return self.draw_stack(snapshot);
+        }
         let (look, entries) = (look(), own.entries.borrow());
         let palette = &look.palette;
         let pen = own.pen.get_or_init(|| Pen::new(self));
@@ -201,10 +275,10 @@ impl Names {
         let widest = |text: fn(&Entry) -> &str, size: Size| {
             entries[..shown].iter().map(|(entry, _)| pen.measure(size, text(entry)).0).fold(0.0, f32::max)
         };
-        let is_table = own.shape.get().is_table;
+        let (is_table, opens) = (own.form.get() == Form::Table, own.form.get().opens() && look.animations);
         let column = if is_table { widest(|entry| &entry.name, Size::Name).min(width * 0.45) } else { 0.0 };
         for (row, (entry, since)) in entries[..shown].iter().enumerate() {
-            let (y, known) = (place(row), if look.animations { known(*since) } else { 1.0 });
+            let (y, known) = (place(row), if opens { known(*since) } else { 1.0 });
             let spell = |text: &str| if known < 1.0 { decoded(text, known) } else { text.to_string() };
             let mut end = width;
             if !entry.about.is_empty() {
@@ -235,6 +309,37 @@ impl Names {
             let text = format!("and {} more", entries.len() - shown);
             pen.write(snapshot, Size::Small, &text, (0.0, place(shown)), width, quiet.rgba(BESIDE));
         }
+    }
+}
+
+impl Names {
+    fn draw_stack(&self, snapshot: &gtk::Snapshot) {
+        let own = self.imp();
+        let palette = &look().palette;
+        let pen = own.pen.get_or_init(|| Pen::new(self));
+        let (width, line, apart) = (self.width() as f32, px(LINE) as f32, px(APART) as f32);
+        let tall = pen.measure(Size::Name, "0").1;
+        let (sign, quiet) = (pxf(CAPTION).round(), palette.on_surface_variant);
+        let away = motion::whole(self, own.away.at() * f64::from(line)) as f32;
+        snapshot.push_clip(&graphene::Rect::new(0.0, 0.0, width, self.height() as f32));
+        for (row, (entry, _)) in own.entries.borrow().iter().enumerate() {
+            let top = line * row as f32 + away;
+            if top + line <= 0.0 || top + line > self.height() as f32 && away == 0.0 {
+                continue;
+            }
+            let y = top + ((line - tall) / 2.0).round();
+            let mut end = width - sign;
+            pen::check(snapshot, (end, y + ((tall - sign) / 2.0).round()), sign, &quiet.rgba(BESIDE));
+            let (wide, _) = pen.measure(Size::Small, &entry.about);
+            end -= wide + apart;
+            pen.write(snapshot, Size::Small, &entry.about, (end, y), wide + 1.0, quiet.rgba(BESIDE));
+            let room = end - apart;
+            let taken = pen.write(snapshot, Size::Name, &entry.name, (0.0, y), room, quiet.rgba(1.0)) + apart;
+            if room - taken > line {
+                pen.write(snapshot, Size::Small, &entry.detail, (taken, y), room - taken, quiet.rgba(BESIDE));
+            }
+        }
+        snapshot.pop();
     }
 }
 

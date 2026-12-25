@@ -9,14 +9,19 @@ use super::{
     activity::notice,
     bar::{Action, Bar},
     brings,
-    numbers::Figures,
+    names::{Entry, Names},
     pane::Pane,
     sheets,
     stage::Stage,
-    widgets::{label, paragraph},
+    widgets::paragraph,
     words,
 };
-use crate::engine::{prepare::Prepared, store, store::Kind};
+use crate::engine::{
+    nixlog::figure,
+    prepare::Prepared,
+    store,
+    store::{Changes, Kind},
+};
 
 /// Writes below the steps what comes with the new system.
 pub fn show(stage: &Stage, prepared: &Prepared, is_current: bool) {
@@ -42,51 +47,45 @@ pub fn show(stage: &Stage, prepared: &Prepared, is_current: bool) {
             "The new sources lead to the system that is running already."
         };
         parts.push(paragraph(text, &["dim"]).upcast());
-    } else {
-        parts.extend(changes(prepared));
-        stage.set_about(store::split_name(&prepared.system).1);
+        return stage.close("Nothing changes", &parts, None);
     }
-    stage.close(if prepared.is_same { "Nothing changes" } else { "Your new system is ready" }, &parts);
+    parts.push(changes(prepared).upcast());
+    stage.set_about(store::split_name(&prepared.system).1);
+    stage.close("Your new system is ready", &parts, Some(glance(&prepared.changes)));
 }
 
-fn changes(prepared: &Prepared) -> [gtk::Widget; 2] {
-    let changes = &prepared.changes;
-    let figures = Figures::new();
-    let count = |kind: Kind, name: &'static str| (changes.count(kind).to_string(), name);
-    figures.show(&[
-        count(Kind::Updated, "changed"),
-        count(Kind::Added, "new"),
-        count(Kind::Removed, "removed"),
-    ]);
-
-    let pane = Pane::new("What changes");
+fn changes(prepared: &Prepared) -> Pane {
+    let (pane, list) = (Pane::new("What changes"), brings::list(prepared));
     pane.set_vexpand(true);
-    let growth = words::growth(changes.growth);
-    if !growth.is_empty() {
-        pane.set_aside(&label(&format!("{growth} on the disk"), &["mono", "quiet"]));
-    }
-    let list = brings::list(prepared);
     pane.set_content(&list.widget);
-    let rest = rest(prepared);
     if list.is_empty() {
-        pane.say(Some(paragraph(&rest, &["dim"]).upcast_ref()));
-    } else if !rest.is_empty() {
-        pane.add_row(&paragraph(&rest, &["caption"]));
+        pane.say(Some(paragraph("Every package keeps its version.", &["dim"]).upcast_ref()));
     }
-    [figures.row.upcast(), pane.upcast()]
+    pane
 }
 
-/// What has no version, and no row because of that.
-fn rest(prepared: &Prepared) -> String {
-    let (rebuilt, settings) = (prepared.changes.count(Kind::Rebuilt), prepared.changes.settings);
-    let mut rest = Vec::new();
-    if rebuilt > 0 {
-        rest.push(format!("{} built again in the same version", words::count(rebuilt, "package")));
-    }
-    if settings > 0 {
-        rest.push(words::count(settings, "changed settings file"));
-    }
-    words::sentence(&rest.join(", "))
+fn glance(changes: &Changes) -> Pane {
+    let (pane, names) = (Pane::new("At a glance"), Names::plain());
+    let rows = glances(changes);
+    names.set_rows(rows.len());
+    names.show(rows);
+    pane.add_row(&names);
+    pane
+}
+
+/// Only what there is something of. Most of it has no version, and no row because of that.
+fn glances(changes: &Changes) -> Vec<Entry> {
+    let counts = [
+        ("Changed", "", changes.count(Kind::Updated)),
+        ("New", "", changes.count(Kind::Added)),
+        ("Removed", "", changes.count(Kind::Removed)),
+        ("Built again", "same version", changes.count(Kind::Rebuilt)),
+        ("Settings files", "changed", changes.settings),
+    ];
+    let counts = counts.into_iter().filter(|(.., count)| *count > 0);
+    let counts = counts.map(|(name, detail, count)| Entry::new(name, detail, figure(count)));
+    let growth = Some(words::growth(changes.growth)).filter(|growth| !growth.is_empty());
+    counts.chain(growth.map(|growth| Entry::new("On the disk", "", growth))).collect()
 }
 
 /// What can be done with the new system.
@@ -127,4 +126,19 @@ pub fn answers(app: &Rc<App>, prepared: &Prepared, is_current: bool) -> Bar {
     // The best one comes last.
     let now_is_best = !prepared.needs_restart;
     bar.action(switch(!now_is_best)).action(switch(now_is_best).best())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_what_there_is_something_of() {
+        let changes = Changes { settings: 3, growth: -2_000_000, ..Changes::default() };
+        let rows = glances(&changes);
+        let rows: Vec<_> = rows.iter().map(|row| (&*row.name, &*row.about)).collect();
+        assert_eq!(rows[0], ("Settings files", "3"));
+        assert_eq!((rows.len(), rows[1].0), (2, "On the disk"));
+        assert!(glances(&Changes::default()).is_empty());
+    }
 }

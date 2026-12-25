@@ -24,6 +24,9 @@ use crate::engine::{
     storage,
 };
 
+/// So many of the things that a step goes through can be seen at once, if nothing else says how many there are.
+const ROWS: usize = 8;
+
 pub struct Counting {
     head: Head,
     blocks: Blocks,
@@ -45,10 +48,14 @@ impl Counting {
             storage::LINK => "Looking at",
             _ => "So far",
         };
-        let names = if name == prepare::WORK_OUT { Names::table() } else { Names::new() };
+        let names = if name == prepare::WORK_OUT { Names::table() } else { Names::list() };
         let pane = Pane::new(title);
         pane.add_row(&names);
-        pane.set_vexpand(true);
+        match name {
+            prepare::WORK_OUT => names.set_rows(Group::ALL.len()),
+            storage::DELETE => pane.set_vexpand(true),
+            _ => names.set_rows(ROWS),
+        }
         pane.set_visible(false);
         for part in [head.row.upcast_ref::<gtk::Widget>(), blocks.area.upcast_ref(), pane.upcast_ref()] {
             whole.append(part);
@@ -57,7 +64,6 @@ impl Counting {
     }
 
     pub fn show(&self, state: &State, step: &Step, reads: bool) {
-        self.names.beat();
         self.blocks.show(state.fraction.unwrap_or(0.0));
         if !reads {
             return;

@@ -154,6 +154,9 @@ mod imp {
         pub(super) verses: OnceCell<Vec<Verse>>,
         pub(super) current: Cell<usize>,
         pub(super) form: Cell<Form>,
+        /// How tall the details of the current step are, if they do not take all the room there is. The next lines
+        /// follow right below them.
+        pub(super) wanted: Cell<Option<i32>>,
         /// Whether every line has a place already.
         pub(super) is_settled: Cell<bool>,
         pub(super) moves: Cell<bool>,
@@ -329,22 +332,30 @@ impl Verses {
         self.wake();
     }
 
+    /// Where the details of a step begin while it runs.
+    pub fn above(&self, step: usize) -> i32 {
+        let form = self.imp().form.get();
+        (form.row() * step as f64 + form.head()) as i32 + px(INNER)
+    }
+
     /// The middle of every line, and the place for the content of the one that is sung.
     fn goals(&self, height: i32) -> (Vec<Option<f64>>, (i32, i32)) {
         let (form, current) = (self.imp().form.get(), self.imp().current.get());
         let (row, height) = (form.row(), f64::from(height));
         let count =
             self.verses().iter().filter(|verse| !verse.title.text().is_empty()).count().max(current + 1);
-        let top = row * current as f64 + form.head() + f64::from(px(INNER));
+        let top = f64::from(self.above(current));
         let spare = ((height - top - f64::from(px(LEAST + OUTER))) / row).max(0.0) as usize;
         let coming = (count - 1 - current).min(spare);
+        let outer = f64::from(px(OUTER));
+        let end = height - if coming > 0 { row * coming as f64 + outer } else { 0.0 };
+        let end = self.imp().wanted.get().map_or(end, |wanted| end.min(top + f64::from(wanted)));
         let place = |index: usize| match index {
             _ if index < current => Some(row * (index as f64 + 0.5)),
             _ if index == current => Some(row * current as f64 + form.head() / 2.0),
-            _ if index <= current + coming => Some(height - row * ((current + coming - index) as f64 + 0.5)),
+            _ if index <= current + coming => Some(end + outer + row * ((index - current) as f64 - 0.5)),
             _ => None,
         };
-        let end = height - if coming > 0 { row * coming as f64 + f64::from(px(OUTER)) } else { 0.0 };
         ((0..self.verses().len()).map(place).collect(), (top as i32, (end - top).max(0.0) as i32))
     }
 
@@ -425,6 +436,10 @@ impl Verses {
             }
             own.is_settled.set(false);
         }
+        if let Some(verse) = self.verses().get(own.current.get()) {
+            let is_full = verse.body.compute_expand(Orientation::Vertical);
+            own.wanted.set((!is_full).then(|| verse.body.measure(Orientation::Vertical, width).1));
+        }
         let (goals, area) = self.goals(height);
         for (index, verse) in self.verses().iter().enumerate() {
             verse.title.set_width(width * pango::SCALE);
@@ -464,11 +479,8 @@ impl Verses {
             return;
         }
         let form = self.imp().form.get();
-        // What stands beside the small lines begins at the same place in all of them.
-        let widest = self.verses().iter().map(|verse| verse.title.pixel_size().0).max().unwrap_or(0);
-        let beside = f64::from(widest) * form.scale() + f64::from(px(NOTE));
         for verse in self.verses() {
-            self.write(verse, form, beside, snapshot);
+            self.write(verse, form, snapshot);
         }
         for verse in self.verses().iter().filter(|verse| verse.body.is_child_visible()) {
             self.show(verse, snapshot);
@@ -509,7 +521,7 @@ impl Verses {
         }
     }
 
-    fn write(&self, verse: &Verse, form: Form, beside: f64, snapshot: &gtk::Snapshot) {
+    fn write(&self, verse: &Verse, form: Form, snapshot: &gtk::Snapshot) {
         let palette = &look().palette;
         let line = |x: f32, y: f32| graphene::Point::new(x, y);
         let light = verse.light.at().clamp(0.0, 1.0) as f32;
@@ -546,8 +558,7 @@ impl Verses {
         snapshot.restore();
         // On the same line as the title, as far as there is room.
         let base = |layout: &pango::Layout| layout.baseline() as f32 / pango::SCALE as f32;
-        let large = f64::from(wide) + f64::from(px(NOTE));
-        let start = (beside + (large - beside) * size).round() as f32;
+        let start = (wide as f32 * scale).round() + px(NOTE) as f32;
         let left = self.width() as f32 - start;
         if left > pxf(40.0) && !verse.note.text().is_empty() {
             verse.note.set_width(left as i32 * pango::SCALE);

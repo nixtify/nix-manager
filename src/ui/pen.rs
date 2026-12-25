@@ -1,11 +1,11 @@
 //! Writes single lines of text for widgets that draw themselves. Labels would make the window measure itself again
 //! whenever they say something else, and a job says something else all the time.
 
-use gtk::{gdk, graphene, pango, prelude::*};
+use gtk::{gdk, graphene, gsk, pango, prelude::*};
 
 use super::{
     style::{BODY, CAPTION},
-    widgets::pxf,
+    widgets::{icon_path, pxf},
 };
 
 /// Between the parts of a line.
@@ -54,6 +54,11 @@ impl Pen {
         (wide as f32, tall as f32)
     }
 
+    /// How far below the top of a line its letters stand.
+    pub fn base(&self, size: Size) -> f32 {
+        self.layout(size).baseline() as f32 / pango::SCALE as f32
+    }
+
     /// Writes into a line that begins at `y`, and says how wide that was. What does not fit gets cut.
     pub fn write(
         &self,
@@ -64,14 +69,28 @@ impl Pen {
         room: f32,
         color: gdk::RGBA,
     ) -> f32 {
-        let base = |layout: &pango::Layout| layout.baseline() as f32 / pango::SCALE as f32;
         let layout = self.layout(size);
         layout.set_text(text);
         layout.set_width((room as i32).max(1) * pango::SCALE);
         snapshot.save();
-        snapshot.translate(&graphene::Point::new(x, (y + base(&self.name) - base(layout)).round()));
+        snapshot.translate(&graphene::Point::new(x, (y + self.base(Size::Name) - self.base(size)).round()));
         snapshot.append_layout(layout, &color);
         snapshot.restore();
         layout.pixel_size().0 as f32
     }
+}
+
+/// The sign for what is done.
+pub fn check(snapshot: &gtk::Snapshot, (x, y): (f32, f32), side: f32, color: &gdk::RGBA) {
+    thread_local! {
+        static CHECK: gsk::Path = gsk::Path::parse(icon_path("check")).expect("icon paths are valid");
+    }
+    let stroke = gsk::Stroke::new(2.2);
+    stroke.set_line_cap(gsk::LineCap::Round);
+    stroke.set_line_join(gsk::LineJoin::Round);
+    snapshot.save();
+    snapshot.translate(&graphene::Point::new(x, y));
+    snapshot.scale(side / 24.0, side / 24.0);
+    CHECK.with(|path| snapshot.append_stroke(path, &stroke, color));
+    snapshot.restore();
 }

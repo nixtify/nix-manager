@@ -17,9 +17,6 @@ use crate::engine::{
     store::{Change, Kind},
 };
 
-/// How wide a row has to be at 100%, before there are two of them side by side.
-const WIDTH: f32 = 330.0;
-
 pub enum Entry {
     /// The name of a group, and how many belong to it.
     Group(&'static str, usize),
@@ -41,7 +38,8 @@ pub fn list(prepared: &Prepared) -> List<Line> {
     let versions: Vec<(String, String)> = entries.iter().filter_map(versions).collect();
     let widths = (usual(versions.iter().map(|both| &*both.0)), usual(versions.iter().map(|both| &*both.1)));
     let widths = Rc::new(Cell::new(widths));
-    let list = List::new(WIDTH, 2, move || Line(diff::Line::new(&widths)));
+    // In one column, because a second one would begin in the middle of a group.
+    let list = List::new(0.0, 1, move || Line(diff::Line::new(&widths)));
     list.set(entries);
     list
 }

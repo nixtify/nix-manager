@@ -13,10 +13,10 @@ use super::{
     logo::decoded,
     look,
     names::DECODES,
-    pen::{APART, Pen, Size},
+    pen::{self, APART, Pen, Size},
     seats::{Seat, Seats},
     style::CAPTION,
-    widgets::{icon_path, px, pxf},
+    widgets::{px, pxf},
     words,
 };
 use crate::engine::{
@@ -32,6 +32,9 @@ const SPACE: (f32, f32) = (12.0, 28.0);
 const COLUMN: f32 = 300.0;
 /// Room for the words about packages without a row.
 const REST: f32 = 20.0;
+/// So many rows can still be read at once, and with fewer than these a pane would look empty.
+const FEW: usize = 6;
+const LEAST: usize = 3;
 const BAR: f32 = 4.0;
 /// Which part of its way a bar goes with every beat, so that it arrives before the words change again.
 const GLIDES: f64 = 0.35;
@@ -56,7 +59,7 @@ impl Words {
     fn of(item: &Item, is_over: bool, state: &State) -> Self {
         let has_failed = item.state == ItemState::Failed;
         let mut words = Self {
-            name: item.name.clone(),
+            name: item.full_name(),
             version: item.version.clone(),
             is_over,
             has_failed,
@@ -143,6 +146,10 @@ mod imp {
         pub(super) seats: RefCell<Seats>,
         /// How many of them there is room for.
         pub(super) room: Cell<usize>,
+        /// More rows than this would be more than anybody wants to read.
+        pub(super) most: Cell<usize>,
+        /// The most packages at once so far. The pane grows with them, and never gets smaller again.
+        pub(super) seen: Cell<usize>,
         pub(super) rest: OnceCell<gtk::Inscription>,
         pub(super) is_detailed: Cell<bool>,
         /// The row that the mouse or the keyboard is at.
@@ -180,7 +187,9 @@ mod imp {
             if orientation == Orientation::Horizontal {
                 (0, px(COLUMN), -1, -1)
             } else {
-                (px(PITCH.0), px(PITCH.0 * 4.0), -1, -1)
+                // A few rows ask for what they need, and all others take what they get.
+                let rows = self.seen.get().max(LEAST).min(self.most.get()).min(FEW) as i32;
+                (px(PITCH.0), px(PITCH.1) * rows + px(REST), -1, -1)
             }
         }
 
@@ -207,6 +216,15 @@ impl Lanes {
         let lanes: Self = glib::Object::builder().property("vexpand", true).property("hexpand", true).build();
         lanes.add_css_class("content");
         lanes
+    }
+
+    /// Shows at most so many rows, below each other. Without a limit they fill the pane, in two columns if it is wide.
+    pub fn set_most(&self, most: Option<usize>) {
+        let most = most.unwrap_or(usize::MAX);
+        if self.imp().most.replace(most) != most {
+            self.set_vexpand(most == usize::MAX);
+            self.queue_resize();
+        }
     }
 
     fn set_up(&self) {
@@ -249,7 +267,7 @@ impl Lanes {
 
     fn arrange(&self, width: i32, height: i32) {
         let own = self.imp();
-        let (columns, rows, pitch) = grid(width, height);
+        let (columns, rows, pitch) = grid(width, height, own.most.get());
         own.room.set(columns * rows);
         let gap = px(SPACE.1);
         let wide = (width - gap * (columns as i32 - 1)) / columns as i32;
@@ -266,6 +284,14 @@ impl Lanes {
             let tall = px(REST);
             let _ = rest.measure(Orientation::Horizontal, -1);
             rest.size_allocate(&gtk::Allocation::new(0, height - tall, width, tall), -1);
+        }
+    }
+
+    /// Says how many packages are worked on, so that all of them get a row if there may be as many.
+    pub fn expect(&self, busy: usize) {
+        let own = self.imp();
+        if own.seen.replace(busy.max(own.seen.get())) < busy.min(own.most.get()) {
+            self.queue_resize();
         }
     }
 
@@ -305,11 +331,12 @@ impl Lanes {
 }
 
 /// Columns, rows and the height of a row with its space.
-fn grid(width: i32, height: i32) -> (usize, usize, i32) {
-    let columns = ((width + px(SPACE.1)) / (px(COLUMN) + px(SPACE.1))).clamp(1, 2);
+fn grid(width: i32, height: i32, most: usize) -> (usize, usize, i32) {
+    let is_free = most > FEW;
+    let columns = if is_free { ((width + px(SPACE.1)) / (px(COLUMN) + px(SPACE.1))).clamp(1, 2) } else { 1 };
     let height = (height - px(REST)).max(px(PITCH.0));
-    let rows = (height / px(PITCH.0)).max(1);
-    (columns as usize, rows as usize, (height / rows).min(px(PITCH.1)))
+    let rows = ((height / px(PITCH.0)).max(1) as usize).min(most.max(1));
+    (columns as usize, rows, (height / rows as i32).min(px(PITCH.1)))
 }
 
 impl Default for Lane {
@@ -341,7 +368,8 @@ impl Lane {
             }
             own.part.set(if is_over { 1.0 } else { item.fraction() });
         }
-        if is_new || !look().animations {
+        // What is done is full at once. Everything else would look like a mistake.
+        if is_new || is_over || !look().animations {
             own.bar.set(own.part.get());
         }
         let away = own.part.get() - own.bar.get();
@@ -388,7 +416,7 @@ impl Lane {
         if words.is_over && !words.has_failed {
             let side = pxf(CAPTION).round();
             end -= side + apart / 2.0;
-            check(snapshot, (end, ((tall - side) / 2.0).round()), side, &quiet);
+            pen::check(snapshot, (end, ((tall - side) / 2.0).round()), side, &quiet);
         }
         if own.is_open.get() && !words.more.is_empty() {
             let (wide, _) = pen.measure(Size::Small, &words.more);
@@ -408,7 +436,9 @@ impl Lane {
         if let Some(said) = &words.said {
             write(Size::Small, said, (0.0, top), room, palette.on_surface_variant.rgba(light * 0.8));
         } else {
-            let (bar, top) = (pxf(BAR).round(), top + pxf(6.0).round());
+            // Both kinds of rows end at the same height, so that the space between them is the same.
+            let bar = pxf(BAR).round();
+            let top = top + (pen.base(Size::Name) - bar).round();
             let radius = bar / 2.0 * look.corners.min(1.0);
             let fill = |wide: f32, color: gtk::gdk::RGBA| {
                 let area = graphene::Rect::new(0.0, top, wide, bar);
@@ -425,32 +455,19 @@ impl Lane {
     }
 }
 
-/// The sign for what is done.
-fn check(snapshot: &gtk::Snapshot, (x, y): (f32, f32), side: f32, color: &gtk::gdk::RGBA) {
-    thread_local! {
-        static CHECK: gsk::Path = gsk::Path::parse(icon_path("check")).expect("icon paths are valid");
-    }
-    let stroke = gsk::Stroke::new(2.2);
-    stroke.set_line_cap(gsk::LineCap::Round);
-    stroke.set_line_join(gsk::LineJoin::Round);
-    snapshot.save();
-    snapshot.translate(&graphene::Point::new(x, y));
-    snapshot.scale(side / 24.0, side / 24.0);
-    CHECK.with(|path| snapshot.append_stroke(path, &stroke, color));
-    snapshot.restore();
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn rows_fill_the_pane() {
-        assert_eq!(grid(330, 100), (1, 1, 60));
-        assert_eq!(grid(330, 340), (1, 6, 53));
-        assert_eq!((grid(627, 340).0, grid(628, 340).0, grid(2000, 340).0), (1, 2, 2));
+        let free = |width: i32, height: i32| grid(width, height, usize::MAX);
+        assert_eq!(free(330, 100), (1, 1, 60));
+        assert_eq!(free(330, 340), (1, 6, 53));
+        assert_eq!((free(627, 340).0, free(628, 340).0, free(2000, 340).0), (1, 2, 2));
         // Without room there is still one.
-        assert_eq!(grid(0, 0), (1, 1, 52));
+        assert_eq!(free(0, 0), (1, 1, 52));
+        assert_eq!((grid(900, 900, 6), grid(900, 200, 3)), ((1, 6, 60), (1, 3, 60)));
     }
 
     #[test]

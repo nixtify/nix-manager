@@ -26,9 +26,8 @@ pub fn show(app: &App, stage: &Stage, finished: &Finished) {
             step.state = StepState::Failed;
         }
         stage.show(&state, app.settings.borrow().ui.jobs);
-        if state.items.is_empty() {
-            stage.without_picture();
-        }
+        // Now only the reason counts, and what a build said has long lines.
+        stage.without_side();
         at
     };
     let said = column(6.0);
