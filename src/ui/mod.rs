@@ -4,6 +4,8 @@ mod activity;
 mod data;
 mod diff;
 mod drawings;
+#[cfg(debug_assertions)]
+mod film;
 mod generations;
 mod jobs;
 mod logo;

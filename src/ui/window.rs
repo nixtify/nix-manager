@@ -424,6 +424,8 @@ impl App {
         if form == WindowMode::Panel && look().animations {
             view.slide_in();
         }
+        #[cfg(debug_assertions)]
+        super::film::start(view.panel.upcast_ref());
         self.view.replace(Some(view));
         self.go(self.page.get());
     }

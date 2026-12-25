@@ -21,11 +21,11 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
   - `root.rs`: starts the helper. `run.rs`: starts everything else.
 - `src/ui/`: the window. `mod.rs` holds the state, `data.rs` what the pages show, `jobs.rs` runs everything that takes
   time, `window.rs` builds the three forms (floating, window, side panel), `style.rs` writes the CSS, `widgets.rs` has
-  the building blocks, `logo.rs` draws the logo of NixOS, `drawings.rs` the rest, `diff.rs` lists what changes, `rail.rs`
-  draws the line of a timeline, `motion.rs` has the springs, `words.rs` numbers and times as text, and each page has its
-  own file. The Overview is made of modules: `mosaic.rs` puts them where a map of letters says, one map for each
-  style and width, and `pulse.rs` has those that show live numbers. A job is shown by `activity.rs`: `stage.rs` while it
-  runs, with `verses.rs` for its steps and `ticker.rs` for lines that move up.
+  the building blocks, `logo.rs` draws the logo of NixOS, `drawings.rs` the rest, `diff.rs` lists what changes,
+  `rail.rs` draws the line of a timeline, `motion.rs` has the springs, `film.rs` films them, `words.rs` numbers and
+  times as text, and each page has its own file. The Overview is made of modules: `mosaic.rs` puts them where a map of
+  letters says, one map for each style and width, and `pulse.rs` has those that show live numbers. A job is shown by
+  `activity.rs`: `stage.rs` while it runs, with `verses.rs` for its steps and `ticker.rs` for lines that move up.
 - `src/theme.rs`: colors and shape from Noctalia.
 - `src/config.rs`: settings in `~/.config/nix-manager/config.toml`.
 - `nix/`, `data/`: packages.
@@ -37,6 +37,8 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
 - Sizes and colors come from `style.rs`, `px()`, `look()` and the theme. No fixed values elsewhere.
 - The scale is always one at which text has whole pixels. The size of the window is a setting of its own and changes
   nothing about the size of text.
+- What moves is moved by whole pixels of the monitor (`motion::whole`), and what comes in never gets darker again
+  (`motion::light_up`). Otherwise lines flicker.
 - Text is drawn without hinting (`whole_letters`). Without that, GTK cuts letters off at the top.
 - Slow work runs through `App::start` or `background`, never in the thread of the window. One job at a time.
 - The first answer has to be there in a moment. Show what is cached or guessed, say so, and make it exact later.
@@ -58,6 +60,9 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
 
 `NIX_MANAGER_HELPER=/path/to/script` replaces the helper in debug builds, so that nothing is switched. `root.rs`
 says what the script has to print. Everything else is real: "Clean up" deletes at once.
+
+`NIX_MANAGER_FILM=/some/folder` saves the first pictures of the window in debug builds, and a report that shows what
+flickers. Look at it after every change to an animation.
 
 ## Commands
 

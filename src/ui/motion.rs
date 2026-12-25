@@ -55,8 +55,25 @@ pub fn run<W: IsA<gtk::Widget>>(widget: &W, step: impl Fn(&W, f64) -> bool + 'st
         let passed = last
             .replace(Some(now))
             .map_or(1.0 / 60.0, |last| Duration::from_micros((now - last).max(0) as u64).as_secs_f64());
+        #[cfg(debug_assertions)]
+        let passed = super::film::step().unwrap_or(passed);
         if step(widget, passed) { glib::ControlFlow::Continue } else { glib::ControlFlow::Break }
     });
+}
+
+/// How far something on its way is from its place, in whole pixels of the monitor. With parts of a pixel, lines and
+/// letters shimmer until it stands still.
+pub fn whole(widget: &impl IsA<gtk::Widget>, away: f64) -> f64 {
+    let scale = widget.native().and_then(|native| native.surface()).map_or(1.0, |surface| surface.scale());
+    (away * scale).round() / scale
+}
+
+/// Makes something visible that is on its way in, and never less visible than before. A spring falls back behind its
+/// goal, and GTK draws what is not quite opaque in another way: text would flicker once more at the very end.
+pub fn light_up(widget: &impl IsA<gtk::Widget>, arrived: f64) {
+    if arrived > widget.opacity() {
+        widget.set_opacity(arrived.min(1.0));
+    }
 }
 
 /// Lets something come in from a little below, as if it was thrown there. Several of them come one after another.
@@ -75,7 +92,7 @@ pub fn rise(widget: &impl IsA<gtk::Widget>, turn: usize) {
             return true;
         }
         let moves = spring.step(1.0, seconds, 170.0, 0.38);
-        widget.set_opacity(spring.at().clamp(0.0, 1.0));
+        light_up(widget, spring.at());
         // A margin cannot be negative, so whoever stands at the very top does not swing over.
         widget.set_margin_top((f64::from(margin) + far * (1.0 - spring.at())).round().max(0.0) as i32);
         moves

@@ -266,7 +266,7 @@ impl Mosaic {
                     continue;
                 }
                 moves |= part.arrived.step(1.0, seconds, 190.0, 0.3);
-                part.widget.set_opacity(part.arrived.at().clamp(0.0, 1.0));
+                motion::light_up(&part.widget, part.arrived.at());
             }
             mosaic.queue_allocate();
             own.arrives.set(moves);
@@ -367,7 +367,7 @@ impl Mosaic {
             starts.push(start);
             start += if *height > 0 { height + gap } else { 0 };
         }
-        let far = pxf(48.0);
+        let far = f64::from(pxf(48.0));
         // A map can leave something out.
         for part in &*self.imp().parts.borrow() {
             part.widget.set_child_visible(place(map, part.letter).is_some());
@@ -381,8 +381,8 @@ impl Mosaic {
             let (least_wide, ..) = part.widget.measure(Orientation::Horizontal, -1);
             let wide = wide.max(least_wide);
             let (least_tall, ..) = part.widget.measure(Orientation::Vertical, wide);
-            let below = far * (1.0 - part.arrived.at() as f32);
-            let place = graphene::Point::new(x as f32, y as f32 + below);
+            let below = motion::whole(self, far * (1.0 - part.arrived.at()));
+            let place = graphene::Point::new(x as f32, (f64::from(y) + below) as f32);
             part.widget.allocate(
                 wide,
                 tall.max(least_tall),
