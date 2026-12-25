@@ -5,6 +5,17 @@ use crate::theme::Theme;
 /// Size of ordinary text at 100%. The interface only takes sizes at which this is a whole number of pixels.
 pub const BODY: f32 = 14.0;
 
+// Lengths at 100% for what the style sheet cannot place.
+
+/// Width of the sidebar: with symbols only, and with words.
+pub const SIDEBAR: (f32, f32) = (60.0, 204.0);
+/// The words in the bar have at least this much room before its buttons get shorter.
+pub const WORDS: f32 = 190.0;
+/// How far a message is above the bar and above the next one.
+pub const ABOVE: f32 = 14.0;
+/// Letters in a line of a message.
+pub const READABLE: i32 = 64;
+
 pub fn sheet(theme: &Theme, scale: f32) -> String {
     let p = &theme.palette;
     let px = |value: f32| format!("{}px", (value * scale).round().max(1.0));
@@ -33,11 +44,38 @@ window.tool.plain {{ background: {surface}; }}
 .sidebar {{ background: {low}; border-right: 1px solid {outline}; padding: {space_m}; }}
 .overlay .sidebar {{ border-radius: {r_panel_inner} 0 0 {r_panel_inner}; }}
 .page {{ padding: {space_l}; }}
-.dock {{ background: {low}; border-top: 1px solid {outline}; padding: {space_m} {space_l}; }}
+.dock {{ background: {low}; border-top: 1px solid {outline}; padding: {space_m} {space_l}; min-height: {control_l}; }}
 .dock button {{ min-height: {control_l}; padding: 0 {space_l}; }}
 .dock button.primary {{ min-width: {best}; }}
-.dock button.primary.tight {{ min-width: 0; }}
-.status {{ background: {low}; border-top: 1px solid {outline}; padding: {space_m} {space_l}; }}
+.dock button.tight {{ padding: 0 {space_m}; }}
+.dock button.primary.tight {{ min-width: 0; padding: 0 {card}; }}
+.dock button.icon {{ min-width: {control}; min-height: {control}; padding: 0; }}
+progressbar.edge > trough, progressbar.edge > trough > progress {{ min-height: {thin}; border-radius: 0; }}
+.message {{
+  background: {highest}; border: 1px solid {outline}; border-radius: {r_lg}; padding: {space_s} {card};
+  box-shadow: 0 {space_xs} {space_m} rgba(0, 0, 0, 0.35);
+}}
+.message.wrong {{ border-color: {error}; }}
+.message.wrong > widget {{ color: {error}; }}
+
+/* The place for the job. */
+button.spot {{
+  background: {surface}; border: 1px solid {outline}; border-radius: {r_lg}; padding: 0 {space_m}; min-height: {spot};
+  font-weight: 400;
+}}
+button.spot.nothing {{ background: transparent; border-color: transparent; }}
+button.spot.waiting {{ border-color: {primary}; }}
+button.spot.waiting label:first-child, button.spot.waiting widget {{ color: {primary}; }}
+button.spot.failed, button.spot.failed widget {{ border-color: {error}; color: {error}; }}
+button.spot:hover, button.spot:hover widget {{ background: {hover}; color: {on_hover}; border-color: transparent; }}
+button.spot.here, button.spot.here widget {{ background: {primary}; color: {on_primary}; border-color: {primary}; }}
+button.spot .caption {{ opacity: 1; }}
+button.spot:not(.here):not(:hover) .caption {{ color: {variant}; }}
+button.spot.small {{ padding: 0; }}
+.dock button.spot {{ min-height: {control}; min-width: {control}; }}
+progressbar.thin > trough, progressbar.thin > trough > progress {{ min-height: {thin}; }}
+.here progressbar.thin > trough, .spot:hover progressbar.thin > trough {{ background: {outline}; }}
+.here progressbar.thin > trough > progress {{ background: {on_primary}; }}
 
 button.sample, .card button.sample {{ background: {surface}; border: 2px solid transparent; border-radius: {r_lg}; padding: {space_m} {space_s} {space_s}; }}
 button.sample:hover, .card button.sample:hover {{ background: {surface}; color: {on_surface}; border-color: {outline}; }}
@@ -49,7 +87,7 @@ button.sample:checked .caption {{ color: {primary}; opacity: 1; font-weight: 600
 .slim .panel {{ box-shadow: 0 {space_xs} {space_l} rgba(0, 0, 0, 0.4); }}
 .slim .scrim {{ border-radius: {r_panel}; }}
 .slim .page {{ padding: {card}; }}
-.slim .dock, .slim .status {{ padding: {space_m} {card}; }}
+.slim .dock {{ padding: {space_m} {card}; }}
 .slim .dock button {{ padding: 0 {space_m}; }}
 .slim .dock button.primary {{ min-width: 0; padding: 0 {card}; }}
 .strip {{ background: {low}; border-bottom: 1px solid {outline}; padding: {space_s}; }}
@@ -300,6 +338,8 @@ scrolledwindow undershoot, scrolledwindow overshoot {{ background: none; }}
         percent = px(52.0),
         best = px(132.0),
         hair = px(4.0),
+        thin = px(3.0),
+        spot = px(70.0),
         space_xs = px(4.0),
         space_s = px(8.0),
         space_m = px(12.0),

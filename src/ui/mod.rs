@@ -1,22 +1,31 @@
 //! The interface: one process that keeps working while its window is closed.
 
 mod activity;
+#[allow(dead_code, reason = "Updates is the first page that uses it")]
+mod bar;
 mod data;
 mod diff;
 mod drawings;
+mod filled;
 #[cfg(debug_assertions)]
 mod film;
 mod generations;
 mod jobs;
+mod keys;
 mod logo;
+mod messages;
 mod mosaic;
 mod motion;
 mod overview;
+#[allow(dead_code, reason = "Updates is the first page that uses it")]
+mod page;
 mod programs;
 mod pulse;
 mod rail;
 mod settings;
 mod sheets;
+mod sidebar;
+mod spot;
 mod stage;
 mod storage;
 mod style;
@@ -49,7 +58,10 @@ use crate::{
     theme::{self, Palette, Theme},
     util::Cancel,
 };
+use bar::Bar;
 use data::{Data, Slow};
+use messages::Notice;
+use page::{Page, What};
 
 /// Smallest size of the window at 100%. Large monitors get a larger one, see `window_size`.
 const SIZE: (f32, f32) = (980.0, 640.0);
@@ -89,94 +101,6 @@ pub struct Look {
 
 pub fn look() -> Rc<Look> {
     LOOK.with_borrow(|look| look.clone().expect("the style is applied before the first window"))
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Page {
-    Overview,
-    Updates,
-    Generations,
-    Storage,
-    Programs,
-    System,
-    /// Only there while something is going on, or waits for an answer.
-    Activity,
-    Settings,
-}
-
-impl Page {
-    pub const ALL: [Self; 8] = [
-        Self::Overview,
-        Self::Updates,
-        Self::Generations,
-        Self::Storage,
-        Self::Programs,
-        Self::System,
-        Self::Activity,
-        Self::Settings,
-    ];
-
-    /// These two stand at the end of the navigation, so that nothing else moves when one comes and goes.
-    fn is_last(self) -> bool {
-        matches!(self, Self::Activity | Self::Settings)
-    }
-
-    fn named(word: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|page| page.name().eq_ignore_ascii_case(word))
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Overview => "Overview",
-            Self::Updates => "Updates",
-            Self::Generations => "Generations",
-            Self::Storage => "Storage",
-            Self::Programs => "Programs",
-            Self::System => "System",
-            Self::Settings => "Settings",
-            Self::Activity => "Activity",
-        }
-    }
-
-    fn symbol(self) -> &'static str {
-        match self {
-            Self::Overview => "home",
-            Self::Updates => "refresh",
-            Self::Generations => "layers",
-            Self::Storage => "drive",
-            Self::Programs => "box",
-            Self::System => "switches",
-            Self::Settings => "settings",
-            Self::Activity => "flake",
-        }
-    }
-
-    /// Writes the whole page anew from the data. Pages never keep a state of their own.
-    fn fill(self) -> fn(&Rc<App>, &gtk::Box) {
-        match self {
-            Self::Overview => overview::fill,
-            Self::Updates => updates::fill,
-            Self::Generations => generations::fill,
-            Self::Storage => storage::fill,
-            Self::Programs => programs::fill,
-            Self::System => system::fill,
-            Self::Settings => settings::fill,
-            Self::Activity => activity::fill,
-        }
-    }
-}
-
-/// What the last job or action had to say.
-#[derive(Clone)]
-pub struct Notice {
-    pub text: String,
-    pub bad: bool,
-}
-
-impl<T: Into<String>> From<T> for Notice {
-    fn from(text: T) -> Self {
-        Self { text: text.into(), bad: false }
-    }
 }
 
 /// What somebody has chosen and not used yet. It stays while the window is closed for a moment.
@@ -231,7 +155,10 @@ pub struct App {
     /// The last job that did not work, until somebody closes it.
     finished: RefCell<Option<jobs::Finished>>,
     unseen: RefCell<Option<jobs::Unseen>>,
-    notice: RefCell<Option<Notice>>,
+    /// What was said and is not gone yet.
+    notices: RefCell<Vec<Rc<Notice>>>,
+    /// What a page that is not converted yet wants to have in the bar.
+    docked: RefCell<Option<Bar>>,
     view: RefCell<Option<window::View>>,
     /// The size of the monitor that the window was on last.
     screen: Cell<Option<(i32, i32)>>,
@@ -248,8 +175,6 @@ pub struct App {
     quitting: Cell<bool>,
     /// The session ends, and nobody decided that a job has to stop.
     is_shut_down: Cell<bool>,
-    /// The page is brought in line as soon as the mouse is up.
-    waits: Cell<bool>,
 }
 
 /// What the words behind the name of the program ask for.
@@ -403,7 +328,10 @@ impl App {
             job: RefCell::default(),
             finished: RefCell::default(),
             unseen: RefCell::default(),
-            notice: RefCell::new(problem.map(|text| Notice { text, bad: true })),
+            notices: RefCell::new(
+                problem.map(|text| Rc::new(Notice { text, bad: true })).into_iter().collect(),
+            ),
+            docked: RefCell::default(),
             view: RefCell::default(),
             screen: Cell::default(),
             wanted: Cell::new(None),
@@ -416,7 +344,6 @@ impl App {
             reload_pending: Cell::new(false),
             quitting: Cell::new(false),
             is_shut_down: Cell::new(false),
-            waits: Cell::new(false),
         });
         if let Some(settings) = gtk::Settings::default() {
             // A fixed base, so that desktop themes cannot fight with the style sheet.
@@ -531,7 +458,7 @@ impl App {
             self.rebuild();
         } else {
             // Drawings take their colors when they are drawn.
-            self.refresh();
+            self.changed(What::LOOK);
         }
     }
 
@@ -571,16 +498,9 @@ impl App {
         }
     }
 
-    /// Says something in the line at the bottom. It stays until something new happens or somebody hides it.
-    fn tell(self: &Rc<Self>, text: impl Into<String>, bad: bool) {
-        self.notice.replace(Some(Notice { text: text.into(), bad }));
-        self.update_status();
-    }
-
-    /// Takes the last message away.
-    fn hush(&self) {
-        self.notice.replace(None);
-        self.update_status();
+    /// Something is different, and it is not worth to say what.
+    fn refresh(self: &Rc<Self>) {
+        self.changed(What::ALL);
     }
 }
 

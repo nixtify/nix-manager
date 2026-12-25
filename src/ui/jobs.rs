@@ -13,15 +13,17 @@ use anyhow::Result;
 use gtk::{gio, glib, prelude::*};
 
 use super::{
-    App, Notice, Page, activity,
+    App, activity,
     data::Data,
     look,
+    messages::Notice,
+    page::{Page, What},
     widgets::{background, copy_text},
     words,
 };
 use crate::{
     engine::{
-        check::Check,
+        check::{Check, now},
         explain::Problem,
         generations,
         history::{self, End, History, Record, Subject, Task},
@@ -80,6 +82,8 @@ pub struct Finished {
     pub problem: Problem,
     pub live: Live,
     pub from: Page,
+    /// When it ended.
+    pub time: i64,
     record: Ticket,
 }
 
@@ -95,7 +99,7 @@ impl App {
     }
 
     /// Runs something slow on another thread. It goes on without a window. A large job has a page of its own, a small
-    /// one only the line at the bottom. `then` puts the result in place and says in a few words what it is.
+    /// one only its place in the sidebar. `then` puts the result in place and says in a few words what it is.
     fn start<T: Send + 'static>(
         self: &Rc<Self>,
         subject: Subject,
@@ -109,7 +113,7 @@ impl App {
         }
         self.stop_looking_ahead();
         let (cancel, live) = (Cancel::default(), Live::new(steps));
-        self.notice.replace(None);
+        self.hush_all();
         let before = self.put_away();
         let from = match self.page.get() {
             // Another try goes back to where the first one came from.
@@ -137,8 +141,9 @@ impl App {
             let Some(app) = app.upgrade().filter(|app| app.is_working()) else {
                 return glib::ControlFlow::Break;
             };
-            app.update_status();
+            app.update_spot();
             activity::update(&app);
+            app.show_bar();
             glib::ControlFlow::Continue
         });
         let (sender, receiver) = async_channel::bounded(1);
@@ -215,6 +220,7 @@ impl App {
             job.end.replace(Some(text.into()));
         }
         activity::update(self);
+        self.show_bar();
         let start = Instant::now();
         while start.elapsed() < REST
             && look().animations
@@ -243,13 +249,14 @@ impl App {
                 problem,
                 live: job.live,
                 from: job.from,
+                time: now(),
                 record: record.clone(),
             }));
         }
         let stays = is_on_page && (waits || self.finished.borrow().is_some());
-        // The page says it better than one line.
-        if !stays && !notice.text.is_empty() {
-            self.notice.replace(Some(notice));
+        // A failure has a page of its own, and its place says so until somebody has seen it.
+        if !stays && self.finished.borrow().is_none() {
+            self.tell(notice.text, notice.bad);
         }
         glib::spawn_future_local(Rc::clone(self).let_go(job.hold, record, written, message));
         if self.quitting.get() {
@@ -301,7 +308,7 @@ impl App {
             job.cancel.cancel();
             job.live.now("Stopping");
         }
-        self.update_status();
+        self.update_spot();
     }
 
     // Looking back
@@ -332,9 +339,6 @@ impl App {
                 {
                     // Who asked for a page gets that page.
                     let is_free = app.page.get() == Page::ALL[0];
-                    if !is_free {
-                        app.tell(&record.text, true);
-                    }
                     app.show_again(record, live);
                     if is_free { app.go(Page::Activity) } else { app.refresh() }
                 }
@@ -350,6 +354,7 @@ impl App {
             problem: record.problem.unwrap_or_else(|| Problem::new("It did not work", "")),
             live,
             from: Page::Overview,
+            time: record.ended,
             record: record.number.into(),
         }));
     }
@@ -608,7 +613,7 @@ impl App {
         self.busy.problem.replace(None);
         self.preview.replace(None);
         if updates.is_empty() || self.is_working() {
-            self.refresh_if(&[Page::Overview, Page::Updates]);
+            self.changed_on(&[Page::Overview, Page::Updates], What::PREVIEW);
             return;
         }
         let inputs = self.data.borrow().inputs.clone();
@@ -633,7 +638,7 @@ impl App {
                     return;
                 }
                 app.show_preview(guess);
-                app.refresh_if(&[Page::Overview, Page::Updates]);
+                app.changed_on(&[Page::Overview, Page::Updates], What::PREVIEW);
                 if app.settings.borrow().updates.exact {
                     app.look_closer();
                 }
@@ -663,7 +668,7 @@ impl App {
         }
         let cancel = Cancel::default();
         self.busy.ahead.replace(Some(cancel.clone()));
-        self.refresh_if(&[Page::Updates]);
+        self.changed_on(&[Page::Updates], What::PREVIEW);
         let app = Rc::clone(self);
         let (wanted, stopped) = (updates.clone(), cancel.clone());
         let guess = self.preview.borrow().clone().unwrap_or_default();
@@ -687,7 +692,7 @@ impl App {
                         }
                     }
                 }
-                app.refresh_if(&[Page::Overview, Page::Updates]);
+                app.changed_on(&[Page::Overview, Page::Updates], What::PREVIEW);
             },
         );
     }
@@ -727,7 +732,7 @@ impl App {
                     }
                     Err(error) => app.tell(format!("Cannot look into the store: {error}"), true),
                 }
-                app.refresh_if(&[Page::Overview, Page::Generations, Page::Storage]);
+                app.changed_on(&[Page::Overview, Page::Generations, Page::Storage], What::DATA);
             },
         );
     }
@@ -736,12 +741,6 @@ impl App {
     fn weigh_again(self: &Rc<Self>) {
         self.slow.borrow_mut().store = None;
         self.weigh();
-    }
-
-    pub(super) fn refresh_if(self: &Rc<Self>, pages: &[Page]) {
-        if pages.contains(&self.page.get()) {
-            self.refresh();
-        }
     }
 
     // Changing

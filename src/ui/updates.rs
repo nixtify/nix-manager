@@ -5,12 +5,14 @@ use std::{collections::BTreeMap, rc::Rc};
 use gtk::{Align, glib, prelude::*};
 
 use super::{
-    App, Page,
+    App,
     activity::{figure, notice},
+    bar::{Action, Bar},
     diff,
+    page::{Page, What},
     rail::{self, Shape, rail},
     widgets::{
-        Section, badge, button, card, chips, choice, clear, column, describe, dock, empty, icon, icon_button,
+        Section, badge, button, card, chips, choice, clear, column, describe, empty, icon, icon_button,
         insert, label, line, paragraph, px, row, spinner, split, text_button, titled,
     },
     words,
@@ -118,50 +120,36 @@ fn actions(app: &Rc<App>) {
         Some(preview) => in_short(preview),
         None => String::new(),
     };
-    let words = match chosen.len() {
-        _ if is_waiting => dock("A new system is ready", "It is built and waits for you"),
-        0 => dock("Your configuration", "Builds what it says now, with the sources you have"),
-        count => dock(&format!("{count} of {}", words::count(news.len(), "source")), &detail),
+    let bar = match chosen.len() {
+        _ if is_waiting => Bar::new("A new system is ready", "It is built and waits for you"),
+        0 => Bar::new("Your configuration", "Builds what it says now, with the sources you have"),
+        count => Bar::new(format!("{count} of {}", words::count(news.len(), "source")), detail),
     };
-    let controls = line(10.0);
-    if chosen.is_empty() {
-        let building = Rc::clone(app);
-        let build = button("box", "Rebuild", &[], move || {
-            building.prepare(BTreeMap::new(), Values::new(), Vec::new())
-        });
-        build.set_sensitive(!app.is_working());
-        controls.append(&build);
+    let working = Rc::clone(app);
+    let build = if chosen.is_empty() {
+        Action::new("box", "Rebuild", move || {
+            working.prepare(BTreeMap::new(), Values::new(), Vec::new());
+        })
     } else {
         let text = match chosen.len() {
             1 => format!("Update {}", chosen.keys().next().map_or("", String::as_str)),
             count if count == news.len() => "Update all".into(),
             count => format!("Update {}", words::count(count, "source")),
         };
-        let updating = Rc::clone(app);
-        let classes: &[&str] = if is_waiting { &[] } else { &["primary"] };
-        let update = button("download", &text, classes, move || {
-            updating.prepare(updating.chosen_updates(), Values::new(), Vec::new());
-        });
-        update.set_sensitive(!app.is_working());
-        controls.append(&update);
-    }
-    if is_waiting {
+        Action::new("download", text, move || {
+            working.prepare(working.chosen_updates(), Values::new(), Vec::new());
+        })
+    };
+    let build = build.ready(!app.is_working());
+    app.dock(if is_waiting {
         let showing = Rc::clone(app);
-        controls.append(&text_button("Review", &["primary"], move || showing.go(Page::Activity)));
-    }
-    show_bar(app, &words, &controls);
-}
-
-/// Puts words and buttons into the bar below the page. Without enough room, the buttons go below the words.
-pub fn show_bar(app: &App, words: &gtk::Box, controls: &gtk::Box) {
-    if super::narrow() && controls.observe_children().n_items() > 1 {
-        app.dock(words);
-        controls.set_halign(Align::End);
-        app.dock(controls);
+        let review = Action::new("", "Review", move || showing.go(Page::Activity));
+        bar.action(build).action(review.best())
+    } else if chosen.is_empty() {
+        bar.action(build)
     } else {
-        words.append(controls);
-        app.dock(words);
-    }
+        bar.action(build.best())
+    });
 }
 
 /// "about 124 packages, 512 MB"
@@ -515,7 +503,7 @@ fn ask(app: &Rc<App>, input: &Input, newest: &str) {
                 Err(error) => Way::Gone(error.to_string()),
             };
             app.ways.borrow_mut().insert(key, way);
-            app.refresh_if(&[Page::Updates]);
+            app.changed_on(&[Page::Updates], What::DATA);
         },
     );
 }

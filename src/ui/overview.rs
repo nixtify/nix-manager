@@ -10,12 +10,13 @@ use std::{
 use gtk::{Align, glib, pango, prelude::*};
 
 use super::{
-    App, Page, activity, diff,
+    App, activity, diff,
     drawings::{Lamps, paint, rounded},
     logo::{Logo, Mode, decoded},
     look,
     mosaic::{Air, Mosaic, Plan, Rows},
     motion,
+    page::Page,
     pulse::Live,
     sheets,
     widgets::{background, card, clear, column, describe, icon, label, line, px, pxf, separator, titled},

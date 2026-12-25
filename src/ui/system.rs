@@ -9,9 +9,11 @@ use gtk::{Align, prelude::*};
 
 use super::{
     App,
+    bar::{Action, Bar},
+    page::What,
     widgets::{
-        Section, badge, button, chips, choice, clear, column, columns, dock, empty, insert, label, line,
-        paragraph, px, setting, text_button, toggle,
+        Section, badge, chips, choice, clear, column, columns, empty, insert, label, line, paragraph, px,
+        setting, toggle,
     },
     words,
 };
@@ -135,23 +137,22 @@ fn draft(app: &Rc<App>, catalog: &Catalog) {
         };
         (count(draft.len()), format!("{}{when}", names.join(", ")))
     };
-    let row = dock(&title, &text);
+    let mut bar = Bar::new(title, text);
     if !draft.is_empty() {
         let undoing = Rc::clone(app);
-        row.append(&text_button("Undo", &["ghost"], move || {
+        let undo = Action::new("", "Undo", move || {
             undoing.choices.borrow_mut().draft.clear();
             undoing.hush();
-            undoing.refresh();
-        }));
+            undoing.changed(What::CHOICE);
+        });
+        bar = bar.action(undo.quiet());
     }
     let building = Rc::clone(app);
-    let build = button("box", "Build", &["primary"], move || {
+    let build = Action::new("box", "Build", move || {
         let switches = building.choices.borrow().draft.clone();
         building.prepare(BTreeMap::new(), switches, Vec::new());
     });
-    build.set_sensitive(!app.is_working());
-    row.append(&build);
-    app.dock(&row);
+    app.dock(bar.action(build.best().ready(!app.is_working())));
 }
 
 /// Says that the running system does not have this value yet.

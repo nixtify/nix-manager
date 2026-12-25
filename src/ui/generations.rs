@@ -5,12 +5,15 @@ use std::{collections::BTreeSet, rc::Rc, time::Duration};
 use gtk::{Align, glib, prelude::*};
 
 use super::{
-    App, Page, diff, drawings,
+    App,
+    bar::{Action, Bar},
+    diff, drawings,
+    page::{Page, What},
     rail::{Line, Paint, Shape, rail},
     sheets,
     widgets::{
-        Section, badge, button, chips, clear, column, describe, dock, empty, icon, icon_button, insert,
-        label, line, paragraph, px, spinner, text_button,
+        Section, badge, button, chips, clear, column, describe, empty, icon, icon_button, insert, label,
+        line, paragraph, px, spinner,
     },
     words,
 };
@@ -83,45 +86,51 @@ fn removing(app: &Rc<App>, keep: u32, is_marked: bool, leaving: &BTreeSet<u32>) 
         },
         None => "Weighing them".into(),
     };
-    let words = dock(&title, &detail);
-    let controls = line(if super::narrow() { 6.0 } else { 10.0 });
-    if is_marked {
-        let clearing = Rc::clone(app);
-        controls.append(&text_button("Clear", &["ghost"], move || {
-            clearing.choices.borrow_mut().marked.clear();
-            later(&clearing);
-        }));
+    let clearing = Rc::clone(app);
+    let bar = Bar::new(title, detail);
+    let bar = if is_marked {
+        bar.action(
+            Action::new("", "Clear", move || {
+                clearing.choices.borrow_mut().marked.clear();
+                later(&clearing);
+            })
+            .quiet(),
+        )
     } else {
-        let stepper = line(2.0);
-        stepper.set_valign(Align::Center);
-        let keeping = label("Keep", &["dim"]);
-        keeping.set_ellipsize(gtk::pango::EllipsizeMode::None);
-        stepper.append(&keeping);
-        let fewer = Rc::clone(app);
-        let less = icon_button("minus", "Keep fewer", move || set_keep(&fewer, -1));
-        less.set_sensitive(keep > 1);
-        stepper.append(&less);
-        let number = label(&keep.to_string(), &["figure"]);
-        number.set_width_chars(2);
-        number.set_xalign(0.5);
-        number.set_tooltip_text(Some(&format!("The newest {keep} stay")));
-        stepper.append(&number);
-        let more = Rc::clone(app);
-        stepper.append(&icon_button("plus", "Keep more", move || set_keep(&more, 1)));
-        controls.append(&stepper);
-    }
+        bar.with(&stepper(app, keep))
+    };
     let numbers: Vec<u32> = leaving.iter().copied().collect();
     let asking = Rc::clone(app);
     let text = if is_marked { format!("Remove {count}") } else { "Remove older".into() };
-    let remove = button("delete", &text, if count > 0 { &["primary"] } else { &[] }, move || {
+    let remove = Action::new("delete", text, move || {
         let (deleting, numbers) = (Rc::clone(&asking), numbers.clone());
         let title = format!("Remove {}?", words::count(count, "generation"));
         let text = "There is no way back to what is removed. The running system and the next start stay.";
         sheets::confirm(&asking, &title, text, "Remove", move || deleting.delete(numbers.clone()));
-    });
-    remove.set_sensitive(count > 0 && !app.is_working());
-    controls.append(&remove);
-    super::updates::show_bar(app, &words, &controls);
+    })
+    .ready(count > 0 && !app.is_working());
+    app.dock(bar.action(if count > 0 { remove.best() } else { remove }));
+}
+
+/// How many of the newest ones stay.
+fn stepper(app: &Rc<App>, keep: u32) -> gtk::Box {
+    let stepper = line(2.0);
+    stepper.set_valign(Align::Center);
+    let keeping = label("Keep", &["dim"]);
+    keeping.set_ellipsize(gtk::pango::EllipsizeMode::None);
+    stepper.append(&keeping);
+    let fewer = Rc::clone(app);
+    let less = icon_button("minus", "Keep fewer", move || set_keep(&fewer, -1));
+    less.set_sensitive(keep > 1);
+    stepper.append(&less);
+    let number = label(&keep.to_string(), &["figure"]);
+    number.set_width_chars(2);
+    number.set_xalign(0.5);
+    number.set_tooltip_text(Some(&format!("The newest {keep} stay")));
+    stepper.append(&number);
+    let more = Rc::clone(app);
+    stepper.append(&icon_button("plus", "Keep more", move || set_keep(&more, 1)));
+    stepper
 }
 
 fn set_keep(app: &Rc<App>, step: i32) {
@@ -401,7 +410,7 @@ pub fn compare(app: &Rc<App>) {
                 };
                 app.differences.borrow_mut().insert(number, difference);
             }
-            app.refresh_if(&pages);
+            app.changed_on(&pages, What::DATA);
             if !pages.contains(&app.page.get()) || app.view.borrow().is_none() {
                 break;
             }
@@ -409,7 +418,7 @@ pub fn compare(app: &Rc<App>) {
         }
         app.busy.comparing.set(false);
         if pairs(&app) != asked {
-            app.refresh_if(&pages);
+            app.changed_on(&pages, What::DATA);
         }
     });
 }
