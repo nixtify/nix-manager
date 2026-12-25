@@ -110,6 +110,8 @@ button.sample:checked .caption {{ color: {primary}; opacity: 1; font-weight: 600
 .dim {{ color: {variant}; }}
 .caption {{ font-size: {caption}; color: {variant}; }}
 button .caption {{ color: inherit; opacity: 0.75; }}
+/* Heat stays red, also on what can be pressed. */
+button .caption.bad {{ color: {error}; opacity: 1; }}
 .section {{ font-size: {caption}; font-weight: 600; color: {variant}; }}
 .accent {{ color: {primary}; }}
 .good {{ color: {tertiary}; }}

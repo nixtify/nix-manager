@@ -23,7 +23,7 @@ impl Seek {
         let entry = gtk::Entry::builder().placeholder_text(words).hexpand(true).build();
         entry.update_property(&[gtk::accessible::Property::Label(words)]);
         entry.connect_changed(move |entry| changed(&entry.text()));
-        // A page that is written anew gives the keyboard back, and GTK then selects what is there. The next letter
+        // Whoever comes back to a page has the keyboard here again, and GTK then selects what is there. The next letter
         // would replace it.
         entry.connect_map(|entry| {
             let entry = entry.downgrade();
