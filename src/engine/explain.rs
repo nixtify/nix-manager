@@ -314,9 +314,30 @@ impl Failure {
         };
         messages.into_iter().find_map(|message| {
             let (trace, cause) = cause(message);
-            let (rule, problem) = rules::first(rules, cause, all, &self.facts(trace), &self.known)?;
+            // Nix does not repeat what Git had to say about it.
+            let git =
+                if cause.contains("Failed to fetch git repository") { self.git() } else { String::new() };
+            let whole = format!("{git}\n{cause}");
+            let (rule, mut problem) =
+                rules::first(rules, whole.trim(), all, &self.facts(trace), &self.known)?;
+            if !git.is_empty() {
+                problem.excerpt = self.known.text(&git);
+            }
             Some(self.finish(rule, problem, cause, None))
         })
+    }
+
+    /// What Git said, without what it says every time. It repeats the rest, because Nix tries it more than once.
+    fn git(&self) -> String {
+        const HINTS: [&str; 2] =
+            ["Please make sure you have the correct access rights", "and the repository exists."];
+        let mut lines: Vec<&str> = Vec::new();
+        for line in self.others.iter().map(|line| line.trim()) {
+            if !line.is_empty() && !HINTS.contains(&line) && !lines.contains(&line) {
+                lines.push(line);
+            }
+        }
+        lines[lines.len().saturating_sub(LINES)..].join("\n")
     }
 
     /// A warning is only the reason if nothing else is.

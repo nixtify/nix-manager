@@ -525,8 +525,11 @@ mod bar {
 
     impl ObjectImpl for Bar {}
 
+    /// A button, and the width that it wants.
+    type Sized = (gtk::Widget, i32);
+
     /// The words, and the buttons with the width that each of them wants.
-    fn parts(bar: &gtk::Widget) -> (Option<gtk::Widget>, Vec<(gtk::Widget, i32)>) {
+    fn parts(bar: &gtk::Widget) -> (Option<gtk::Widget>, Vec<Sized>) {
         let mut children = std::iter::successors(bar.first_child(), WidgetExt::next_sibling);
         let words = children.next();
         let wide = |child: gtk::Widget| {
@@ -536,14 +539,27 @@ mod bar {
         (words, children.filter(|child| child.should_layout()).map(wide).collect())
     }
 
-    fn sum(buttons: &[(gtk::Widget, i32)]) -> i32 {
+    fn sum(buttons: &[Sized]) -> i32 {
         buttons.iter().map(|(_, wide)| wide + super::px(10.0)).sum()
     }
 
     /// Whether the words still have enough room beside the buttons.
-    fn is_beside(words: &gtk::Widget, buttons: &[(gtk::Widget, i32)], width: i32) -> bool {
+    fn is_beside(words: &gtk::Widget, buttons: &[Sized], width: i32) -> bool {
         let wanted = words.measure(gtk::Orientation::Horizontal, -1).1.min(super::px(190.0));
         width < 0 || sum(buttons) + wanted <= width
+    }
+
+    /// Splits off the first buttons that have no room in a row of their own. They go beside the words.
+    fn split(buttons: &[Sized], width: i32) -> (&[Sized], &[Sized]) {
+        let fits = |at: &usize| sum(&buttons[*at..]) - super::px(10.0) <= width;
+        let at = (0..buttons.len()).find(fits).unwrap_or(buttons.len().saturating_sub(1));
+        buttons.split_at(at)
+    }
+
+    /// How tall the tallest of these is.
+    fn tall(buttons: &[Sized]) -> i32 {
+        let one = |(button, _): &Sized| button.measure(gtk::Orientation::Vertical, -1).1;
+        buttons.iter().map(one).max().unwrap_or(0)
     }
 
     impl LayoutManagerImpl for Bar {
@@ -557,11 +573,11 @@ mod bar {
             if way == gtk::Orientation::Horizontal {
                 return (least.max(super::px(120.0)), wanted + sum(&buttons), -1, -1);
             }
-            let tall = buttons.iter().map(|(button, _)| button.measure(way, -1).1).max().unwrap_or(0);
             let tall = if is_beside(&words, &buttons, size) || buttons.is_empty() {
-                wanted.max(tall)
+                wanted.max(tall(&buttons))
             } else {
-                wanted + super::px(10.0) + tall
+                let (above, below) = split(&buttons, size);
+                wanted.max(tall(above)) + super::px(10.0) + tall(below)
             };
             (tall, tall, -1, -1)
         }
@@ -572,20 +588,23 @@ mod bar {
                 widget.size_allocate(&gtk::Allocation::new(x, y, width, height), -1);
             };
             let gap = super::px(10.0);
-            if is_beside(&words, &buttons, width) {
-                let all = sum(&buttons);
+            let beside = |buttons: &[Sized], height: i32| {
+                let all = sum(buttons);
                 place(&words, 0, 0, width - all, height);
                 let mut x = width - all + gap;
-                for (button, wide) in &buttons {
+                for (button, wide) in buttons {
                     place(button, x, 0, *wide, height);
                     x += wide + gap;
                 }
-                return;
+            };
+            if is_beside(&words, &buttons, width) {
+                return beside(&buttons, height);
             }
-            let tall = words.measure(gtk::Orientation::Vertical, -1).1;
-            place(&words, 0, 0, width, tall);
+            let (above, buttons) = split(&buttons, width);
+            let tall = words.measure(gtk::Orientation::Vertical, -1).1.max(tall(above));
+            beside(above, tall);
             // All of them together fill the row, each with a share that fits to its words.
-            let (count, all) = (buttons.len() as i32, sum(&buttons) - gap);
+            let (count, all) = (buttons.len() as i32, sum(buttons) - gap);
             let (mut x, left) = (0, width - all);
             for (at, (button, wide)) in buttons.iter().enumerate() {
                 let least = button.measure(gtk::Orientation::Horizontal, -1).0;
@@ -604,7 +623,7 @@ gtk::glib::wrapper! {
 }
 
 /// The bar below a page: on the left what it is about, on the right what can be done. The best comes last. Without
-/// enough room, the buttons go below the words.
+/// enough room, the buttons go below the words, and those that do not fit there stay beside them.
 pub fn dock(title: &str, detail: &str) -> gtk::Box {
     let row = line(0.0);
     row.set_layout_manager(Some(gtk::glib::Object::new::<Bar>()));

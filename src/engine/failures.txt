@@ -592,6 +592,8 @@ reason: 127.0.0.1 did not let this computer in.
 advice: Look whether your SSH key is loaded, for example with “ssh-add -l”. Then try again.
 again: Helps
 source: thing
+| ssh -oBatchMode=yes: 1: ssh: not found
+| fatal: Could not read from remote repository.
 ssh -oBatchMode=yes: 1: ssh: not found
 fatal: Could not read from remote repository.
 Please make sure you have the correct access rights
@@ -944,6 +946,8 @@ reason: SSH connects only to servers that somebody has allowed once. thing comes
 advice: Run “ssh git.example.org” once and say yes, then try again.
 again: AfterChange
 source: thing
+| Host key verification failed.
+| fatal: Could not read from remote repository.
 Host key verification failed.
 fatal: Could not read from remote repository.
 @nix {"action":"msg","level":0,"msg":"error:\n       … while updating the flake input 'thing'\n\n       error: Failed to fetch git repository 'ssh://git@git.example.org/o/r'"}
@@ -984,4 +988,43 @@ advice: If this does not help you, copy the report and show it to somebody who k
 again: Helps
 | a very long line about something that nobody has seen before, a very long line about something that nobody has seen before, a very long line about something that nobody has seen before,
 @nix {"action":"msg","level":0,"msg":"error: a very long line about something that nobody has seen before, a very long line about something that nobody has seen before, a very long line about something that nobody has seen before, "}
+
+== more-git-no-answer
+title: git.example.org does not answer
+reason: The source thing comes from there.
+advice: Try again later, or leave thing out of this update.
+again: Helps
+source: thing
+| fatal: unable to access 'https://git.example.org/o/r/': Failed to connect to git.example.org port 443 after 0 ms: Couldn't connect to server
+fatal: unable to access 'https://git.example.org/o/r/': Failed to connect to git.example.org port 443 after 0 ms: Couldn't connect to server
+@nix {"action":"msg","level":0,"msg":"error:\n       … while updating the flake input 'thing'\n\n       error: Failed to fetch git repository 'https://git.example.org/o/r'"}
+
+== more-git-rate-limit
+title: git.example.org wants a break
+reason: There were too many questions in a short time.
+advice: Try again in an hour.
+again: Helps
+source: thing
+| fatal: unable to access 'https://git.example.org/o/r/': The requested URL returned error: 429
+fatal: unable to access 'https://git.example.org/o/r/': The requested URL returned error: 429
+@nix {"action":"msg","level":0,"msg":"error:\n       … while updating the flake input 'thing'\n\n       error: Failed to fetch git repository 'https://git.example.org/o/r'"}
+
+== more-ssh-refused
+title: No access to thing over SSH
+reason: git.example.org did not let this computer in.
+advice: Look whether your SSH key is loaded, for example with “ssh-add -l”. Then try again.
+again: Helps
+source: thing
+| git@git.example.org: Permission denied (publickey).
+| fatal: Could not read from remote repository.
+git@git.example.org: Permission denied (publickey).
+fatal: Could not read from remote repository.
+@nix {"action":"msg","level":0,"msg":"error:\n       … while updating the flake input 'thing'\n\n       error: Failed to fetch git repository 'ssh://git@git.example.org/o/r'"}
+
+== more-lix-no-daemon
+title: Nix does not answer
+reason: Its service “nix-daemon” does not run, and only that can build.
+advice: Restart the computer, then try again.
+again: Helps
+@nix {"action":"msg","level":0,"msg":"error: Could not connect to any lix socket (tried /nix/var/nix/daemon-socket/socket)"}
 

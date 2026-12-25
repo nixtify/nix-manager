@@ -148,7 +148,11 @@ fn new_lock(
     for (name, revision) in updates {
         let input = inputs.iter().find(|input| input.name == *name);
         let source = input.and_then(|input| input.origin.at(revision));
-        let source = source.with_context(|| format!("{name} cannot be updated"))?;
+        let source = source.ok_or_else(|| {
+            Problem::new(format!("{name} cannot be updated"), "Look at its address in flake.nix.")
+                .because("Either flake.lock does not know it, or its address names one version only.")
+                .after_change()
+        })?;
         command.args(["--override-input", name, &source]);
     }
     nixlog::follow(command, cancel, reader)?;

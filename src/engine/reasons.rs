@@ -92,9 +92,16 @@ pub const COMPUTER: &[Rule] = &[
         .advice("Restart the computer. If it stays like this, look after the disk before anything else.")
         .after_change()
         .shows_match(),
-    when(&["cannot connect to socket at '{path}'", "cannot connect to daemon at"], "Nix does not answer")
-        .because("Its service “nix-daemon” does not run, and only that can build.")
-        .advice("Restart the computer, then try again."),
+    when(
+        &[
+            "cannot connect to socket at '{path}'",
+            "cannot connect to daemon at",
+            "Could not connect to any lix socket",
+        ],
+        "Nix does not answer",
+    )
+    .because("Its service “nix-daemon” does not run, and only that can build.")
+    .advice("Restart the computer, then try again."),
     when(
         &["Nix daemon disconnected unexpectedly", "unexpected end-of-file", "unexpected EOF reading"],
         "Nix stopped in the middle",
