@@ -267,6 +267,7 @@ impl Pane {
         own.name.replace(Some(name));
         own.card.replace(Some(card));
         own.inside.replace(Some(inside));
+        pane.set_widget_name(&format!("pane {title}").to_lowercase());
         pane.set_accessible_role(gtk::AccessibleRole::Region);
         pane.update_property(&[gtk::accessible::Property::Label(title)]);
         pane.set_hexpand(true);

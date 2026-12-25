@@ -25,6 +25,7 @@ impl Sidebar {
     pub fn list(app: &Rc<App>, form: WindowMode) -> Self {
         let widget = column(6.0);
         widget.add_css_class("sidebar");
+        widget.set_widget_name("sidebar");
         let brand = line(8.0);
         let name = label(TITLE, &["brand", "wide"]);
         name.set_hexpand(true);
@@ -70,6 +71,7 @@ impl Sidebar {
     pub fn strip(app: &Rc<App>) -> Self {
         let widget = line(4.0);
         widget.add_css_class("strip");
+        widget.set_widget_name("sidebar");
         let mut buttons: Vec<(Page, gtk::ToggleButton)> = Vec::new();
         for page in Page::ALL {
             if page == Page::Activity {

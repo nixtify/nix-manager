@@ -26,6 +26,8 @@ mod overview;
 mod page;
 #[allow(dead_code, reason = "Updates is the first page that uses it")]
 mod pane;
+#[cfg(debug_assertions)]
+mod places;
 mod programs;
 mod pulse;
 mod rail;
