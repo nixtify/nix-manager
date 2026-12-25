@@ -13,7 +13,7 @@ use super::{
     place::{self, Place},
     prepare::Prepared,
     profiles,
-    storage::Usage,
+    usage::Usage,
 };
 use crate::config::Settings;
 

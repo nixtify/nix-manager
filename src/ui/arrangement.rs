@@ -70,6 +70,11 @@ impl Arrangement {
         self.whole.prepend(head);
     }
 
+    /// Shows the tab that `Choices::tabs` names, for pages that open one themselves.
+    pub fn follow(&self) {
+        self.tabs.settle();
+    }
+
     /// Takes other maps, and moves the panes to their new places. Which of them are tabs stays the same.
     pub fn rearrange(&self, plans: &'static [Plan]) {
         self.mosaic.rearrange(plans);
