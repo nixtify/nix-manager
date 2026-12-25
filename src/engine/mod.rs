@@ -112,6 +112,37 @@ mod real {
     }
 
     #[test]
+    #[ignore = "needs Nix and a configuration with a switch for virtualisation"]
+    fn a_system_that_waits() {
+        let place = place();
+        let virtualisation = |value| switches::Values::from([("virtualisation".to_string(), value)]);
+        let prepare = |switches| {
+            let mut order = prepare::Order { place: place.clone(), switches, ..Default::default() };
+            if let Some(waiting) = prepare::Prepared::recall() {
+                order.include(&waiting);
+            }
+            prepare::prepare(&order, &live::Live::new(&prepare::STEPS), &Cancel::default())
+        };
+        let read = || switches::read(&place).unwrap()["virtualisation"].clone();
+        let before = read();
+        let switches::Value::Switch(is_on) = before else { panic!("{before:?}") };
+        let changed = switches::Value::Switch(!is_on);
+        let waiting = prepare(virtualisation(changed.clone())).unwrap();
+        assert_eq!(read(), changed);
+
+        // A new one that does not work leaves it alone.
+        prepare(switches::Values::from([("nothing".into(), changed.clone())])).unwrap_err();
+        assert_eq!((prepare::Prepared::recall().as_ref(), read()), (Some(&waiting), changed.clone()));
+        assert!(waiting.is_current());
+
+        // One that works takes its place, with what it had changed.
+        let next = prepare(switches::Values::new()).unwrap();
+        assert_eq!((&next.switches, read()), (&virtualisation(changed.clone()), changed));
+        next.discard().unwrap();
+        assert_eq!((prepare::Prepared::recall(), read()), (None, before));
+    }
+
+    #[test]
     #[ignore = "needs Nix, a configuration and the network"]
     fn one_program() {
         let start = Instant::now();
