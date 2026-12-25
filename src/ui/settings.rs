@@ -114,23 +114,18 @@ impl Living for SettingsPage {
         Bar::default()
     }
 
+    /// Takes back what is typed and not saved.
+    fn back(&self) -> bool {
+        let is_typing = !take(&mut self.app.choices.borrow_mut().typed).is_empty();
+        self.rows.update();
+        is_typing
+    }
+
     fn shown(&self, is_shown: bool) {
         // The page says it better.
         if is_shown && let Some(warning) = warning(&self.app.mistakes.borrow()) {
             self.app.forget(|notice| notice.text == warning);
         }
-    }
-}
-
-impl App {
-    /// Takes back what is typed into the settings and not saved. Says whether there was something.
-    pub(super) fn stop_typing(self: &Rc<Self>) -> bool {
-        let is_typing =
-            self.page.get() == Page::Settings && !take(&mut self.choices.borrow_mut().typed).is_empty();
-        if is_typing {
-            self.changed_on(&[Page::Settings], What::CHOICE);
-        }
-        is_typing
     }
 }
 

@@ -286,12 +286,14 @@ mod tests {
         let disk = Some(Disk { size: 770_000_000_000, left: 385_000_000_000 });
         let mut usage = Usage { total: 71_200_000_000, time: now() - 300, ..Usage::default() };
         assert_eq!(title(&usage), "Nix uses 71.2 GB");
-        assert_eq!(note(&usage, disk, false), "Measured 5 minutes ago. 385.0 GB free on the disk");
-        assert_eq!(note(&usage, disk, true), "Measuring. 385.0 GB free on the disk");
+        assert_eq!(note(&usage, disk, false, None), "Measured 5 minutes ago. 385.0 GB free on the disk");
+        assert_eq!(note(&usage, disk, true, None), "Measuring. 385.0 GB free on the disk");
+        let trouble = Some("Nix says nothing".into());
+        assert_eq!(note(&usage, None, false, trouble), "Nix says nothing. Measured 5 minutes ago");
         usage.before = Some(Before { time: now(), total: 90_000_000_000 });
-        assert_eq!(note(&usage, None, true), "It was 90.0 GB before the clean up. Measuring");
+        assert_eq!(note(&usage, None, true, None), "It was 90.0 GB before the clean up. Measuring");
         assert_eq!(
-            (title(&Usage::default()), note(&Usage::default(), None, false)),
+            (title(&Usage::default()), note(&Usage::default(), None, false, Some("No".into()))),
             ("Storage".into(), "".into())
         );
     }
