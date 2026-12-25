@@ -122,24 +122,32 @@ fn hint(app: &App) -> Option<String> {
 pub struct Spot {
     pub widget: gtk::ToggleButton,
     symbol: Slot<&'static str>,
+    words: gtk::Box,
     word: gtk::Label,
     dots: gtk::Box,
-    /// Without room for words, the dots stand for a job that runs.
+    /// The dots where there is no room for words.
+    below: gtk::Box,
     is_small: Cell<bool>,
 }
 
 impl Spot {
     pub fn new(app: &Rc<App>) -> Self {
         let content = line(12.0);
-        let (symbol, word, dots) = (Slot::new(), label("", &["wide"]), dots());
+        let (symbol, word, dots) = (Slot::new(), label("", &[]), dots());
         symbol.place.set_valign(gtk::Align::Center);
         let words = line(0.0);
+        words.add_css_class("wide");
         words.append(&word);
         words.append(&dots);
         content.append(&symbol.place);
         content.append(&words);
+        let below = self::dots();
+        below.set_halign(gtk::Align::Center);
+        below.set_valign(gtk::Align::End);
+        let whole = gtk::Overlay::builder().child(&content).build();
+        whole.add_overlay(&below);
         let widget =
-            gtk::ToggleButton::builder().child(&content).css_classes(["nav", "spot"]).name("job").build();
+            gtk::ToggleButton::builder().child(&whole).css_classes(["nav", "spot"]).name("job").build();
         widget.set_has_tooltip(true);
         let asking = Rc::clone(app);
         widget.connect_query_tooltip(move |_, _, _, _, tooltip| {
@@ -149,12 +157,12 @@ impl Spot {
         });
         let going = Rc::clone(app);
         widget.connect_clicked(move |_| going.go(Page::Activity));
-        Self { widget, symbol, word, dots, is_small: Cell::new(false) }
+        Self { widget, symbol, words, word, dots, below, is_small: Cell::new(false) }
     }
 
     pub fn set_small(&self, is_small: bool) {
         self.is_small.set(is_small);
-        self.word.set_visible(!is_small);
+        self.words.set_visible(!is_small);
     }
 
     /// Brings it in line. This runs many times in a second while something is going on.
@@ -169,7 +177,8 @@ impl Spot {
         self.widget.set_focusable(has_something);
         let runs = kind == "running";
         self.dots.set_visible(runs);
-        self.symbol.place.set_visible(has_something && !(runs && self.is_small.get()));
+        self.below.set_visible(runs && self.is_small.get());
+        self.symbol.place.set_visible(has_something);
         self.symbol.show(symbol, |place, symbol| {
             if !symbol.is_empty() {
                 place.append(&icon(symbol));
