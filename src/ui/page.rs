@@ -147,6 +147,11 @@ pub trait Living {
 
     /// Somebody looks at the page now, or not any more. For what moves or measures on its own.
     fn shown(&self, _is_shown: bool) {}
+
+    /// Esc takes back one thing that somebody has opened or chosen. Says whether there was one.
+    fn back(&self) -> bool {
+        false
+    }
 }
 
 struct Built {
@@ -257,6 +262,11 @@ impl App {
             view.sidebar.choose(page);
         }
         pages.stack.set_visible_child_name(page.name());
+    }
+
+    /// Lets the page take back one thing before Esc closes the window.
+    pub(super) fn step_back(&self) -> bool {
+        self.pages().and_then(|pages| pages.find(self.page.get())).is_some_and(|living| living.back())
     }
 
     /// Tells all pages what is different. Those that are away hear of it when somebody comes back to them.

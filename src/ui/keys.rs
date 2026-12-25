@@ -15,7 +15,7 @@ impl App {
             let number = key.to_unicode().and_then(|key| key.to_digit(10)).map(|number| number as usize);
             match key {
                 gdk::Key::Escape => {
-                    if !app.close_sheet() && !app.stop_seeking() {
+                    if !app.close_sheet() && !app.step_back() && !app.stop_seeking() {
                         app.close();
                     }
                 }

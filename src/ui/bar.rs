@@ -37,6 +37,7 @@ enum Kind {
     Plain,
     Quiet,
     Best,
+    Danger,
 }
 
 impl Bar {
@@ -95,6 +96,11 @@ impl Action {
         Self { kind: Kind::Quiet, ..self }
     }
 
+    /// Something that cannot be undone, after somebody was asked.
+    pub fn danger(self) -> Self {
+        Self { kind: Kind::Danger, ..self }
+    }
+
     /// Whether it can be used right now.
     pub fn ready(self, is_ready: bool) -> Self {
         Self { is_ready, ..self }
@@ -151,6 +157,7 @@ impl Button {
         self.widget.set_tooltip_text((!action.hint.is_empty()).then_some(&action.hint));
         set_class(&self.widget, "primary", action.kind == Kind::Best);
         set_class(&self.widget, "ghost", action.kind == Kind::Quiet);
+        set_class(&self.widget, "danger", action.kind == Kind::Danger);
         self.widget.set_sensitive(action.is_ready);
         self.widget.set_visible(true);
     }
@@ -240,6 +247,13 @@ impl Dock {
         }
         drop(buttons);
         self.fit();
+    }
+
+    /// Gives the keyboard to the last button, which is the one that nobody regrets.
+    pub fn take_keyboard(&self) {
+        if let Some(button) = self.buttons.borrow().first() {
+            button.widget.grab_focus();
+        }
     }
 
     /// Buttons lose their symbols and some of their words before the text on the left has too little room. This has to
