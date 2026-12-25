@@ -1,11 +1,19 @@
 //! Who may talk to the server of a repository, and signing in to GitHub. A token is never seen here: `gh` gets it, keeps
 //! it and gives it to Git.
 
-use std::{ffi::OsString, path::Path, process::Command, time::Duration};
+#[cfg(test)]
+use std::path::Path;
+use std::{ffi::OsString, process::Command, time::Duration};
 
 use anyhow::{Result, bail};
 
-use super::{dots::Repo, explain::Problem, live::Live, recorder::Log, redact, run};
+use super::{
+    dots::Repo,
+    explain::{ASK_FOR_HELP, Problem},
+    live::Live,
+    recorder::Log,
+    redact, run,
+};
 use crate::util::Cancel;
 
 const GITHUB: &str = "github.com";
@@ -134,6 +142,11 @@ impl Server {
         self.way == Way::Https && self.host == GITHUB
     }
 
+    /// Whether signing in, perhaps with another account, can help after such an answer.
+    pub fn lets_in_after(&self, answer: &Answer) -> bool {
+        self.is_for_gh() && matches!(answer, Answer::SignedOut | Answer::NotShown | Answer::ReadOnly)
+    }
+
     /// Asks whether the repository may be read. That takes as long as the network needs.
     pub fn ask(repo: &Repo) -> Answer {
         let command = repo.command(&["ls-remote", "--quiet", "origin", "HEAD"]);
@@ -152,45 +165,59 @@ impl Server {
             Answer::Welcome => Problem::new("The server answers", ""),
             Answer::Offline => Problem::new(
                 format!("There is no connection to {host}"),
-                "What you change here waits until you are online.",
-            ),
+                "Try again when you are online. What you change here waits.",
+            )
+            .because("Either the internet cannot be reached, or this server has trouble."),
             Answer::SignedOut if self.is_for_gh() => Problem::new(
                 "You are not signed in to GitHub",
                 "Sign in once. Pull and private sources use the same login.",
-            ),
+            )
+            .because("Only people whom GitHub knows can read and change this repository.")
+            .after_change(),
             Answer::SignedOut if self.way == Way::Ssh => Problem::new(
                 format!("{host} does not know the key of this computer"),
                 format!(
-                    "The repository is reached with an SSH key. If it has a password, “ssh-add” unlocks it. If there is \
-                     none, make one with “ssh-keygen” and add the file that ends with “.pub” to your account on {host}."
+                    "If the key has a password, unlock it with “ssh-add”. If there is none, make one with “ssh-keygen” \
+                     and add the file that ends with “.pub” to your account on {host}."
                 ),
-            ),
+            )
+            .because("The repository is reached with an SSH key, and none was accepted.")
+            .after_change(),
             Answer::SignedOut => Problem::new(
                 format!("{host} wants a login"),
-                format!(
-                    "Set up a “credential.helper” for Git that knows the login for {host}. Nix Manager can only sign in to GitHub."
-                ),
-            ),
+                format!("Set up a “credential.helper” for Git that knows the login for {host}."),
+            )
+            .because("Git has none, and Nix Manager can only sign in to GitHub.")
+            .after_change(),
             Answer::NotShown if is_folder => Problem::new(
                 format!("There is no repository in {name}"),
-                "Is it on a drive that is not connected?",
-            ),
+                "If it is on a drive or on another computer, connect that and try again.",
+            )
+            .because("That is where the other computers send their changes to."),
             Answer::NotShown => Problem::new(
                 format!("{host} does not show “{name}”"),
-                "Either it does not exist any more, or this login may not see it. Sign in with the account that may.",
-            ),
+                "Sign in with the account that may see it.",
+            )
+            .because("Either it does not exist any more, or this login may not see it.")
+            .after_change(),
             Answer::ReadOnly => Problem::new(
                 format!("You may read “{name}”, but not change it"),
-                "Whoever owns it can allow that. If you have a second account, sign in with that one.",
-            ),
+                "Ask whoever owns it, or sign in with the account that may.",
+            )
+            .because("The server knows this login, but does not take anything from it.")
+            .after_change(),
             Answer::Stranger => Problem::new(
                 format!("This computer does not know {host} yet"),
                 format!(
                     "Run “ssh {host}” in a terminal once and compare what it shows with what {host} says about its keys."
                 ),
-            ),
+            )
+            .because("SSH connects only to servers that somebody has allowed once.")
+            .after_change(),
             Answer::Other(said) => {
-                Problem { excerpt: said.clone(), ..Problem::new("The server did not want that", "") }
+                let known = Problem::known(said, None);
+                let other = || Problem::new("The server did not want that", ASK_FOR_HELP);
+                known.unwrap_or_else(|| other().because("Its answer stands below.")).showing(said.clone())
             }
         }
     }
@@ -214,7 +241,8 @@ impl Default for GitHub {
 }
 
 impl GitHub {
-    pub fn at(program: &Path) -> Self {
+    #[cfg(test)]
+    fn at(program: &Path) -> Self {
         Self(program.into())
     }
 
@@ -250,8 +278,10 @@ impl GitHub {
         if !self.is_installed() {
             return Err(Problem::new(
                 "The command “gh” is missing",
-                "It is the program of GitHub for signing in. Add “gh” to your programs, build the system, and try again.",
+                "Add “gh” to your programs, build the system, and try again.",
             )
+            .because("It is the program of GitHub for signing in.")
+            .after_change()
             .into());
         }
         let command =
@@ -305,10 +335,12 @@ impl GitHub {
             Answer::Welcome => Ok(account),
             Answer::SignedOut => Err(Problem::new(
                 "You are signed in, but Git does not know about it",
-                "Git has to ask “gh” for the login. In a configuration for NixOS, that is the option \
+                "Tell Git to ask. In a configuration for NixOS, that is the option \
                  “programs.git.config.credential.\"https://github.com\".helper” with the value \
                  “!gh auth git-credential”.",
             )
+            .because("The login is kept by “gh”, and nobody has told Git to ask there.")
+            .after_change()
             .into()),
             answer => Err(server.advice(&answer).into()),
         }
@@ -319,21 +351,19 @@ impl GitHub {
 fn refusal(said: &str) -> Problem {
     let has = |words: &[&str]| words.iter().any(|word| said.contains(word));
     if has(&["expired"]) {
-        return Problem::new(
-            "The code is not good any more",
-            "It lasts for a quarter of an hour. Try again to get a new one.",
-        );
+        return Problem::new("The code is not good any more", "Try again to get a new one.")
+            .because("It lasts for a quarter of an hour.");
     }
     if has(&["access_denied", "access denied", "user canceled"]) {
-        return Problem::new(
-            "GitHub was told no",
-            "Somebody has refused this on the page of GitHub. Nothing was changed.",
-        );
+        return Problem::new("GitHub was told no", "Try again and allow it there.")
+            .because("Somebody has refused this on the page of GitHub.");
     }
     if has(&["error connecting to", "dial tcp", "no such host", "i/o timeout"]) {
         return Server { way: Way::Https, host: GITHUB.into(), name: String::new() }.advice(&Answer::Offline);
     }
-    Problem { excerpt: said.trim().into(), ..Problem::new("GitHub did not sign you in", "") }
+    Problem::new("GitHub did not sign you in", ASK_FOR_HELP)
+        .because("What it said stands below.")
+        .showing(said.trim())
 }
 
 #[cfg(test)]
@@ -406,7 +436,8 @@ mod tests {
                 ["https://github.com/a/b", "https://example.org/a/b", "git@example.org:a/b", "/srv/a"]
             {
                 let advice = Server::read(address).unwrap().advice(&answer);
-                assert!(!advice.title.is_empty() && !format!("{advice:?}").contains("abc"), "{advice:?}");
+                assert!(!format!("{advice:?}").contains("abc"), "{advice:?}");
+                assert!([&advice.title, &advice.reason, &advice.advice].iter().all(|text| !text.is_empty()));
             }
         }
     }
@@ -441,7 +472,7 @@ mod tests {
         assert_eq!(github.account(), None);
         let live = Live::new(&STEPS);
         let history = History::at(folder.0.join("history"));
-        let recorder = Recorder::start(history.clone(), Subject::new("Signing in", Task::Unknown), &live);
+        let recorder = Recorder::start(history.clone(), 30, Subject::new("Signing in", Task::SignIn), &live);
         let mut shown = None;
         let account = github
             .sign_in(&live, &Cancel::default(), |invitation| {

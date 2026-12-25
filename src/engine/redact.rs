@@ -180,7 +180,12 @@ impl Person {
     }
 }
 
-/// Takes out everything that says who somebody is, for a text that goes to other people.
+/// A text for other people, without secrets. If it says who the person is that asks, that goes too.
+pub fn for_others(text: &str, person: Option<&Person>) -> String {
+    person.map_or_else(|| secrets(text), |person| private(text, person))
+}
+
+/// Takes out everything that says who somebody is.
 pub fn private(text: &str, person: &Person) -> String {
     let mut text = secrets(text);
     if person.home.len() > 1 {

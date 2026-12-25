@@ -74,7 +74,7 @@ impl App {
         }
     }
 
-    fn forget(&self, is_old: impl Fn(&Notice) -> bool) {
+    pub(super) fn forget(&self, is_old: impl Fn(&Notice) -> bool) {
         self.notices.borrow_mut().retain(|notice| !is_old(notice));
         if let Some(view) = &*self.view.borrow() {
             let mut next = view.messages.place.first_child();

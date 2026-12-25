@@ -25,6 +25,16 @@ pub const ROW: f32 = 26.0;
 pub const INSIDE: (f32, f32) = (16.0, 12.0);
 /// A pane that scrolls keeps at least this much for it.
 pub const LEAST: f32 = 96.0;
+/// How strong the colors are behind lines that came and lines that went.
+pub const TINTS: (f32, f32) = (0.1, 0.14);
+/// The sign in front of a line of a file.
+pub const SIGN: f32 = 16.0;
+/// Above and below each of its lines, and above the next file.
+pub const AIR: (f32, f32) = (3.0, 16.0);
+/// How far the text of a row is inside of it.
+pub const INSET: f32 = 8.0;
+/// Height of questions about many files at most. Half a row says that there are more.
+pub const QUESTIONS: f32 = 176.0;
 /// Where more is hidden, this much fades out.
 pub const SOFT: f32 = 22.0;
 
@@ -34,6 +44,8 @@ pub fn sheet(theme: &Theme, scale: f32) -> String {
     let radius = |value: f32| format!("{}px", (value * scale * theme.corners).round());
     // Fully round shapes turn square together with everything else.
     let pill = |size: f32| format!("{}px", (size * scale * theme.corners.min(1.0)).round());
+    // With the borders of its buttons, so that the bar is as tall without any.
+    let dock = format!("{}px", (42.0 * scale).round() + 2.0);
     let card_border = if theme.borders { p.outline.to_string() } else { "transparent".into() };
     let speed = if theme.animations { "120ms ease-out" } else { "0ms" };
     let turn = if theme.animations { "900ms" } else { "0ms" };
@@ -59,12 +71,13 @@ window.tool.plain {{ background: {surface}; }}
 .sidebar {{ background: {low}; border-right: 1px solid {outline}; padding: {space_m}; }}
 .overlay .sidebar {{ border-radius: {r_panel_inner} 0 0 {r_panel_inner}; }}
 .page {{ padding: {space_l}; }}
-.dock {{ background: {low}; border-top: 1px solid {outline}; padding: {space_m} {space_l}; min-height: {control_l}; }}
+.dock {{ background: {low}; border-top: 1px solid {outline}; padding: {space_m} {space_l}; min-height: {dock}; }}
 .dock button {{ min-height: {control_l}; padding: 0 {space_l}; }}
 .dock button.primary {{ min-width: {best}; }}
 .dock button.tight {{ padding: 0 {space_m}; }}
 .dock button.primary.tight {{ min-width: 0; padding: 0 {card}; }}
 .dock button.icon {{ min-width: {control}; min-height: {control}; padding: 0; }}
+.dock button.bare {{ min-width: {control_l}; padding: 0; }}
 progressbar.edge > trough, progressbar.edge > trough > progress {{ min-height: {thin}; border-radius: 0; }}
 .message {{
   background: {highest}; border: 1px solid {outline}; border-radius: {r_lg}; padding: {space_s} {card};
@@ -74,18 +87,19 @@ progressbar.edge > trough, progressbar.edge > trough > progress {{ min-height: {
 .message.wrong > widget {{ color: {error}; }}
 
 
-button.sample, .card button.sample {{ background: {surface}; border: 2px solid transparent; border-radius: {r_lg}; padding: {space_m} {space_s} {space_s}; }}
-button.sample:hover, .card button.sample:hover {{ background: {surface}; color: {on_surface}; border-color: {outline}; }}
-button.sample:checked, .card button.sample:checked {{ background: {surface}; color: {on_surface}; border-color: {primary}; }}
+button.sample {{ background: {surface}; border: 2px solid transparent; border-radius: {r_lg}; padding: {space_m} {space_xs} {space_s}; }}
+button.sample:hover {{ background: {surface}; color: {on_surface}; border-color: {outline}; }}
+button.sample:checked {{ background: {surface}; color: {on_surface}; border-color: {primary}; }}
 button.sample:checked .caption {{ color: {primary}; opacity: 1; font-weight: 600; }}
-.setting .caption.accent {{ color: {primary}; }}
+.rows {{ padding: {space_xs} 0 {space_m}; }}
+.rows > separator {{ margin: {space_s} 0; }}
 
 /* The side panel. */
 .slim .panel {{ box-shadow: 0 {space_xs} {space_l} rgba(0, 0, 0, 0.4); }}
 .slim .scrim {{ border-radius: {r_panel}; }}
 .slim .page {{ padding: {card}; }}
 .slim .dock {{ padding: {space_m} {card}; }}
-.slim .dock button {{ padding: 0 {space_m}; }}
+.slim .dock button:not(.bare) {{ padding: 0 {space_m}; }}
 .slim .dock button.primary {{ min-width: 0; padding: 0 {card}; }}
 .strip {{ background: {low}; border-bottom: 1px solid {outline}; padding: {space_s}; }}
 .strip button.nav {{ padding: 0 {space_s}; }}
@@ -117,6 +131,9 @@ shelf {{ outline: none; }}
 shelf > * {{ outline: 2px solid transparent; outline-offset: -2px; border-radius: {r_md}; }}
 shelf:focus-visible > .chosen {{ outline-color: {secondary}; }}
 shelf.choosing > :hover {{ background: {low}; }}
+shelf.choosing > .part:hover {{ background: transparent; }}
+shelf > .part {{ font-size: {caption}; color: {variant}; }}
+shelf > .part > label {{ margin-bottom: {space_xs}; }}
 /* The edge is a shadow, so that it takes no room from the text. */
 shelf.choosing > .chosen {{ background: {container}; box-shadow: inset {edge} 0 0 0 {on_surface}; }}
 .tabs button {{ background: transparent; border-color: transparent; color: {variant}; min-height: {row}; }}
@@ -331,6 +348,20 @@ button.shortcut {{ background: {container}; border-color: transparent; }}
 .keys {{ font-family: monospace; font-size: {caption}; opacity: 0.6; }}
 .head.wrong > .section {{ color: {error}; }}
 .card.wrong {{ color: {error}; border-color: {error}; background: {error_tint}; }}
+/* Dots */
+.folder {{ padding: 0 {space_s}; min-height: {control}; }}
+.folder.faint {{ color: {variant}; }}
+.offer {{ padding: 0 {space_s} {space_m}; margin-bottom: {space_s}; border-bottom: 1px solid {outline}; }}
+.questions {{ padding: 0 0 {space_m}; margin-bottom: {space_s}; border-bottom: 1px solid {outline}; }}
+.questions > viewport > box {{ padding: 0 {space_s}; }}
+.questions button:not(:checked):not(:hover) {{ background: transparent; color: {variant}; }}
+/* Only the bar has a bright button. */
+.questions button:checked {{ background: {highest}; border-color: {outline}; color: {on_surface}; }}
+.paper {{ background: transparent; }}
+/* Nobody sees these two. But letters are only drawn again where they were, and a part of their soft edge would stay. When
+the background is another one, everything is drawn. */
+.paper text {{ background: {veil}; }}
+.paper.other text {{ background: {other_veil}; }}
 verses {{ color: {on_surface}; }}
 
 /* Performance */
@@ -393,8 +424,10 @@ scrolledwindow undershoot, scrolledwindow overshoot {{ background: none; }}
         hover = p.hover,
         on_hover = p.on_hover,
         frame = p.outline.mix(p.on_surface_variant, 0.25),
-        error_tint = p.error.alpha(0.14),
-        good_tint = p.tertiary.alpha(0.1),
+        error_tint = p.error.alpha(TINTS.1),
+        good_tint = p.tertiary.alpha(TINTS.0),
+        veil = p.surface.alpha(0.02),
+        other_veil = p.surface.alpha(0.03),
         body = px(BODY),
         mini = px(11.0),
         caption = px(CAPTION),

@@ -224,9 +224,8 @@ pub fn style(style: Style) -> gtk::DrawingArea {
 }
 
 /// A small screen that shows where the window is in one of its forms.
-pub fn form(form: WindowMode, side: Side) -> gtk::DrawingArea {
-    let area =
-        gtk::DrawingArea::builder().content_height(px(if super::narrow() { 66.0 } else { 84.0 })).build();
+pub fn form(form: WindowMode, side: Rc<Cell<Side>>) -> gtk::DrawingArea {
+    let area = gtk::DrawingArea::new();
     area.set_draw_func(move |_, context, width, height| {
         let look = look();
         let palette = &look.palette;
@@ -253,7 +252,7 @@ pub fn form(form: WindowMode, side: Side) -> gtk::DrawingArea {
                 (vec![(0.06, 0.1, 0.42, 0.8), (0.52, 0.1, 0.42, 0.8)], (0.2, 0.18, 0.6, 0.64))
             }
             WindowMode::Panel => {
-                let x = if side == Side::Left { 0.04 } else { 0.7 };
+                let x = if side.get() == Side::Left { 0.04 } else { 0.7 };
                 (vec![(0.06, 0.1, 0.42, 0.8), (0.52, 0.1, 0.42, 0.8)], (x, 0.06, 0.26, 0.88))
             }
         };

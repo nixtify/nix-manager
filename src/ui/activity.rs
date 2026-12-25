@@ -80,7 +80,7 @@ impl Activity {
         self.set_stage(&job.live);
         let Some(stage) = &*self.stage.borrow() else { return };
         let state = job.live.lock();
-        stage.show(&state, app.settings.borrow().ui.jobs);
+        stage.show(&state, app.settings.borrow().jobs.detail);
         self.bar.replace(progress(app, job, &state));
         drop(state);
         if let Some(end) = &*job.end.borrow()
@@ -116,7 +116,7 @@ impl Activity {
             if !is_same {
                 self.set_stage(&landing.live);
                 self.on_stage(|stage| {
-                    stage.show(&landing.live.lock(), app.settings.borrow().ui.jobs);
+                    stage.show(&landing.live.lock(), app.settings.borrow().jobs.detail);
                     landing::show(stage, landing);
                 });
             }
@@ -128,7 +128,7 @@ impl Activity {
                 let live = live.filter(leads_to_a_system).unwrap_or_else(|| Live::new(&[]));
                 self.set_stage(&live);
                 self.on_stage(|stage| {
-                    stage.show(&live.lock(), app.settings.borrow().ui.jobs);
+                    stage.show(&live.lock(), app.settings.borrow().jobs.detail);
                     review::show(stage, prepared, is_current);
                 });
             }

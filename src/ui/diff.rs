@@ -7,7 +7,7 @@ use gtk::{Align, glib, pango, prelude::*};
 use super::{
     App,
     seek::Seek,
-    widgets::{button, card, clear, column, label, line, paragraph, px, set_class, set_text, sides, titled},
+    widgets::{button, clear, column, label, line, paragraph, px, set_class, set_text, sides},
     words,
 };
 use crate::engine::store::{Change, Changes, Kind};
@@ -22,6 +22,9 @@ const LONG: usize = 20;
 const VERSION: usize = 14;
 /// Ordinary versions like "26.11.0" are always whole.
 const LEAST: usize = 8;
+
+/// The kinds that people count.
+pub const KINDS: [Kind; 3] = [Kind::Added, Kind::Removed, Kind::Updated];
 
 /// How a kind of change is shown.
 pub struct Sign {
@@ -41,12 +44,11 @@ pub fn sign(kind: Kind) -> Sign {
 }
 
 /// "+2 −4 ~31", for places with little room. In a table, several of them below each other line up.
-pub fn counts(changes: &Changes, is_table: bool) -> gtk::Box {
+pub fn counts(counts: [usize; 3], is_table: bool) -> gtk::Box {
     let row = line(8.0);
     row.set_valign(Align::Center);
-    for kind in [Kind::Added, Kind::Removed, Kind::Updated] {
+    for (kind, count) in KINDS.into_iter().zip(counts) {
         let sign = sign(kind);
-        let count = changes.count(kind);
         let classes = ["mono", if count > 0 { sign.class } else { "quiet" }];
         let number = label(&format!("{}{count}", sign.letter), &classes);
         if is_table {
@@ -129,7 +131,7 @@ impl List {
         tabs.add_css_class("filters");
         let filter = self.choice().filter.filter(|kind| changes.count(*kind) > 0);
         let mut first: Option<gtk::ToggleButton> = None;
-        for kind in [None, Some(Kind::Added), Some(Kind::Removed), Some(Kind::Updated)] {
+        for kind in std::iter::once(None).chain(KINDS.map(Some)) {
             let Sign { letter, word, class } =
                 kind.map_or(Sign { letter: "", word: "All", class: "all" }, sign);
             let count = kind.map_or(self.all.len(), |kind| changes.count(kind));
@@ -164,33 +166,46 @@ impl List {
     }
 }
 
-/// The whole list, with buttons that show only one kind of change.
-pub fn section(app: &Rc<App>, content: &gtk::Box, title: &str, changes: &Changes, columns: usize) {
+/// The whole list, with buttons that show only one kind of change, for a place that is inside of a frame already.
+pub fn part(app: &Rc<App>, content: &gtk::Box, title: &str, changes: &Changes, columns: usize) {
+    let (head, body) = (line(8.0), column(4.0));
+    head.set_margin_bottom(super::widgets::px(4.0));
+    let filters = fill(app, &body, title, changes, columns);
+    if body.first_child().is_none() {
+        return;
+    }
+    let name = label(title, &["section"]);
+    name.set_hexpand(true);
+    head.append(&name);
+    if let Some(filters) = filters {
+        head.append(&filters);
+    }
+    content.append(&head);
+    content.append(&body);
+}
+
+/// Writes the list and what else is different. The buttons go beside the title, unless there is no room for them.
+fn fill(app: &Rc<App>, body: &gtk::Box, title: &str, changes: &Changes, columns: usize) -> Option<gtk::Box> {
     let all: Vec<Change> =
         changes.list.iter().filter(|change| change.kind != Kind::Rebuilt).cloned().collect();
     if all.is_empty() && changes.settings == 0 {
-        return;
+        return None;
     }
-    let card = card(4.0);
     let place = column(4.0);
     let list =
         Rc::new(List { app: Rc::clone(app), title: title.into(), all, columns, place: place.downgrade() });
-    if list.all.is_empty() {
-        content.append(&titled(title, None, &card));
-    } else {
+    let mut aside = None;
+    if !list.all.is_empty() {
         let filters = list.filters(changes);
-        // There is no room for them beside the title.
-        let aside = if super::narrow() {
-            card.append(&filters);
-            None
+        if super::narrow() {
+            body.append(&filters);
         } else {
-            Some(filters.upcast_ref())
-        };
-        if list.all.len() > LONG {
-            card.append(&list.seek());
+            aside = Some(filters);
         }
-        card.append(&place);
-        content.append(&titled(title, aside, &card));
+        if list.all.len() > LONG {
+            body.append(&list.seek());
+        }
+        body.append(&place);
         list.show();
     }
     let mut rest = Vec::new();
@@ -212,8 +227,9 @@ pub fn section(app: &Rc<App>, content: &gtk::Box, title: &str, changes: &Changes
             words.set_margin_top(super::widgets::px(6.0));
         }
         words.set_margin_start(super::widgets::px(8.0));
-        card.append(&words);
+        body.append(&words);
     }
+    aside
 }
 
 /// How the rows of one list look, so that they line up.

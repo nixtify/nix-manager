@@ -25,7 +25,7 @@ pub fn show(app: &App, stage: &Stage, finished: &Finished) {
         if let Some(step) = state.steps.get_mut(at) {
             step.state = StepState::Failed;
         }
-        stage.show(&state, app.settings.borrow().ui.jobs);
+        stage.show(&state, app.settings.borrow().jobs.detail);
         // Now only the reason counts, and what a build said has long lines.
         stage.without_side();
         at
@@ -55,8 +55,7 @@ pub fn answers(app: &Rc<App>, finished: &Finished) -> Bar {
     let bar = Bar::new(title, words::moment(*time))
         .action(Action::new("", "Close", move || closing.dismiss(page)).quiet());
     let copying = Rc::clone(app);
-    let copy = Action::new("copy", "Copy", move || copying.copy_report())
-        .hint("Everything about this job. Names, addresses and passwords are left out");
+    let copy = Action::new("copy", "Copy", move || copying.copy_report()).hint(app.about_report());
     if *task == Task::Unknown {
         return bar.action(copy.best());
     }

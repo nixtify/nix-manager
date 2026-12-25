@@ -18,7 +18,7 @@ use super::{
         page::{Page, What},
         pane::Pane,
         seek::Seek,
-        widgets::{Wrap, column, empty, label, line, paragraph, set_class, spinner},
+        widgets::{Wrap, column, empty, paragraph, set_class, spinner, waiting},
     },
     Act, last_time,
 };
@@ -273,13 +273,7 @@ impl Packages {
                 }
                 self.with_button(&whole, Act::Again)
             }
-            Reason::Waiting(text) => {
-                let row = line(10.0);
-                row.set_halign(Align::Center);
-                row.append(&spinner());
-                row.append(&label(text, &["dim"]));
-                row.upcast()
-            }
+            Reason::Waiting(text) => waiting(text).upcast(),
             Reason::Later => quiet("Not known yet", "Nix works it out when the job is done."),
             Reason::Working(took) => {
                 let whole = column(4.0);

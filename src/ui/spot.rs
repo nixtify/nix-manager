@@ -63,6 +63,7 @@ impl Name {
             Task::SetSplash { .. } => ("monitor", "Changing", "Changed", "Change failed"),
             Task::Dots(Order::Sync(_)) => ("link", "Syncing", "Synced", "Sync failed"),
             Task::Dots(_) => ("link", "Changing", "Changed", "Change failed"),
+            Task::SignIn => ("link", "Signing in", "Signed in", "Sign in failed"),
             Task::Unknown => ("flake", "Working", "Done", "Job failed"),
         };
         Self { symbol, running, done, failed }
