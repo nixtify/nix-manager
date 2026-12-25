@@ -1,7 +1,6 @@
 //! The interface: one process that keeps working while its window is closed.
 
 mod activity;
-mod ahead;
 mod arrangement;
 mod bar;
 mod columns;
@@ -21,6 +20,7 @@ mod logo;
 mod messages;
 mod mosaic;
 mod motion;
+mod outlook;
 mod overview;
 mod page;
 mod pane;
@@ -65,10 +65,10 @@ use crate::{
     engine::{draft::Draft, preview::Preview, status, status::Status},
     theme::{self, Palette, Theme},
 };
-use ahead::Ahead;
 use bar::Bar;
 use data::{Data, Slow};
 use messages::Notice;
+use outlook::Ahead;
 use page::{Page, What};
 
 /// Smallest size of the window at 100%. Large monitors get a larger one, see `window_size`.

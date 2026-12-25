@@ -10,11 +10,11 @@ use gtk::{Align, prelude::*};
 
 use super::{
     App,
-    ahead::Outlook,
     arrangement::Arrangement,
     bar::{Action, Bar},
     head::Head,
     mosaic::Plan,
+    outlook::Outlook,
     page::{Living, Page, What},
     widgets::{button, column, empty},
     words,
