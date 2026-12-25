@@ -34,6 +34,7 @@ pub fn sheet(theme: &Theme, scale: f32) -> String {
     let pill = |size: f32| format!("{}px", (size * scale * theme.corners.min(1.0)).round());
     let card_border = if theme.borders { p.outline.to_string() } else { "transparent".into() };
     let speed = if theme.animations { "120ms ease-out" } else { "0ms" };
+    let turn = if theme.animations { "900ms" } else { "0ms" };
     let font =
         theme.font.as_ref().map(|name| format!("font-family: \"{name}\", sans-serif;")).unwrap_or_default();
 
@@ -116,6 +117,16 @@ shelf.choosing > .chosen {{ background: {container}; box-shadow: inset {edge} 0 
 .tabs button {{ background: transparent; border-color: transparent; color: {variant}; min-height: {row}; }}
 .tabs button:hover {{ background: {hover}; color: {on_hover}; }}
 .tabs button:checked {{ background: {container}; border-color: {outline}; color: {on_surface}; }}
+.source {{ border-bottom: 1px solid {outline}; padding: {space_xs} 0; }}
+.source.still {{ color: {variant}; }}
+.group {{ padding: {space_l} 0 {space_s} 0; }}
+.takes {{ min-height: {row}; margin-top: {space_m}; border-top: 1px solid {outline}; padding: {space_s} 0; }}
+.chevron {{ transition: transform {speed}; }}
+.chevron.down {{ transform: rotate(90deg); }}
+@keyframes turn {{ to {{ transform: rotate(1turn); }} }}
+.turning widget {{ animation: turn {turn} linear infinite; }}
+.after {{ color: {variant}; }}
+.removed .after {{ color: {error}; }}
 .tabs {{ border: 1px solid {outline}; border-radius: {r_md}; padding: {tab}; }}
 
 button {{

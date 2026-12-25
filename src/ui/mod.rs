@@ -12,6 +12,7 @@ mod filled;
 #[cfg(debug_assertions)]
 mod film;
 mod generations;
+mod head;
 mod jobs;
 mod keys;
 #[allow(dead_code, reason = "Updates is the first page that uses it")]
