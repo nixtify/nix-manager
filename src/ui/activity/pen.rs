@@ -3,7 +3,7 @@
 
 use gtk::{gdk, graphene, gsk, pango, prelude::*};
 
-use super::{
+use super::super::{
     style::{BODY, CAPTION},
     widgets::{icon_path, pxf},
 };

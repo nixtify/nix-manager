@@ -8,7 +8,7 @@ use std::{
 
 use gtk::{Align, prelude::*};
 
-use super::widgets::{column, fixed, line};
+use super::super::widgets::{column, fixed, line};
 
 /// Numbers that change more often than this cannot be read.
 const CALM: Duration = Duration::from_secs(1);

@@ -5,13 +5,15 @@ use std::{cell::RefCell, time::Instant};
 use gtk::prelude::*;
 
 use super::{
+    super::{
+        drawings::Blocks,
+        pane::Pane,
+        widgets::{label, set_text},
+        words,
+    },
     countdown::{self, Countdown},
-    drawings::Blocks,
     lanes::Lanes,
     numbers::{Figure, Figures, Head, THICK, percent},
-    pane::Pane,
-    widgets::{label, set_text},
-    words,
 };
 use crate::{
     config::Detail,

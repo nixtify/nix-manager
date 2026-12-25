@@ -5,16 +5,18 @@ use std::rc::Rc;
 use gtk::prelude::*;
 
 use super::{
-    App,
-    activity::notice,
-    bar::{Action, Bar},
+    super::{
+        App,
+        bar::{Action, Bar},
+        pane::Pane,
+        sheets,
+        widgets::paragraph,
+        words,
+    },
     brings,
     names::{Entry, Names},
-    pane::Pane,
-    sheets,
+    notice,
     stage::Stage,
-    widgets::paragraph,
-    words,
 };
 use crate::engine::{
     nixlog::figure,

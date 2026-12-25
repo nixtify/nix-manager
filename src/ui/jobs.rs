@@ -13,8 +13,8 @@ use gtk::{gio, glib, prelude::*};
 
 use super::{
     App,
+    activity::landing::{Ending as Landed, Landing},
     data::Data,
-    landing::{Ending as Landed, Landing},
     look,
     messages::Notice,
     page::{Page, What},

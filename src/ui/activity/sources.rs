@@ -4,12 +4,14 @@
 use gtk::prelude::*;
 
 use super::{
-    drawings::Blocks,
+    super::{
+        drawings::Blocks,
+        pane::Pane,
+        widgets::{label, set_text},
+        words,
+    },
     names::{Entry, Names},
     numbers::{Head, THICK},
-    pane::Pane,
-    widgets::{label, set_text},
-    words,
 };
 use crate::engine::live::{Doing, Line, State, Step};
 
