@@ -245,7 +245,8 @@ impl App {
         let says_itself = is_on_its_own && matches!(job.task, Task::Dots(dots::Order::Sync(_)));
         let has_worked = ending.end == End::Worked;
         let waits = has_worked && self.waits(&job);
-        let to = if has_worked && has_step(prepare::SWITCH) { Page::Overview } else { job.from };
+        let is_switch = has_step(prepare::SWITCH) && !job.is_in_place();
+        let to = if has_worked && is_switch { Page::Overview } else { job.from };
         let notice = Notice { text: ending.text, bad: ending.is_bad };
         let tells = self.settings.borrow().jobs.notify && !self.is_focused();
         let message = (tells && !notice.text.is_empty()).then(|| message(&notice, &job.title));
