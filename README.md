@@ -106,15 +106,15 @@ nix-manager panel          # open the side panel, or close it
 nix-manager panel updates  # open the side panel on a page
 ```
 
-The pages are `overview`, `updates`, `generations`, `storage`, `programs`, `performance`, `system` and `settings`. The
-side panel is a good fit for a key of your compositor. It closes with `Esc` or a click beside it.
+The pages are `overview`, `updates`, `generations`, `storage`, `programs`, `dots`, `performance`, `system` and
+`settings`. The side panel is a good fit for a key of your compositor. It closes with `Esc` or a click beside it.
 
 It finds your configuration in `/etc/nixos`, or in the folder that `/etc/nxctl.conf` names. Any other folder can be set in
 the settings.
 
 | Key | |
 |---|---|
-| `Ctrl` `1` to `7` | Go to a page |
+| `Ctrl` `1` to `8` | Go to a page, in the order of the navigation |
 | `Ctrl` `,` | Settings |
 | `Ctrl` `F` or `/` | Search in a page, or for a program |
 | `Ctrl` `R` | Look for updates |
