@@ -6,6 +6,7 @@
 mod caution;
 mod changes;
 mod copies;
+mod files;
 mod folders;
 mod git;
 mod lines;
@@ -17,8 +18,9 @@ mod trouble;
 mod versions;
 
 use std::{
+    env,
     ffi::{OsStr, OsString},
-    fs,
+    fmt, fs,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::Command,
@@ -30,9 +32,12 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 pub use caution::Caution;
-pub use changes::{Change, Kind, Source};
-pub use folders::{Folder, Size, Standing};
-pub use git::{Entry, Repo};
+pub use changes::{Change, Kind};
+pub use files::{File, Files};
+pub use folders::{Folder, Standing};
+#[cfg(test)]
+pub use git::Entry;
+pub use git::Repo;
 pub use lines::{Piece, Side};
 pub use sync::{Direction, Exchange, Traffic, Winner};
 
@@ -60,7 +65,8 @@ pub struct Dots {
     config: PathBuf,
     /// This file is there as long as the automatic sync is on.
     switch: PathBuf,
-    copies: PathBuf,
+    /// What is replaced goes there.
+    pub copies: PathBuf,
     program: OsString,
 }
 
@@ -113,10 +119,44 @@ pub struct Done {
     pub copies: Option<PathBuf>,
 }
 
+/// What somebody has to do before an order can work. An error that is about this has it in its context.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Need {
+    /// Say which version of a file stays, or that something foreign may be sent. The `State` knows what it is about.
+    Answer,
+    /// Sign in to GitHub.
+    Login,
+}
+
+impl fmt::Display for Need {
+    fn fmt(&self, text: &mut fmt::Formatter) -> fmt::Result {
+        text.write_str(match self {
+            Self::Answer => "This needs an answer first",
+            Self::Login => "This needs a login first",
+        })
+    }
+}
+
+impl Need {
+    pub fn of(error: &anyhow::Error) -> Option<Self> {
+        error.downcast_ref().copied()
+    }
+
+    fn with(self, problem: Problem) -> anyhow::Error {
+        anyhow::Error::from(problem).context(self)
+    }
+}
+
+/// In debug builds, `NIX_MANAGER_DOTS` can name another file.
+fn conf() -> PathBuf {
+    let other = env::var_os("NIX_MANAGER_DOTS").filter(|_| cfg!(debug_assertions));
+    other.map_or_else(|| CONF.into(), PathBuf::from)
+}
+
 impl Dots {
     /// Nothing if `dots` is not installed.
     pub fn find() -> Option<Self> {
-        let text = fs::read_to_string(CONF).ok()?;
+        let text = fs::read_to_string(conf()).ok()?;
         let own = paths::state_home().join("dots");
         Some(Self {
             repo: Repo::at(place::value(&text, "REPO")?.into()),

@@ -75,6 +75,7 @@ pub enum Task {
         name: String,
     },
     Dots(dots::Order),
+    SignIn,
     /// Written by another version of the program.
     #[default]
     Unknown,

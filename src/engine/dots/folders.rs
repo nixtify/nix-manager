@@ -42,16 +42,6 @@ pub enum Standing {
     Elsewhere { to: PathBuf, is_broken: bool, is_in_repository: bool },
 }
 
-impl Standing {
-    pub fn is_in_repository(&self) -> bool {
-        match self {
-            Self::Linked | Self::Unused | Self::Double => true,
-            Self::Here | Self::Coming | Self::Gone => false,
-            Self::Elsewhere { is_in_repository, .. } => *is_in_repository,
-        }
-    }
-}
-
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Size {
     pub bytes: u64,

@@ -31,7 +31,8 @@ pub const LARGE: u64 = 1 << 20;
 const STAGE: [&str; 6] = ["update-index", "--add", "--remove", "--replace", "-z", "--stdin"];
 const FETCH: [&str; 4] = ["fetch", "--quiet", "--no-tags", "origin"];
 /// How a server says that it has something newer.
-const TOO_LATE: [&str; 3] = ["(fetch first)", "(non-fast-forward)", "(incorrect old value provided)"];
+const TOO_LATE: [&str; 4] =
+    ["(fetch first)", "(non-fast-forward)", "(incorrect old value provided)", " but expected "];
 /// The first letter of every commit in a list. It is in no title that a person has written.
 const COMMIT: u8 = 0x1e;
 /// What Git leaves in its folder while something is half done.
@@ -76,7 +77,7 @@ pub struct Loose {
 }
 
 /// A commit and the files in it. A merge has none, because they are in the commits that it brings together.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Entry {
     pub commit: Commit,
     pub files: Vec<PathBuf>,
@@ -287,7 +288,7 @@ impl Repo {
     /// Asks the server for the branch. That changes no file.
     pub fn fetch(&self, branch: &str, live: &Live, cancel: &Cancel) -> Result<()> {
         self.talk(live, cancel, &[&FETCH[..], &[&tracked(branch)]].concat())?
-            .map_err(|said| trouble::with_server(self, branch, &said).into())
+            .map_err(|said| trouble::with_server(self, branch, &said))
     }
 
     /// Does the same for somebody who only looks, without a trace and not for long.
@@ -297,7 +298,7 @@ impl Repo {
         if output.status.success() {
             return Ok(());
         }
-        Err(trouble::with_server(self, branch, &String::from_utf8_lossy(&output.stderr)).into())
+        Err(trouble::with_server(self, branch, &String::from_utf8_lossy(&output.stderr)))
     }
 
     /// Sends one commit and all before it.
@@ -306,7 +307,7 @@ impl Repo {
         match self.talk(live, cancel, &["push", "--quiet", "origin", &from_to])? {
             Ok(()) => Ok(Pushed::Sent),
             Err(said) if TOO_LATE.iter().any(|why| said.contains(why)) => Ok(Pushed::TooLate),
-            Err(said) => Err(trouble::with_server(self, branch, &said).into()),
+            Err(said) => Err(trouble::with_server(self, branch, &said)),
         }
     }
 

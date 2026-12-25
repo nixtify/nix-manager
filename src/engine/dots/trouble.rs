@@ -1,6 +1,8 @@
 //! Says what stopped Git, in a way that helps.
 
-use super::git::Repo;
+use anyhow::Error;
+
+use super::{Need, git::Repo};
 use crate::engine::{
     explain::Problem,
     login::{Answer, Server},
@@ -93,15 +95,15 @@ pub fn unknown_branch(branch: &str) -> Problem {
 }
 
 /// The same for something that a server had a part in.
-pub fn with_server(repo: &Repo, branch: &str, said: &str) -> Problem {
+pub fn with_server(repo: &Repo, branch: &str, said: &str) -> Error {
     if said.contains("couldn't find remote ref") {
-        return unknown_branch(branch);
+        return unknown_branch(branch).into();
     }
-    let Some(server) = Server::of(repo) else { return explain(said) };
-    match Answer::of(said) {
-        Answer::Other(_) => explain(said),
-        answer => Problem { excerpt: excerpt(said), ..server.advice(&answer) },
-    }
+    let answer = Answer::of(said);
+    let server = Server::of(repo).filter(|_| !matches!(answer, Answer::Other(_)));
+    let Some(server) = server else { return explain(said).into() };
+    let problem = Problem { excerpt: excerpt(said), ..server.advice(&answer) };
+    if server.lets_in_after(&answer) { Need::Login.with(problem) } else { problem.into() }
 }
 
 /// What was said, without the tips for people at a terminal.

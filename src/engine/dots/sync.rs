@@ -13,7 +13,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    CONFIG, Done, Dots, MOST_BYTES,
+    CONFIG, Done, Dots, MOST_BYTES, Need,
     changes::{self, Change},
     copies::{Copies, now},
     git::{Branch, Entry, Loose, Merged, Pushed, Repo, halves, parts, path},
@@ -257,7 +257,7 @@ impl Try<'_> {
         };
         let advice =
             "Nothing was sent. They are in the same repository, so they go along or everything waits.";
-        Err(Problem { excerpt: titles.join("\n"), ..Problem::new(title, advice) }.into())
+        Err(Need::Answer.with(Problem { excerpt: titles.join("\n"), ..Problem::new(title, advice) }))
     }
 
     /// Makes one commit out of two. Where both have changed the same file, the order says who wins.
@@ -284,7 +284,9 @@ impl Try<'_> {
                 number => format!("{number} files were changed on both sides"),
             };
             let advice = "Choose which version stays. Both are still there, and nothing was sent.";
-            return Err(Problem { excerpt: open.join("\n"), ..Problem::new(title, advice) }.into());
+            return Err(
+                Need::Answer.with(Problem { excerpt: open.join("\n"), ..Problem::new(title, advice) })
+            );
         }
         let mut tree = merged.tree.clone();
         if !winners.is_empty() {

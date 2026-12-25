@@ -134,6 +134,11 @@ impl Server {
         self.way == Way::Https && self.host == GITHUB
     }
 
+    /// Whether signing in, perhaps with another account, can help after such an answer.
+    pub fn lets_in_after(&self, answer: &Answer) -> bool {
+        self.is_for_gh() && matches!(answer, Answer::SignedOut | Answer::NotShown | Answer::ReadOnly)
+    }
+
     /// Asks whether the repository may be read. That takes as long as the network needs.
     pub fn ask(repo: &Repo) -> Answer {
         let command = repo.command(&["ls-remote", "--quiet", "origin", "HEAD"]);
@@ -214,7 +219,8 @@ impl Default for GitHub {
 }
 
 impl GitHub {
-    pub fn at(program: &Path) -> Self {
+    #[cfg(test)]
+    fn at(program: &Path) -> Self {
         Self(program.into())
     }
 
@@ -440,7 +446,7 @@ mod tests {
         assert_eq!(github.account(), None);
         let live = Live::new(&STEPS);
         let history = History::at(folder.0.join("history"));
-        let recorder = Recorder::start(history.clone(), Subject::new("Signing in", Task::Unknown), &live);
+        let recorder = Recorder::start(history.clone(), Subject::new("Signing in", Task::SignIn), &live);
         let mut shown = None;
         let account = github
             .sign_in(&live, &Cancel::default(), |invitation| {

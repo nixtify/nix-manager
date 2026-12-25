@@ -187,7 +187,7 @@ fn every_folder_has_its_place() {
         ]
     );
     let own = dots.folder("own");
-    assert_eq!((own.size, own.is_managed), (Size { bytes: 4, files: 1, is_all: true }, false));
+    assert_eq!((own.size, own.is_managed), (folders::Size { bytes: 4, files: 1, is_all: true }, false));
     assert!(own.changed.is_some_and(|time| time > 1_700_000_000));
     assert!(dots.folder("a").is_managed && state.asked.is_some() && !state.is_automatic);
     assert_eq!((dots.folder("new").waiting, dots.folder("c").unsent), (1, 1));
@@ -229,6 +229,32 @@ fn folders_that_are_better_left_out() {
     );
     assert_eq!(all("clean"), [Caution::FromNix("link".into())]);
     assert!(all("tool").iter().all(|caution| !caution.text().is_empty()));
+}
+
+#[test]
+fn what_is_in_a_folder_and_who_has_changed_it() {
+    let lab = Lab::new("files");
+    lab.laptop.put("config/a/deep/z", "new\n");
+    lab.laptop.sync(Direction::Both);
+    lab.desk.sync(Direction::Both);
+    fs::create_dir_all(lab.desk.config.join("own/.git")).unwrap();
+    fs::write(lab.desk.config.join("own/.git/HEAD"), "x").unwrap();
+    fs::write(lab.desk.config.join("own/file"), "12345").unwrap();
+    symlink(lab.desk.shared().join("a"), lab.desk.config.join("a")).unwrap();
+
+    let files = |name: &str| {
+        let files = lab.desk.files(&lab.desk.folder(name));
+        assert!(files.is_all);
+        let about = |file: File| {
+            let by = file.by.map(|commit| commit.computer().unwrap_or("nobody").to_string());
+            (file.path.to_str().unwrap().to_string(), file.bytes, by)
+        };
+        files.list.into_iter().map(about).collect::<Vec<_>>()
+    };
+    let by = |name: &str| Some(name.to_string());
+    assert_eq!(files("a"), [("deep/z".into(), 4, by("laptop")), ("x".into(), 14, by("nobody"))]);
+    assert_eq!(files("b"), [("y".into(), 4, by("nobody"))]);
+    assert_eq!(files("own"), [("file".into(), 5, None)]);
 }
 
 #[test]
@@ -591,6 +617,24 @@ fn a_server_that_does_not_answer() {
     git(&lab.desk.repo.folder, &["remote", "set-url", "origin", "https://127.0.0.1:9/demo/dots.git"]);
     assert_eq!(lab.desk.refusal(Direction::Get).title, "There is no connection to 127.0.0.1");
     assert!(lab.desk.ask().is_err());
+}
+
+#[test]
+fn an_error_says_what_is_needed() {
+    let lab = Lab::new("needs");
+    lab.laptop.put("config/a/x", "theirs\n");
+    lab.laptop.sync(Direction::Both);
+    lab.desk.put("config/a/x", "mine\n");
+    let need = |direction| Need::of(&lab.desk.exchange(exchange(direction)).unwrap_err());
+    assert_eq!(need(Direction::Both), Some(Need::Answer));
+
+    let refused = |said: &str| Need::of(&trouble::with_server(&lab.desk.repo, "main", said));
+    let signed_out = "fatal: could not read Username for 'https://github.com': terminal prompts disabled";
+    // Only GitHub has a way to sign in from here.
+    assert_eq!(refused(signed_out), None);
+    git(&lab.desk.repo.folder, &["remote", "set-url", "origin", "https://github.com/demo/dots"]);
+    assert_eq!(refused(signed_out), Some(Need::Login));
+    assert_eq!(refused("fatal: Could not resolve host: github.com"), None);
 }
 
 #[test]
