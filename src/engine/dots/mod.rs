@@ -36,11 +36,11 @@ pub use caution::Caution;
 pub use changes::{Change, Kind};
 pub use files::{File, Files};
 pub use folders::{Folder, Standing};
-#[cfg(test)]
-pub use git::Entry;
 pub use git::Repo;
 pub use lines::{Piece, Side};
 pub use sync::{Direction, Exchange, Traffic, Winner};
+#[cfg(test)]
+pub use {changes::Source, folders::Size, git::Entry};
 
 use super::{explain::Problem, live::Live, place, run};
 use crate::{paths, util::Cancel};

@@ -167,3 +167,70 @@ fn nothing(direction: Direction, state: &State) -> Option<String> {
     };
     is_empty.then(|| why.into())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{super::look::sample, *};
+    use crate::engine::{dots::Winner, explain::Problem};
+
+    fn known(state: &State) -> (Known, Choice) {
+        let choice = Choice::default();
+        (Known { state: Some(state.clone().into()), ..Known::default() }, choice)
+    }
+
+    fn title(state: &State) -> String {
+        let (known, choice) = known(state);
+        words_for(&known, state, &choice).0
+    }
+
+    #[test]
+    fn the_title_says_what_waits() {
+        let mut state = State::default();
+        assert_eq!(title(&state), "Everything is the same");
+        state.traffic.unsent = vec![sample("a/x", None)];
+        assert_eq!(title(&state), "1 change here");
+        state.traffic.waiting = vec![sample("b/x", Some("laptop")), sample("b/y", Some("laptop"))];
+        assert_eq!(title(&state), "1 to send, 2 to get");
+        state.traffic.unsent.clear();
+        assert_eq!(title(&state), "2 changes from laptop");
+        state.traffic.waiting.push(sample("b/z", Some("desk")));
+        assert_eq!(title(&state), "3 changes from others");
+        state.problem = Some(Problem::new("Broken", ""));
+        assert_eq!(title(&state), "Broken");
+    }
+
+    #[test]
+    fn a_conflict_waits_for_all_answers() {
+        let mut state = State::default();
+        state.traffic.conflicts = vec!["a/x".into(), "b/y".into()];
+        let (known, mut choice) = known(&state);
+        assert_eq!(words_for(&known, &state, &choice).0, "2 files need you");
+        choice.winners.insert("a/x".into(), Winner::Mine);
+        assert_eq!(words_for(&known, &state, &choice).0, "One file needs you");
+        assert!(hurdle(&state, &choice).is_some());
+        choice.winners.insert("b/y".into(), Winner::Theirs);
+        assert_eq!(words_for(&known, &state, &choice).0, "Every file has an answer");
+        assert_eq!(hurdle(&state, &choice), None);
+    }
+
+    #[test]
+    fn only_a_sync_can_always_be_tried() {
+        let state = State::default();
+        let blocked =
+            [Direction::Get, Direction::Send, Direction::Both].map(|way| nothing(way, &state).is_some());
+        assert_eq!(blocked, [true, true, false]);
+    }
+
+    #[test]
+    fn the_last_result_stays_until_somebody_asks_again() {
+        let mut state = State { asked: Some(100), ..State::default() };
+        let (mut known, _) = known(&state);
+        known.said = Some(("Got 1 change".into(), 100));
+        assert!(answered(&known, &state).starts_with("Got 1 change, "));
+        state.asked = Some(200);
+        assert!(answered(&known, &state).starts_with("Server asked "));
+        known.is_asking = true;
+        assert_eq!(answered(&known, &state), "Asking the server");
+        assert_eq!(answered(&Known::default(), &State::default()), "The server was never asked");
+    }
+}

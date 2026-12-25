@@ -123,7 +123,7 @@ fn write(sheets: &[Sheet], rest: usize) -> Text {
         write_lines(&mut text, sheet);
     }
     if rest > 0 {
-        text.push((Ink::Name, format!("and {} more\n", words::count(rest, "file"))));
+        text.push((Ink::Name, format!("and {}\n", words::count(rest, "more file"))));
     }
     // Without the last end of a line, there is no empty one below the text.
     if let Some((_, last)) = text.last_mut() {
@@ -204,7 +204,7 @@ fn write_lines(text: &mut Text, sheet: &Sheet) {
     }
     let hidden = hidden(sheet, pieces);
     if hidden > 0 {
-        text.push((Ink::Note, format!("  and {} more\n", words::count(hidden, "line"))));
+        text.push((Ink::Note, format!("  and {}\n", words::count(hidden, "more line"))));
     }
 }
 
@@ -225,4 +225,58 @@ fn short(line: &str) -> String {
         short.push('…');
     }
     short.replace('\t', "    ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{super::look::sample, *};
+    use crate::engine::dots::Source;
+
+    fn sheet(way: Way, lines: &[(Side, &str)]) -> Sheet {
+        let lines = lines.iter().map(|(side, line)| (*side, line.to_string())).collect();
+        let pieces = Some(vec![Piece { starts: (3, 3), lines }]);
+        Sheet { change: sample("app/config", Some("laptop")), way, pieces, is_torn: false }
+    }
+
+    fn plain(sheets: &[Sheet], rest: usize) -> String {
+        write(sheets, rest).into_iter().map(|(_, words)| words).collect()
+    }
+
+    #[test]
+    fn a_change_reads_like_a_text() {
+        let lines = [(Side::Both, "a"), (Side::Removed, "b"), (Side::Added, "\tc")];
+        let text = plain(&[sheet(Way::There, &lines)], 2);
+        assert_eq!(text, "config  changed on laptop, +1 −1\n  line 3\n  a\n− b\n+     c\nand 2 more files");
+        assert_eq!(plain(&[], 0), "");
+    }
+
+    #[test]
+    fn what_happened_is_said_in_words() {
+        let mut one = sheet(Way::Here, &[]);
+        assert_eq!(about(&one), "changed here, +1 −1");
+        one.way = Way::Back;
+        assert_eq!(about(&one), "changes back, +1 −1");
+        (one.change.before, one.change.lines) = (None, None);
+        assert_eq!(about(&one), "comes back, 12 bytes");
+        (one.change.before, one.change.after) = (Some(Source::File), None);
+        assert_eq!(about(&one), "goes away, 10 bytes");
+        (one.change.after, one.change.is_too_large, one.way) = (Some(Source::File), true, Way::Here);
+        assert_eq!(about(&one), "changed here, 10 bytes before, 12 bytes now, too large to be sent");
+        (one.way, one.change.by) = (Way::There, None);
+        assert!(about(&one).starts_with("changed on another computer"));
+    }
+
+    #[test]
+    fn what_is_too_long_is_counted() {
+        let many = vec![(Side::Added, "x"); MOST_LINES + 7];
+        let mut long = sheet(Way::Here, &many);
+        long.change.lines = Some((MOST_LINES + 7, 0));
+        assert!(plain(&[long.clone()], 0).ends_with("\n  and 7 more lines"));
+        // The engine has read less than there is.
+        long.change.lines = Some((900, 0));
+        assert!(plain(&[long], 0).ends_with(&format!("\n  and {} more lines", 900 - MOST_LINES)));
+        let line = short(&"ä".repeat(MOST_LETTERS + 1));
+        assert_eq!((line.chars().count(), line.ends_with('…')), (MOST_LETTERS + 1, true));
+        assert_eq!(short("short"), "short");
+    }
 }

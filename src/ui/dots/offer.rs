@@ -177,8 +177,8 @@ fn standing(look: &Look) -> Offer {
         }
     };
     let warnings = cautions.iter().take(REASONS).map(|caution| (caution.text(), caution.is_secret()));
-    let cut = (!look.files.is_all && look.sheets.is_empty())
-        .then(|| format!("The first {} are shown", look.files.list.len()));
+    let shown = look.files.list.len();
+    let cut = (shown > 0 && !look.files.is_all).then(|| format!("The first {shown} are shown"));
     Offer {
         title: title.into(),
         text: [size(folder), cut, Some(text)].into_iter().flatten().collect::<Vec<_>>().join(". "),
@@ -199,30 +199,31 @@ fn size(folder: &Folder) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::explain::Problem;
+    use crate::engine::{
+        dots::{File, Files, Size},
+        explain::Problem,
+    };
 
     fn look(standing: Standing, cautions: Option<Vec<Caution>>) -> Look {
         Look { cautions, ..Look::new(Folder::plain("app", standing), None) }
     }
 
+    fn offered(look: &Look) -> Offer {
+        offer(look, "desk", Path::new("/copies"), false)
+    }
+
     fn deeds(look: &Look) -> Vec<&'static str> {
-        offer(look, "desk", Path::new("/copies"), false).deeds.iter().map(Deed::text).collect()
+        offered(look).deeds.iter().map(Deed::text).collect()
     }
 
     #[test]
     fn nothing_is_taken_in_before_its_files_were_read() {
         let mut look = look(Standing::Here, None);
-        assert_eq!(
-            offer(&look, "desk", Path::new("/copies"), false).hurdle,
-            Some("Its files are still being looked at")
-        );
+        assert_eq!(offered(&look).hurdle, Some("Its files are still being looked at"));
         look.problem = Some(Problem::new("Broken", ""));
-        assert!(offer(&look, "desk", Path::new("/copies"), false).hurdle.is_some());
+        assert_eq!(offered(&look).hurdle, Some("Nobody knows what is in its files"));
         (look.cautions, look.problem) = (Some(Vec::new()), None);
-        assert_eq!(
-            (offer(&look, "desk", Path::new("/copies"), false).hurdle, deeds(&look)),
-            (None, vec!["Take in"])
-        );
+        assert_eq!((offered(&look).hurdle, deeds(&look)), (None, vec!["Take in"]));
         assert!(offer(&look, "desk", Path::new("/copies"), true).hurdle.is_some());
     }
 
@@ -230,7 +231,7 @@ mod tests {
     fn a_folder_with_a_password_says_so() {
         let secret = Caution::Secret("hosts.yml".into(), 1);
         let look = look(Standing::Here, Some(vec![secret, Caution::Cache("cache".into())]));
-        let offer = offer(&look, "desk", Path::new("/copies"), false);
+        let offer = offered(&look);
         assert_eq!(offer.deeds[0].text(), "Take in all the same");
         assert_eq!(offer.warnings.iter().map(|(_, is_bad)| *is_bad).collect::<Vec<_>>(), [true, false]);
         assert!(offer.text.contains("Better leave it out"));
@@ -263,8 +264,25 @@ mod tests {
         look.version = Some("abc".into());
         assert_eq!(deeds(&look), ["Close"]);
         look.rest = 2;
-        let offer = offer(&look, "desk", Path::new("/copies"), false);
+        let offer = offered(&look);
         assert_eq!(offer.deeds[1], Deed::TakeBack { name: "app".into(), commit: "abc".into() });
         assert!(offer.text.starts_with("Taking this back changes 2 files"));
+    }
+    #[test]
+    fn a_folder_that_only_this_computer_uses_says_so() {
+        let mut look = look(Standing::Linked, None);
+        assert!(offered(&look).text.starts_with("Add it to the list"));
+        look.folder.is_managed = true;
+        assert!(offered(&look).text.starts_with("Every computer"));
+    }
+
+    #[test]
+    fn a_list_that_is_cut_says_so() {
+        let mut look = look(Standing::Unused, None);
+        assert!(!offered(&look).text.contains("shown"));
+        look.folder.size = Size { files: 900, bytes: 2_000_000, is_all: false };
+        let file = File { path: "x".into(), bytes: 1, time: 0, by: None };
+        look.files = Files { list: vec![file; 500], is_all: false };
+        assert!(offered(&look).text.starts_with("more than 900 files, 2.0 MB. The first 500 are shown"));
     }
 }

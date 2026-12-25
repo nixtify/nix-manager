@@ -109,11 +109,7 @@ impl Dots {
         }
         live.has_changed(Changed::Dots);
         self.lead_to_repository(name, &copies, live)?;
-        Ok(Done {
-            text: format!("{shown} is in the repository now"),
-            copies: copies.folder(),
-            is_bad: false,
-        })
+        Ok(Done { text: format!("{shown} is in the repository now"), copies: copies.folder(), is_bad: false })
     }
 
     /// Lets this computer use a folder of the repository. If it has one of its own, that one is kept as a copy.

@@ -264,3 +264,77 @@ fn words_of(reason: &Reason) -> gtk::Widget {
         Reason::NotFound => empty("folder", "Nothing found", "No folder has a name like this.").upcast(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{super::look::sample, *};
+
+    fn state() -> State {
+        let folder = |name: &str, standing| Folder::plain(name, standing);
+        State {
+            folders: vec![
+                folder("btop", Standing::Here),
+                folder("foot", Standing::Linked),
+                folder("new", Standing::Coming),
+                folder("nvim", Standing::Gone),
+                folder("rofi", Standing::Double),
+            ],
+            ..State::default()
+        }
+    }
+
+    fn shown(entry: &Entry) -> &str {
+        match entry {
+            Entry::Title(group) => group.name(),
+            Entry::Folder(item) => &item.shown,
+        }
+    }
+
+    #[test]
+    fn folders_stand_below_the_name_of_their_group() {
+        let all = entries(&state(), "");
+        let names = [
+            "In your repository",
+            "foot",
+            "nvim",
+            "Not used here",
+            "new",
+            "rofi",
+            "Only on this computer",
+            "btop",
+        ];
+        assert_eq!(all.iter().map(shown).collect::<Vec<_>>(), names);
+        // No name of a group without a folder in it.
+        let found = entries(&state(), " FO ");
+        assert_eq!(found.iter().map(shown).collect::<Vec<_>>(), ["In your repository", "foot"]);
+        assert!(entries(&state(), "nothing").is_empty());
+    }
+
+    #[test]
+    fn each_folder_has_one_fact() {
+        let mut state = state();
+        state.traffic.waiting = vec![sample("foot/x", Some("laptop")), sample("new/x", Some("laptop"))];
+        let fact = |state: &State, name: &str| {
+            let folder = state.folders.iter().find(|folder| folder.name == name).unwrap();
+            let item = Item::new(folder, state);
+            (item.fact, item.is_urgent)
+        };
+        for (name, wanted, is_urgent) in [
+            ("btop", "", false),
+            ("foot", "", false),
+            ("new", "new from laptop", false),
+            ("nvim", "deleted", true),
+            ("rofi", "has its own here", false),
+        ] {
+            assert_eq!(fact(&state, name), (wanted.into(), is_urgent));
+        }
+        (state.folders[1].unsent, state.folders[1].waiting) = (2, 0);
+        assert_eq!(fact(&state, "foot").0, "2 changes");
+        state.folders[1].waiting = 1;
+        assert_eq!(fact(&state, "foot").0, "2 here, 1 from laptop");
+        state.traffic.conflicts = vec!["foot/x".into()];
+        assert_eq!(fact(&state, "foot"), ("on both sides".into(), true));
+        state.folders[0].cautions = vec![Caution::KeepsLogins];
+        assert_eq!(fact(&state, "btop").0, "logins");
+    }
+}

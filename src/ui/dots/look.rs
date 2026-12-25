@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 
 use super::known::Choice;
+#[cfg(test)]
+use crate::engine::dots::Source;
 use crate::engine::{
     dots::{Caution, Change, Dots, Files, Folder, Piece, Standing, State},
     explain::Problem,
@@ -124,4 +126,52 @@ fn sheets(changes: Vec<Change>, way: Way, torn: &[PathBuf]) -> Vec<Sheet> {
         Sheet { change, way, pieces: None, is_torn }
     };
     changes.into_iter().map(sheet).collect()
+}
+
+/// For tests: a changed file, and the computer whose commit has done that.
+#[cfg(test)]
+pub fn sample(path: &str, by: Option<&str>) -> Change {
+    let by = by.map(|name| Commit { title: format!("dots: {name} 2026-01-01"), ..Commit::default() });
+    Change {
+        path: path.into(),
+        before: Some(Source::File),
+        after: Some(Source::File),
+        lines: Some((1, 1)),
+        sizes: (10, 12),
+        by,
+        time: None,
+        is_too_large: false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_needs_an_answer_comes_first() {
+        let mut state = State::default();
+        state.traffic.unsent = vec![sample("app/a", None), sample("app/z", None), sample("other/x", None)];
+        state.traffic.waiting = vec![sample("app/b", Some("laptop")), sample("app/z", Some("laptop"))];
+        state.traffic.conflicts = vec!["app/z".into()];
+        let sheets = on_the_way(&state, &Folder::plain("app", Standing::Linked));
+        let shown = |sheet: &Sheet| (sheet.change.path.display().to_string(), sheet.way, sheet.is_torn);
+        assert_eq!(
+            sheets.iter().map(shown).collect::<Vec<_>>(),
+            [
+                ("app/z".into(), Way::Here, true),
+                ("app/z".into(), Way::There, true),
+                ("app/a".into(), Way::Here, false),
+                ("app/b".into(), Way::There, false),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_folder_in_place_of_a_file_needs_an_answer_too() {
+        let changes = vec![sample("app/conf/one", None), sample("app/config", None)];
+        let torn: Vec<bool> =
+            sheets(changes, Way::Here, &["app/conf".into()]).iter().map(|sheet| sheet.is_torn).collect();
+        assert_eq!(torn, [true, false]);
+    }
 }

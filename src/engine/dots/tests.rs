@@ -679,8 +679,9 @@ fn a_folder_comes_in_and_goes_out_again() {
     fs::set_permissions(own.join("deep/run"), fs::Permissions::from_mode(0o755)).unwrap();
     symlink("deep/run", own.join("link")).unwrap();
     let adopt = Order::Adopt { name: name.clone(), in_spite: false };
-    let done = desk.obey(adopt.clone()).unwrap();
-    assert!(done.text.contains("Add it to the list"));
+    desk.obey(adopt.clone()).unwrap();
+    // It is not in the list of the configuration, and the page has to say that.
+    assert!(!desk.state().folders.iter().find(|folder| folder.name == name).unwrap().is_managed);
     assert_eq!(fs::read_link(&own).unwrap(), desk.shared().join(&name));
     assert_eq!(desk.state().traffic.unsent.len(), 2);
 
