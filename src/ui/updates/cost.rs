@@ -7,7 +7,7 @@ use gtk::prelude::*;
 use super::{
     super::{
         App,
-        ahead::Outlook,
+        outlook::Outlook,
         pane::Pane,
         widgets::{Figure, Slot, column, icon, label, line, paragraph, px, set_class, set_text, spinner},
         words,
