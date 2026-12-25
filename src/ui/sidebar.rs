@@ -50,7 +50,9 @@ impl Sidebar {
         for page in Page::ALL {
             if page == Page::Activity {
                 widget.append(&gtk::Box::builder().vexpand(true).build());
+                spot.widget.set_group(buttons.first().map(|(_, first)| first));
                 widget.append(&spot.widget);
+                buttons.push((page, spot.widget.clone()));
                 continue;
             }
             let content = line(12.0);

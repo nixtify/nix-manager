@@ -118,6 +118,7 @@ impl What {
     pub const ALL: Self = Self(u8::MAX);
 
     /// Whether at least one of these is among them.
+    #[allow(dead_code, reason = "for pages with parts that are slow to bring in line")]
     pub fn has(self, any: Self) -> bool {
         self.0 & any.0 != 0
     }

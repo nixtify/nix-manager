@@ -49,7 +49,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     process::ExitCode,
     rc::Rc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use gtk::{gdk, gio, glib, prelude::*};
@@ -163,6 +163,8 @@ pub struct App {
     job: RefCell<Option<jobs::Job>>,
     /// The last job that did not work, until somebody closes it.
     finished: RefCell<Option<jobs::Finished>>,
+    /// The word for the job that has just worked, and since when that is so.
+    done: Cell<Option<(&'static str, Instant)>>,
     unseen: RefCell<Option<jobs::Unseen>>,
     /// What was said and is not gone yet.
     notices: RefCell<Vec<Rc<Notice>>>,
@@ -336,6 +338,7 @@ impl App {
             ways: RefCell::default(),
             job: RefCell::default(),
             finished: RefCell::default(),
+            done: Cell::default(),
             unseen: RefCell::default(),
             notices: RefCell::new(
                 problem.map(|text| Rc::new(Notice { text, bad: true })).into_iter().collect(),

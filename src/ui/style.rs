@@ -68,24 +68,6 @@ progressbar.edge > trough, progressbar.edge > trough > progress {{ min-height: {
 .message.wrong {{ border-color: {error}; }}
 .message.wrong > widget {{ color: {error}; }}
 
-/* The place for the job. */
-button.spot {{
-  background: {surface}; border: 1px solid {outline}; border-radius: {r_lg}; padding: 0 {space_m}; min-height: {spot};
-  font-weight: 400;
-}}
-button.spot.nothing {{ background: transparent; border-color: transparent; }}
-button.spot.waiting {{ border-color: {primary}; }}
-button.spot.waiting label:first-child, button.spot.waiting widget {{ color: {primary}; }}
-button.spot.failed, button.spot.failed widget {{ border-color: {error}; color: {error}; }}
-button.spot:hover, button.spot:hover widget {{ background: {hover}; color: {on_hover}; border-color: transparent; }}
-button.spot.here, button.spot.here widget {{ background: {primary}; color: {on_primary}; border-color: {primary}; }}
-button.spot .caption {{ opacity: 1; }}
-button.spot:not(.here):not(:hover) .caption {{ color: {variant}; }}
-button.spot.small {{ padding: 0; }}
-.dock button.spot {{ min-height: {control}; min-width: {control}; }}
-progressbar.thin > trough, progressbar.thin > trough > progress {{ min-height: {thin}; }}
-.here progressbar.thin > trough, .spot:hover progressbar.thin > trough {{ background: {outline}; }}
-.here progressbar.thin > trough > progress {{ background: {on_primary}; }}
 
 button.sample, .card button.sample {{ background: {surface}; border: 2px solid transparent; border-radius: {r_lg}; padding: {space_m} {space_s} {space_s}; }}
 button.sample:hover, .card button.sample:hover {{ background: {surface}; color: {on_surface}; border-color: {outline}; }}
@@ -159,6 +141,10 @@ button.icon {{ padding: 0; min-width: {control}; }}
 button.nav {{ background: transparent; border-color: transparent; color: {variant}; padding: 0 {space_m}; }}
 button.nav:hover {{ background: {hover}; color: {on_hover}; }}
 button.nav:checked {{ background: {primary}; color: {on_primary}; }}
+/* The place for the job. */
+button.spot.running:not(:checked):not(:hover), button.spot.done:not(:checked):not(:hover) {{ color: {on_surface}; }}
+button.spot.failed:not(:checked):not(:hover) {{ color: {error}; }}
+.dock button.spot {{ padding: 0; min-width: {control}; min-height: {control}; }}
 .compact button {{ padding: 0; min-width: {control_l}; }}
 
 .segments button {{ border-radius: 0; margin-left: -1px; padding: 0 {space_m}; }}
@@ -364,7 +350,6 @@ scrolledwindow undershoot, scrolledwindow overshoot {{ background: none; }}
         thin = px(3.0),
         tab = px(3.0),
         edge = px(2.0),
-        spot = px(70.0),
         space_xs = px(4.0),
         space_s = px(8.0),
         space_m = px(12.0),

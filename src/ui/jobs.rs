@@ -134,7 +134,7 @@ impl App {
         if is_large {
             self.go(Page::Activity);
         } else {
-            self.refresh();
+            self.changed(What::JOB);
         }
         let app = Rc::downgrade(self);
         glib::timeout_add_local(BEAT, move || {
@@ -242,6 +242,9 @@ impl App {
         let notice = Notice { text: ending.text, bad: ending.is_bad };
         let message = (!self.is_focused() && !notice.text.is_empty()).then(|| message(&notice, &job.title));
         let record = job.recorder.ticket;
+        if has_worked && !notice.bad {
+            self.show_done(&job.task);
+        }
         if let Some(problem) = ending.problem {
             self.finished.replace(Some(Finished {
                 title: job.title,

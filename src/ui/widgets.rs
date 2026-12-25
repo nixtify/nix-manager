@@ -1,5 +1,7 @@
 //! Building blocks that the pages share.
 
+use std::cell::RefCell;
+
 use gtk::{Align, Orientation, gdk, glib, gsk, pango, prelude::*};
 
 use super::look;
@@ -536,6 +538,27 @@ pub fn split(narrow: &impl IsA<gtk::Widget>, wide: &impl IsA<gtk::Widget>, width
     grid.attach(wide, share, 0, 11 - share, 1);
     both.append(&grid);
     both
+}
+
+/// A part of a page that is written anew, but only when what it shows is different. For small parts that somebody
+/// seldom touches: what has the focus or moves needs widgets that stay.
+pub struct Slot<T> {
+    pub place: gtk::Box,
+    shown: RefCell<Option<T>>,
+}
+
+impl<T: PartialEq> Slot<T> {
+    pub fn new() -> Self {
+        Self { place: column(0.0), shown: RefCell::new(None) }
+    }
+
+    pub fn show(&self, what: T, write: impl FnOnce(&gtk::Box, &T)) {
+        let mut shown = self.shown.borrow_mut();
+        if shown.as_ref() != Some(&what) {
+            clear(&self.place);
+            write(&self.place, shown.insert(what));
+        }
+    }
 }
 
 /// Small things in a row that goes on in the next line where there is no room.
