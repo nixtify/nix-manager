@@ -471,7 +471,8 @@ impl App {
             Task::UpdatePrograms { names } => self.update_programs(names),
             Task::RestorePrograms { number } => self.restore_programs(number),
             Task::SetSplash { name } => self.set_splash(&name),
-            Task::Unknown => {}
+            // The page for the dots comes next.
+            Task::Dots(_) | Task::Unknown => {}
         }
     }
 
