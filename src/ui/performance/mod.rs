@@ -40,7 +40,7 @@ use ending::{Endings, Stage, obstacle};
 pub use feed::Feed;
 use graphics::{Card, Video};
 use memory::Memory;
-use order::{Ranking, Sort, Wish, is_old, leader};
+use order::{Ranking, Sort, Wish, is_current, is_old, leader};
 pub use plans::{DISKS, GRAPHICS, MEMORY, PROCESSOR, VIDEO};
 use processes::{Act, Processes, turns};
 use processor::Processor;
@@ -347,12 +347,21 @@ impl Living for Performance {
         let Some(now) = &record.moment else { return Bar::default() };
         let old: Vec<&str> =
             now.groups.iter().filter(|group| is_old(&group.origin)).map(|group| &*group.name).collect();
+        let current = now.groups.iter().filter(|group| is_current(&group.origin)).count();
+        let all = now.groups.len();
         let is_only_old = choice.wish.is_only_old;
         let detail = format!("{}. Open them again to get the new one.", old.join(", "));
         let bar = match old.len() {
-            0 => Bar::new("Every program is current", "All of them run the version that the system has"),
-            1 => Bar::new("1 program is outdated", detail),
-            all => Bar::new(format!("{} are outdated", count(all, "program")), detail),
+            0 if current == 0 => {
+                Bar::new(count(all, "program"), "None of them is known to come from the system")
+            }
+            0 => {
+                let detail =
+                    format!("{current} of {all} come from the system, in the version that it has now");
+                Bar::new("No old version is running", detail)
+            }
+            1 => Bar::new("1 old version is running", detail),
+            all => Bar::new(format!("{all} old versions are running"), detail),
         };
         if old.is_empty() && !is_only_old {
             return bar.action(hold);

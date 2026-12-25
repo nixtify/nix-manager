@@ -22,6 +22,7 @@ use crate::{
         processes::{Process, Usage},
     },
     ui::{
+        mosaic::Rows,
         pane::Pane,
         widgets::{column, label, line, paragraph, px, set_class, set_text},
         words::{count, short_span},
@@ -30,6 +31,8 @@ use crate::{
 
 /// With more width than this, there are two columns.
 const BESIDE: f32 = 460.0;
+/// From one thing about the program to the next one.
+const BETWEEN: f32 = 14.0;
 
 /// A program, or one of its processes.
 #[derive(Clone, Copy)]
@@ -91,7 +94,8 @@ impl Program {
             said.set_visible(text.is_some());
             set_text(&said, text.as_deref().unwrap_or_default());
         };
-        let (left, right, whole) = (column(12.0), column(14.0), column(14.0));
+        // What there is no room for is left out, the most important comes first.
+        let (left, right, whole) = (column(12.0), Rows::new(0, px(BETWEEN)), column(BETWEEN));
         let (words, name) = (column(0.0), label("", &["heading"]));
         let [identity, since] = [0; 2].map(|_| label("", &["dim"]));
         words.append(&name);
@@ -134,13 +138,15 @@ impl Program {
         for part in
             [note.upcast_ref::<gtk::Widget>(), past.upcast_ref(), own.upcast_ref(), command.upcast_ref()]
         {
-            right.append(part);
+            right.add(part);
         }
+        right.set_vexpand(true);
         whole.append(&left);
         whole.append(&right);
         whole.set_margin_top(px(6.0));
-        pane.set_content(&whole);
-        let (turned, sides) = (whole.clone(), [left, right]);
+        whole.set_margin_bottom(px(8.0));
+        pane.add_row(&whole);
+        let turned = whole.clone();
         course.when_resized(with_width_of(&pane, move |width| {
             let is_wide = width >= px(BESIDE);
             turned.set_orientation(if is_wide {
@@ -149,10 +155,7 @@ impl Program {
                 gtk::Orientation::Vertical
             });
             turned.set_homogeneous(is_wide);
-            turned.set_spacing(px(if is_wide { 32.0 } else { 14.0 }));
-            for side in &sides {
-                side.set_valign(Align::Start);
-            }
+            turned.set_spacing(px(if is_wide { 32.0 } else { BETWEEN }));
         }));
         Self {
             pane,
@@ -180,7 +183,9 @@ impl Program {
         set_text(&self.name, subject.name());
         set_text(&self.identity, &identity(&subject));
         set_text(&self.since, &since(&subject, now()));
+        let has_graphics = record.moment.as_ref().is_some_and(|moment| !moment.about.cards.is_empty());
         for (row, (_, of)) in self.needs.iter().zip(&ROWS) {
+            row.row.set_visible(has_graphics || !matches!(of, Sort::Graphics | Sort::Video));
             let value = need(usage, *of);
             set_class(&row.row, "idle", value.is_none());
             let (text, part) = value.unwrap_or_else(|| (NONE.into(), 0.0));
