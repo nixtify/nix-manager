@@ -267,6 +267,8 @@ flowbox, flowboxchild {{ padding: 0; margin: 0; background: transparent; }}
 .selected > .heading {{ margin-bottom: {space_xs}; }}
 .links {{ padding: {space_s} 0; }}
 .fact-line {{ min-height: {row}; }}
+/* The line is as high with a button as without. */
+.fact-line > button {{ margin: calc(-1 * {space_xs}) 0; }}
 .warning {{ border-left: {edge} solid {on_surface}; padding: 0 0 0 {space_m}; margin: {space_m} 0 0 0; }}
 .warning.wrong {{ border-color: {error}; }}
 .prose {{ margin-top: {space_m}; }}

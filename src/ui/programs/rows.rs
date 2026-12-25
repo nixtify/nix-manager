@@ -57,8 +57,8 @@ impl Line {
         widget.add(&name, &[(0.0, Width::UpTo(NAME))]);
         widget.add(&version, &[(500.0, Width::Fixed(VERSION))]);
         widget.add(&about, &[(720.0, Width::UpTo(f32::MAX))]);
-        // Where the name is the only thing beside it, it needs no column of its own.
-        widget.add(&sign, &[(0.0, Width::Own), (500.0, Width::Fixed(SIGN))]);
+        // Beside something that takes all the room there is, it needs no column of its own.
+        widget.add(&sign, &[(0.0, Width::Own), (500.0, Width::Fixed(SIGN)), (720.0, Width::Own)]);
         Self { widget, place, cell, name, version, about, sign, key }
     }
 

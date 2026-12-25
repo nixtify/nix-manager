@@ -497,7 +497,8 @@ pub struct Reason {
 /// index and not by its attribute, because the store knows nothing else. `None` if it is not there.
 pub fn reason(system: &str, package: &str) -> Result<Option<Reason>> {
     let system = target(system).with_context(|| format!("{system} does not lead into the store"))?;
-    Ok(Graph::of(&[&system])?.reason(&system, package))
+    let graph = Graph::of(&[&system]).context("Nix does not know what belongs to it")?;
+    Ok(graph.reason(&system, package))
 }
 
 /// Follows a link into the store.
