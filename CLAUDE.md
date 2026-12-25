@@ -36,13 +36,22 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
   - `facts.rs` says what computer this is and what is wrong with it, `vitals.rs` how busy it is right now, `gpu.rs`
     the same for the graphics card. A card that sleeps is never woken up.
   - `root.rs`: starts the helper. `run.rs`: starts everything else.
-- `src/ui/`: the window. `mod.rs` holds the state, `data.rs` what the pages show, `jobs.rs` runs everything that takes
-  time, `window.rs` builds the three forms (floating, window, side panel), `style.rs` writes the CSS, `widgets.rs` has
-  the building blocks, `logo.rs` draws the logo of NixOS, `drawings.rs` the rest, `diff.rs` lists what changes,
-  `rail.rs` draws the line of a timeline, `motion.rs` has the springs, `film.rs` films them, `words.rs` numbers and
-  times as text, and each page has its own file. The Overview is made of modules: `mosaic.rs` puts them where a map of
-  letters says, one map for each style and width, and `pulse.rs` has those that show live numbers. A job is shown by
-  `activity.rs`: `stage.rs` while it runs, with `verses.rs` for its steps and `ticker.rs` for lines that move up.
+- `src/ui/`: the window. `mod.rs` holds the state, `data.rs` what the pages show, `words.rs` writes numbers and times.
+  - The frame: `window.rs` builds the three forms (floating, window, side panel). `sidebar.rs` leads to the pages and
+    `spot.rs` is the place for the job in it, `bar.rs` the bar at the bottom, `messages.rs` what is said in passing,
+    `sheets.rs` questions, `keys.rs` the keyboard.
+  - What pages are made of: `page.rs` has the trait `Living` and brings pages in line, `head.rs` their top, `pane.rs` a
+    frame in which only the inside scrolls, `arrangement.rs` puts panes where a map of letters says and makes tabs of
+    them where it is narrow, `list.rs` long lists, `seek.rs` the search in them. `filled.rs` lets pages stand among
+    them that still write themselves anew.
+  - Each page has its own file, and a folder if it has parts. The Overview is made of modules: `mosaic.rs` lays them
+    out, `pulse.rs` has those with live numbers. A job is shown by `activity.rs`: `stage.rs` while it runs, with
+    `verses.rs` for its steps and `ticker.rs` for lines that move up.
+  - `jobs.rs` runs everything that takes time, `outlook.rs` finds out what the chosen update would bring.
+  - Drawing: `style.rs` writes the CSS, `widgets.rs` has the building blocks, `logo.rs` draws the logo of NixOS,
+    `drawings.rs` the rest, `diff.rs` lists what changes, `rail.rs` draws the line of a timeline, `motion.rs` has the
+    springs.
+  - Only in debug builds: `film.rs` films the start, `places.rs` writes down where everything is.
 - `src/theme.rs`: colors and shape from Noctalia.
 - `src/config.rs`: settings in `~/.config/nix-manager/config.toml`.
 - `nix/`, `data/`: packages. `nix/packages.nix` is the part of the module that reads the lists of programs,
@@ -75,8 +84,18 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
   without a yes. No commit is ever rewritten, and what is replaced goes into the copies.
 - The helper trusts nothing it is given, and does as little as possible. Think twice before you add a command.
 - Things put into a `FlowBox` go through `insert`, or the keyboard gets stuck on them.
-- What can be done with a page stands in the bar below it (`App::dock`), the best action last. Titled cards go through
-  `Section` or `titled`.
+- Nothing moves that is not the thing itself. A page is built once and then only updated: scroll position, focus and
+  typed text stay. It fills the window, and only the inside of a pane scrolls. What comes later has its room from the
+  start.
+- A page has no state of its own. What somebody chooses goes into `App::choices`, then `App::changed` says what is
+  different, and `Living::update` shows it. Never hold a `RefCell` while you change a widget that can answer.
+- What can be done with a page stands in the bar below it, the best action last: `Living::bar` returns it as a value.
+  Something for the page as a whole, like "Check", stands at the right of its `Head`. That something has worked is said
+  by the button itself (`App::answer`), everything else that is said in passing by a message (`App::tell`).
+- A list of many things is a `List`. Its rows have a key, and their order never changes under the mouse. Its search is a
+  `Seek`, flat in the first row of the pane, so that Ctrl+F, "/" and Esc work.
+- A new job needs its words in `Name::of` (`spot.rs`), short enough for the sidebar.
+- Titled cards of pages that are not converted yet go through `Section` or `titled`.
 - One `primary` button per page. The window stays usable at half and a third of a monitor, and at the 460 px of the side
   panel.
 - Check a page in both styles, Console first.
@@ -90,6 +109,10 @@ says what the script has to print. Everything else is real: "Clean up" deletes a
 
 `NIX_MANAGER_FILM=/some/folder` saves the first pictures of the window in debug builds, and a report that shows what
 flickers. Look at it after every change to an animation.
+
+`NIX_MANAGER_PLACES=/some/file` writes down in debug builds where the named parts of the window are, after every picture
+in which one of them is somewhere else. Use it to prove that nothing moves. A widget takes part as soon as it has a name
+that starts with a small letter (`set_widget_name`); panes, heads and the bar have one.
 
 ## When Nix says something new
 

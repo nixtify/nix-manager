@@ -7,9 +7,9 @@ use gtk::prelude::*;
 use super::{
     super::{
         App,
-        ahead::Outlook,
+        outlook::Outlook,
         pane::Pane,
-        widgets::{Figure, Slot, column, icon, label, line, paragraph, px, set_text, spinner},
+        widgets::{Figure, Slot, column, icon, label, line, paragraph, px, set_class, set_text, spinner},
         words,
     },
     Act, last_time,
@@ -28,6 +28,8 @@ pub struct Cost {
     figures: [Figure; 4],
     guess: Figure,
     text: gtk::Label,
+    /// What there is to say or to do about it. It keeps its place when that is nothing.
+    below: gtk::Box,
     signs: [(gtk::Widget, Sign); 3],
     line: gtk::Label,
     act: Slot<Option<Act>>,
@@ -91,7 +93,7 @@ impl Cost {
         let pane = Pane::new("What it takes");
         pane.add_row(&known);
         pane.add_row(&below);
-        Self { pane, app: Rc::clone(app), known, figures, guess, text, signs, line, act }
+        Self { pane, app: Rc::clone(app), known, figures, guess, text, below, signs, line, act }
     }
 
     pub fn update(&self) {
@@ -125,6 +127,7 @@ impl Cost {
         for (widget, sign) in &self.signs {
             widget.set_visible(*sign == words.sign);
         }
+        set_class(&self.below, "blank", words.line.is_empty() && words.act.is_none());
         self.act.show(words.act, |place, act| {
             if let Some(act) = act {
                 place.append(&act.button(app, &["small"]));
@@ -159,7 +162,8 @@ fn about(outlook: &Outlook, exact: Option<&Exact>, took: Option<u64>) -> Words {
         (_, Some(exact)) => {
             let (sign, line) = match exact.built_here.len() {
                 0 if exact.download == 0 => (Sign::Nothing, "Everything is here already"),
-                0 => (Sign::Nothing, "Nothing to build here"),
+                // The number above says it.
+                0 => (Sign::Nothing, ""),
                 1..MANY_BUILDS => (Sign::Computer, "Your computer builds these"),
                 _ => (Sign::Alert, "Building these can take long"),
             };

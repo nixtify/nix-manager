@@ -10,11 +10,11 @@ use gtk::{Align, prelude::*};
 
 use super::{
     App,
-    ahead::Outlook,
     arrangement::Arrangement,
     bar::{Action, Bar},
     head::Head,
     mosaic::Plan,
+    outlook::Outlook,
     page::{Living, Page, What},
     widgets::{button, column, empty},
     words,
@@ -141,8 +141,8 @@ impl Living for Updates {
 fn without_answer(silent: usize, has_answers: bool) -> String {
     match silent {
         0 => String::new(),
-        _ if !has_answers => ", nobody has answered since".into(),
-        count => format!(", {} did not answer", words::count(count, "source")),
+        _ if !has_answers => ", no answer since".into(),
+        count => format!(", {count} did not answer"),
     }
 }
 
@@ -240,8 +240,8 @@ mod tests {
     #[test]
     fn no_answer_is_said() {
         assert_eq!(without_answer(0, true), "");
-        assert_eq!(without_answer(1, true), ", 1 source did not answer");
-        assert_eq!(without_answer(9, false), ", nobody has answered since");
+        assert_eq!(without_answer(1, true), ", 1 did not answer");
+        assert_eq!(without_answer(9, false), ", no answer since");
     }
 
     #[test]
