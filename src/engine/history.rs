@@ -218,8 +218,14 @@ impl Record {
         self.ended = ended;
         self.seconds = (ended - self.started).try_into().unwrap_or(0);
         let task = &self.subject.task;
+        let is_build = matches!(task, Task::Prepare { .. });
+        if let Some(changed) = prepare::finished_since(self.started).filter(|_| is_build) {
+            (self.end, self.changed) = (End::Worked, Some(changed));
+            self.text = "The new system is ready".into();
+            return;
+        }
         // Files that were changed for a build have been put back since.
-        let is_restored = matches!(task, Task::Prepare { .. }) && !prepare::has_leftovers();
+        let is_restored = is_build && !prepare::has_leftovers();
         let changed = match &self.before {
             Some(_) if is_restored => Changed::Nothing,
             Some(before) => before.since(state, task.reach()),

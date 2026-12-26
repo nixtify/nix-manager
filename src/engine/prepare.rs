@@ -628,6 +628,12 @@ pub(super) fn has_leftovers() -> bool {
     unfinished(Prepared::recall().and_then(|prepared| prepared.edit).as_ref()).is_some()
 }
 
+/// What a build has changed whose system waits, if it began at this time or later.
+pub(super) fn finished_since(started: i64) -> Option<Changed> {
+    let prepared = Prepared::recall().filter(|prepared| prepared.created >= started)?;
+    Some(if prepared.edit.is_some() { Changed::Configuration } else { Changed::Nothing })
+}
+
 fn unfinished(waiting: Option<&Edit>) -> Option<Edit> {
     Edit::left_over().filter(|edit| Some(edit) != waiting)
 }
@@ -668,7 +674,16 @@ pub fn keep_lock(text: &[u8]) -> Result<()> {
 mod tests {
     use std::process::Command;
 
-    use super::{super::edit::Rewrite, lists::Action, switches::Value, *};
+    use super::{
+        super::{
+            changed::Snapshot,
+            edit::Rewrite,
+            history::{End, History},
+        },
+        lists::Action,
+        switches::Value,
+        *,
+    };
     use crate::util::Scratch;
 
     fn lock(revision: &str) -> String {
@@ -849,6 +864,37 @@ mod tests {
         assert_eq!(fs::read_to_string(switches::file(&place)).unwrap(), features);
         assert_eq!(waiting.discard().unwrap(), [paths::display(&list)]);
         assert_eq!(fs::read_to_string(switches::file(&place)).unwrap(), FEATURES);
+    }
+
+    #[test]
+    fn a_build_can_be_done_without_anybody_to_say_so() {
+        alone("a_waiting_system_and_a_record_without_an_end");
+    }
+
+    #[test]
+    fn a_waiting_system_and_a_record_without_an_end() {
+        if !is_alone() {
+            return;
+        }
+        let place = configuration();
+        let edit = Edit::make(vec![switches::plan(&place, &turn_on("steam")).unwrap()]).unwrap();
+        let waiting = Prepared { system: "/".into(), created: 50, edit, ..Prepared::default() };
+        place::remember(&prepared_file(), &waiting).unwrap();
+        clean_up().unwrap();
+        let end = |started: i64| {
+            let task = r#"{"Prepare":{"updates":{},"switches":{}}}"#;
+            let before = serde_json::to_string(&Snapshot::now()).unwrap();
+            let record =
+                format!(r#"{{"task":{task},"end":"Running","started":{started},"before":{before}}}"#);
+            let folder = History::open().folder(1);
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join("record.json"), record).unwrap();
+            let record = History::open().read(1).unwrap();
+            (record.end, record.changed.unwrap())
+        };
+        assert_eq!(end(40), (End::Worked, Changed::Configuration));
+        // This one began after that and has left nothing.
+        assert_eq!(end(60), (End::CutOff, Changed::Nothing));
     }
 
     #[test]
