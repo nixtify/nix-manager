@@ -104,13 +104,14 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
 - What was found before a job is a question (`Ask`). A check that does not work finds nothing and stops nobody.
 - No answer is not "up to date". Say who did not answer, and keep what was known.
 - No error is lost: `background` gives a `Result`, also after a panic, and whoever calls it says what went wrong.
-- `flake.lock` changes only after a build that worked. Nothing is ever committed or pushed, except for the dots after
-  somebody has asked for it.
+- An update changes `flake.lock` only after a build that worked. Commits of others can bring another one, but only when
+  somebody gets them, and one that is in no commit stays. Nothing is ever committed or pushed, except for the dots
+  after somebody has asked for it.
 - Two things in the configuration are written: `features.nix`, one value at a time and only values that the catalog of
   nxctl knows, and the lists of programs that the running system names, one line at a time. No other `.nix` file is.
   Everything that is written goes through `Edit`. A new list is made known with `git add`, never with `-N`.
-- The repository of the dots also has other things in it: what lies outside of `config/` is never touched, and never sent
-  without a yes. No commit is ever rewritten, and what is replaced goes into the copies. Git replaces what it ignores
+- The repository of the dots also has other things in it: what lies outside of `config/` only changes with the commits of
+  others, which the page says, and is never sent without a yes. No commit is ever rewritten, and what is replaced goes into the copies. Git replaces what it ignores
   without a word, so every merge says `--no-overwrite-ignore`.
 - The helper trusts nothing it is given, and does as little as possible. Think twice before you add a command.
 - Things put into a `FlowBox` go through `insert`, or the keyboard gets stuck on them.

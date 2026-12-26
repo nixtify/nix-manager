@@ -84,8 +84,17 @@ pub fn fetch(place: &Place) -> Result<()> {
     run::read_within(command, std::time::Duration::from_secs(20)).map(drop)
 }
 
-/// Brings the new commits into the folder. The own changes stay, and so do the revisions that this computer uses.
-pub fn pull(place: &Place, live: &Live) -> Result<usize> {
+/// What new commits have brought.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Arrived {
+    pub commits: usize,
+    /// Whether the next build uses other versions of the sources.
+    pub has_lock: bool,
+}
+
+/// Brings the new commits into the folder. The own changes stay, also those of the lock file. If there are none in it, the
+/// one of the commits comes with them, because it belongs to their files.
+pub fn pull(place: &Place, live: &Live) -> Result<Arrived> {
     let folder = &place.folder;
     place.check_conflicts()?;
     let Some(remote) = Remote::read(place) else { bail!("This is not a Git folder") };
@@ -99,7 +108,7 @@ pub fn pull(place: &Place, live: &Live) -> Result<usize> {
         .into());
     }
     if remote.waiting.is_empty() {
-        return Ok(0);
+        return Ok(Arrived::default());
     }
     let upstream = format!("origin/{}", remote.branch);
     Repo::at(folder.clone()).has_room_for(&upstream)?;
@@ -108,6 +117,8 @@ pub fn pull(place: &Place, live: &Live) -> Result<usize> {
     let is_changed =
         !run::read(git(folder, &["status", "--porcelain", "--", "flake.lock"]))?.trim().is_empty();
     let local = if is_changed { Some(fs::read(&lock)?) } else { None };
+    let is_other = ["diff", "--name-only", "HEAD", &upstream, "--", "flake.lock"];
+    let has_lock = !is_changed && !run::read(git(folder, &is_other))?.trim().is_empty();
     if let Some(text) = &local {
         prepare::keep_lock(text)?;
         run::read(git(folder, &["restore", "--source=HEAD", "--staged", "--worktree", "--", "flake.lock"]))?;
@@ -134,7 +145,7 @@ pub fn pull(place: &Place, live: &Live) -> Result<usize> {
         let cancel = Cancel::default();
         nixlog::follow(place.nix(&["flake", "lock"]), &cancel, &mut Reader::new(live).without_tiles())?;
     }
-    Ok(remote.waiting.len())
+    Ok(Arrived { commits: remote.waiting.len(), has_lock })
 }
 
 #[cfg(test)]
@@ -182,10 +193,20 @@ mod tests {
         assert_eq!((remote.waiting.len(), remote.waiting[0].title.as_str()), (1, "Change one"));
         assert_eq!((remote.changed, remote.ahead), (1, 0));
         let before = place.fingerprint();
-        assert_eq!(pull(&place, &Live::default()).unwrap(), 1);
+        let arrived = pull(&place, &Live::default()).unwrap();
+        assert_eq!(arrived, Arrived { commits: 1, has_lock: false });
         assert_eq!(fs::read_to_string(here.join("one")).unwrap(), "new\n");
         assert_eq!(fs::read_to_string(here.join("two")).unwrap(), "mine\n");
         assert_ne!(before, place.fingerprint());
+
+        // A lock file belongs to its commit.
+        fs::write(server.join("flake.lock"), "theirs\n").unwrap();
+        git_in(&server, &["add", "."]);
+        git_in(&server, &["commit", "-qm", "Update"]);
+        fetch(&place).unwrap();
+        let arrived = pull(&place, &Live::default()).unwrap();
+        assert_eq!(arrived, Arrived { commits: 1, has_lock: true });
+        assert_eq!(fs::read_to_string(here.join("flake.lock")).unwrap(), "theirs\n");
 
         // One that is only here, and that Git ignores, has the name of something new.
         fs::write(here.join(".git/info/exclude"), "local\n").unwrap();

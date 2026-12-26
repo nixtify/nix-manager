@@ -39,7 +39,7 @@ pub use files::{File, Files};
 pub use folders::{Folder, Standing};
 pub use git::{Entry, Repo};
 pub use lines::{Piece, Side};
-pub use sync::{Direction, Exchange, Traffic, Winner};
+pub use sync::{Direction, Exchange, Traffic, Winner, others};
 pub use trouble::explain;
 #[cfg(test)]
 pub use {changes::Source, folders::Size};
@@ -274,6 +274,7 @@ impl Order {
     }
 
     pub fn run(&self, dots: &Dots, live: &Live, cancel: &Cancel) -> Result<Done> {
+        sync::no_link(&dots.repo)?;
         match self {
             Self::Sync(order) => sync::run(dots, order, live, cancel),
             Self::Adopt { name, in_spite } => dots.adopt(name, *in_spite, live, cancel),

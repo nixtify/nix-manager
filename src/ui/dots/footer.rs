@@ -14,7 +14,7 @@ use super::{
     known::{Choice, Known},
 };
 use crate::engine::{
-    dots::{Change, Direction, State},
+    dots::{Change, Direction, State, others},
     history::Task,
 };
 
@@ -104,7 +104,13 @@ fn words_for(known: &Known, state: &State, choice: &Choice) -> (String, String) 
         (1, _) => return ("One file needs you".into(), "Changed on both sides".into()),
         (count, _) => return (format!("{count} files need you"), "Changed on both sides".into()),
     };
-    (title, answered(known, state))
+    let detail = match traffic.along.len() {
+        count if count > 0 && known.refusal.is_none() && !known.is_asking => {
+            format!("{} {} along", others(count), if count == 1 { "comes" } else { "come" })
+        }
+        _ => answered(known, state),
+    };
+    (title, detail)
 }
 
 /// "3 changes wait"
@@ -195,6 +201,9 @@ mod tests {
         assert_eq!(title(&state), "2 changes from laptop");
         state.traffic.waiting.push(sample("b/z", Some("desk")));
         assert_eq!(title(&state), "3 changes from others");
+        state.traffic.along = vec!["flake.nix".into()];
+        let (known, choice) = known(&state);
+        assert_eq!(words_for(&known, &state, &choice).1, "1 other file of the configuration comes along");
         state.problem = Some(Problem::new("Broken", ""));
         assert_eq!(title(&state), "Broken");
     }

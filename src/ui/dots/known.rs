@@ -72,6 +72,8 @@ pub struct Choice {
     pub version: Option<String>,
     /// The version that stays, for files that both sides have changed.
     pub winners: BTreeMap<PathBuf, Winner>,
+    /// What the server had when they were chosen.
+    pub seen: Option<String>,
 }
 
 impl Known {
@@ -95,6 +97,11 @@ impl Refusal {
 impl Choice {
     /// Forgets what is not there any more, and finds something to look at.
     pub fn fit(&mut self, state: &State, needs_login: bool) {
+        if self.seen != state.traffic.there {
+            // An answer is about two versions that somebody has seen, and one of them can be new now.
+            self.winners.clear();
+            self.seen.clone_from(&state.traffic.there);
+        }
         self.winners.retain(|file, _| state.traffic.conflicts.contains(file));
         let is_there = |name: &OsString| state.folders.iter().any(|folder| folder.name == *name);
         // Without a login the page says how to get one, except to somebody who wants to see a folder all the same.

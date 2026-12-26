@@ -58,8 +58,11 @@ pub struct Exchange {
     pub direction: Direction,
     /// The commits that have nothing to do with the dots and may be sent all the same, by their `id`.
     pub agreed: Vec<String>,
-    /// The version that stays, for each file of `State::conflicts`. A name can be something that is no text.
+    /// The version that stays, for each file of `Traffic::conflicts`. A name can be something that is no text.
     pub winners: Vec<(OsString, Winner)>,
+    /// `Traffic::there` from when these were chosen. If the others have changed one of the files since, that is a new
+    /// question.
+    pub seen: Option<String>,
 }
 
 /// What is different here from the server, and what does not fit.
@@ -69,6 +72,10 @@ pub struct Traffic {
     pub unsent: Vec<Change>,
     /// Changes that are not here yet.
     pub waiting: Vec<Change>,
+    /// Files that have nothing to do with the dots, but come with them, because they are in the same commits.
+    pub along: Vec<PathBuf>,
+    /// The last commit on the server.
+    pub there: Option<String>,
     /// Files that were changed on both sides in a way that does not fit together. Each is in both lists above.
     pub conflicts: Vec<PathBuf>,
     /// All commits that would be sent, the newest first. Those that are foreign need a yes.
@@ -86,6 +93,7 @@ impl Traffic {
     }
 
     fn fill(&mut self, repo: &Repo) -> Result<()> {
+        no_link(repo)?;
         let branch = repo.branch();
         // The branch comes first, because half of a merge also leaves files that nobody can read.
         let (branch, loose) = match (branch, repo.loose()) {
@@ -95,6 +103,7 @@ impl Traffic {
         self.others = loose.others;
         let here = branch.as_ref().map_or("HEAD", |branch| &branch.here).to_string();
         let there = branch.as_ref().ok().and_then(|branch| branch.there.clone());
+        self.there.clone_from(&there);
         let base = there.as_ref().and_then(|there| repo.base(&here, there)).unwrap_or_else(|| here.clone());
         // Without a server, at least the changes since the last commit are known.
         self.unsent = changes::since(repo, &base, Path::new(""), &loose)?;
@@ -106,6 +115,7 @@ impl Traffic {
         }
         let incoming = repo.log(&format!("{here}..{there}"), None, RECENT)?;
         self.waiting = changes::between(repo, &base, &there, &incoming)?;
+        self.along = repo.foreign(&base, &there)?;
         if base == here && loose.dots.is_empty() {
             return Ok(());
         }
@@ -134,6 +144,19 @@ fn by_size(repo: &Repo, loose: &Loose) -> (Vec<PathBuf>, Vec<PathBuf>) {
     loose.dots.iter().cloned().partition(|file| loose.out.contains(file) || size(file) <= MOST_BYTES)
 }
 
+/// Behind a link, everything would be outside of the repository, and nobody else would get it.
+pub fn no_link(repo: &Repo) -> Result<(), Problem> {
+    let folder = repo.folder.join(CONFIG);
+    if !folder.is_symlink() {
+        return Ok(());
+    }
+    let place = crate::paths::display(&folder);
+    let problem = Problem::new(format!("{place} is a link"), "Put a real folder in its place.");
+    Err(problem
+        .because("Git does not look behind it, so no other computer gets what is in there.")
+        .after_change())
+}
+
 fn does_not_fit(repo: &Repo, files: &[PathBuf]) -> Problem {
     let names: Vec<String> = files.iter().map(|file| file.display().to_string()).collect();
     let place = crate::paths::display(&repo.folder);
@@ -156,18 +179,21 @@ struct Try<'a> {
     /// How many changes came and went, and files that stay because of their size.
     got: usize,
     sent: usize,
+    /// How many files came that have nothing to do with the dots.
+    along: usize,
     too_large: Vec<PathBuf>,
 }
 
 pub fn run(dots: &Dots, order: &Exchange, live: &Live, cancel: &Cancel) -> Result<Done> {
     let copies = Copies::new(&dots.copies, "conflict")?;
-    let mut sync = Try { dots, order, live, cancel, copies, got: 0, sent: 0, too_large: Vec::new() };
+    let mut sync =
+        Try { dots, order, live, cancel, copies, got: 0, sent: 0, along: 0, too_large: Vec::new() };
     for _ in 0..TRIES {
         match sync.once() {
             Ok(Pushed::Sent) => return Ok(sync.done(None)),
             Ok(Pushed::TooLate) => {}
             // The files here are new already, and that has to be said.
-            Err(error) if error.is::<Cancelled>() && sync.got > 0 => {
+            Err(error) if error.is::<Cancelled>() && sync.got + sync.along > 0 => {
                 return Ok(sync.done(Some("Stopped before everything was sent")));
             }
             Err(error) => return Err(error),
@@ -203,6 +229,7 @@ impl Try<'_> {
         let has_news = base != there;
         let incoming = repo.log(&format!("{here}..{there}"), None, RECENT)?;
         let news = if has_news { changes::between(repo, &base, &there, &incoming)? } else { Vec::new() };
+        let along = if has_news && self.gets() { repo.foreign(&base, &there)? } else { Vec::new() };
         // If the new commits have nothing to do with the changes here, they come first, and no merge is needed.
         let is_apart = !news.iter().any(|new| loose.dots.iter().any(|file| touch(file, &new.path)));
         if self.gets() && has_news && base == here && is_apart {
@@ -214,6 +241,11 @@ impl Try<'_> {
             let (small, large) = by_size(repo, &loose);
             self.too_large = large;
             if !small.is_empty() {
+                for file in loose.staged.iter().filter(|file| small.contains(file)) {
+                    if let Some(bytes) = repo.staged(file)? {
+                        self.copies.write(&Path::new("staged").join(file.strip_prefix(CONFIG)?), &bytes)?;
+                    }
+                }
                 repo.commit(&small, &loose.out, &self.message()?, live)?;
                 here = repo.branch()?.here;
                 if self.sends() {
@@ -238,6 +270,8 @@ impl Try<'_> {
                 let from = new.by.as_ref().and_then(|commit| commit.computer()).unwrap_or_default();
                 live.line(new.path.display().to_string(), from);
             }
+            self.along += along.len();
+            along.iter().for_each(|file| live.line(file.display().to_string(), "not of the dots"));
         }
         if !self.sends() || tip == there {
             return Ok(Pushed::Sent);
@@ -284,7 +318,8 @@ impl Try<'_> {
         let mut open = Vec::new();
         for file in &merged.conflicts {
             let name = file.strip_prefix(CONFIG)?;
-            match self.order.winners.iter().find(|(known, _)| name == Path::new(known)) {
+            let winner = self.order.winners.iter().find(|(known, _)| name == Path::new(known));
+            match winner.filter(|_| self.has_seen(name, there)) {
                 Some((_, Winner::Mine)) => winners.push((file.clone(), here.to_string())),
                 Some((_, Winner::Theirs)) => winners.push((file.clone(), there.to_string())),
                 None => open.push(name.display().to_string()),
@@ -317,6 +352,13 @@ impl Try<'_> {
         repo.act(self.live, &arguments, b"")
     }
 
+    /// Whether a file on the server is still the one that somebody has chosen for or against.
+    fn has_seen(&self, name: &Path, there: &str) -> bool {
+        let Some(seen) = &self.order.seen else { return false };
+        let versions = self.dots.repo.identities(&[seen.clone(), there.into()], name);
+        seen == there || versions.is_ok_and(|versions| versions.len() == 2 && versions[0] == versions[1])
+    }
+
     /// Keeps the version of one side.
     fn keep(&self, file: &Path, side: &str, commit: &str) -> Result<()> {
         for (about, name) in parts(&self.dots.repo.tree(commit, file)?).filter_map(halves) {
@@ -338,6 +380,7 @@ impl Try<'_> {
         let count = |number: usize| if number == 1 { "1 change".into() } else { format!("{number} changes") };
         let mut text = match (self.got, self.sent) {
             _ if instead.is_some() => instead.unwrap_or_default().into(),
+            (0, 0) if self.along > 0 => format!("Got {}", others(self.along)),
             (0, 0) if self.order.direction == Direction::Get => "There is nothing new".into(),
             (0, 0) if self.order.direction == Direction::Send => "There is nothing to send".into(),
             (0, 0) => "Everything is the same already".into(),
@@ -345,6 +388,9 @@ impl Try<'_> {
             (got, 0) => format!("Got {}", count(got)),
             (got, sent) => format!("Got {} and sent {sent}", count(got)),
         };
+        if self.along > 0 && self.got + self.sent > 0 {
+            text += &format!(", and {}", others(self.along));
+        }
         let mut large = self.too_large.iter().filter_map(|file| file.file_name());
         if let Some(name) = large.next() {
             let rest = large.count();
@@ -353,6 +399,15 @@ impl Try<'_> {
         }
         self.live.result(text.clone());
         Done { text, is_bad: instead.is_some() || !self.too_large.is_empty(), copies: self.copies.folder() }
+    }
+}
+
+/// The files that come along because the dots are in the same repository.
+pub fn others(count: usize) -> String {
+    if count == 1 {
+        "1 other file of the configuration".into()
+    } else {
+        format!("{count} other files of the configuration")
     }
 }
 

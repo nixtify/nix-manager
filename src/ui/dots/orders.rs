@@ -100,10 +100,7 @@ impl App {
         }
         match copies {
             Some(copies) if is_sync => {
-                self.tell(
-                    format!("Both versions of what was changed on both sides are in “{copies}”"),
-                    false,
-                );
+                self.tell(format!("What was replaced is in “{copies}”"), false);
             }
             Some(copies) => text += &format!(". What was there before is in “{copies}”"),
             None => {}
@@ -115,10 +112,11 @@ impl App {
     /// somebody has seen them.
     pub(super) fn sync_dots(self: &Rc<Self>, direction: Direction) {
         let Some(state) = self.dots.borrow().state.clone() else { return };
-        let winners = &self.choices.borrow().dots.winners;
-        let winners = winners.iter().map(|(file, winner)| (file.clone().into_os_string(), *winner)).collect();
+        let choice = &self.choices.borrow().dots;
+        let winners =
+            choice.winners.iter().map(|(file, winner)| (file.clone().into_os_string(), *winner)).collect();
         let direction = useful(direction, &state.traffic);
-        let exchange = Exchange { direction, winners, agreed: Vec::new() };
+        let exchange = Exchange { direction, winners, seen: choice.seen.clone(), agreed: Vec::new() };
         let foreign: Vec<&Entry> = state.traffic.foreign().collect();
         if direction == Direction::Get || foreign.is_empty() {
             self.obey(Order::Sync(exchange));

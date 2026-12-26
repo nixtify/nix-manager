@@ -122,6 +122,11 @@ impl Dots {
         self.obey(Order::Sync(exchange))
     }
 
+    /// Somebody looks at the page and chooses.
+    fn choose(&self, winners: Vec<(OsString, Winner)>) -> Exchange {
+        Exchange { winners, seen: self.state().traffic.there, ..exchange(Direction::Both) }
+    }
+
     fn sync(&self, direction: Direction) -> Done {
         self.exchange(exchange(direction))
             .unwrap_or_else(|error| panic!("{error}: {}", Problem::of(&error).excerpt))
@@ -734,9 +739,9 @@ fn a_conflict_is_solved_file_by_file() {
     assert_eq!(desk.state().traffic.conflicts.len(), 2);
 
     let winners = vec![("a/x".into(), Winner::Theirs), ("b/y".into(), Winner::Mine)];
-    let one = Exchange { winners: winners[..1].to_vec(), ..exchange(Direction::Both) };
+    let one = desk.choose(winners[..1].to_vec());
     assert_eq!(Problem::of(&desk.exchange(one).unwrap_err()).title, "“b/y” was changed on both sides");
-    let done = desk.exchange(Exchange { winners, ..exchange(Direction::Both) }).unwrap();
+    let done = desk.exchange(desk.choose(winners)).unwrap();
     assert_eq!(done.text, "Got 3 changes and sent 1");
     assert_eq!(desk.get("config/a/x/inside"), "a folder now\n");
     assert_eq!((desk.get("config/b/y"), desk.get("config/b/free")), ("mine\n".into(), "theirs\n".into()));
@@ -754,6 +759,75 @@ fn a_conflict_is_solved_file_by_file() {
 }
 
 #[test]
+fn an_answer_is_about_what_somebody_has_seen() {
+    let lab = Lab::new("seen");
+    let (desk, laptop) = (&lab.desk, &lab.laptop);
+    desk.put("config/b/y", "mine\n");
+    laptop.put("config/b/y", "first\n");
+    laptop.sync(Direction::Send);
+    desk.ask().unwrap();
+    let order = desk.choose(vec![("b/y".into(), Winner::Mine)]);
+    laptop.put("config/b/y", "second\n");
+    laptop.sync(Direction::Send);
+    let error = desk.exchange(order).unwrap_err();
+    assert_eq!(Need::of(&error), Some(Need::Answer));
+    assert_eq!(Problem::of(&error).title, "“b/y” was changed on both sides");
+    assert_eq!((lab.on_server("config/b/y"), desk.get("config/b/y")), ("second\n".into(), "mine\n".into()));
+    // Something else that is new does not make it another question.
+    let order = desk.choose(vec![("b/y".into(), Winner::Mine)]);
+    laptop.put("config/a/x", "new\n");
+    laptop.sync(Direction::Send);
+    desk.exchange(order).unwrap();
+    assert_eq!((lab.on_server("config/b/y"), desk.get("config/a/x")), ("mine\n".into(), "new\n".into()));
+}
+
+#[test]
+fn an_earlier_version_that_was_staged_is_kept() {
+    let lab = Lab::new("staged");
+    let desk = &lab.desk;
+    desk.put("config/b/y", "staged\n");
+    git(&desk.repo.folder, &["add", "config/b/y"]);
+    // Without anything after that there is only one version.
+    desk.put("config/a/x", "also\n");
+    git(&desk.repo.folder, &["add", "config/a/x"]);
+    desk.put("config/b/y", "now\n");
+    let copies = desk.sync(Direction::Send).copies.unwrap();
+    assert_eq!(lab.on_server("config/b/y"), "now\n");
+    assert_eq!(fs::read_to_string(copies.join("staged/b/y")).unwrap(), "staged\n");
+    assert!(!copies.join("staged/a").exists());
+}
+
+#[test]
+fn what_comes_along_is_said() {
+    let lab = Lab::new("along");
+    let (desk, laptop) = (&lab.desk, &lab.laptop);
+    laptop.put("config/a/x", "new\n");
+    laptop.put("other.nix", "new\n");
+    laptop.commit("Both");
+    git(&laptop.repo.folder, &["push", "--quiet", "origin", "main"]);
+    desk.ask().unwrap();
+    let traffic = desk.state().traffic;
+    assert_eq!((traffic.waiting.len(), traffic.along), (1, vec!["other.nix".into()]));
+    assert_eq!(desk.sync(Direction::Get).text, "Got 1 change, and 1 other file of the configuration");
+    assert_eq!((desk.get("other.nix"), desk.state().traffic.along.len()), ("new\n".into(), 0));
+}
+
+#[test]
+fn a_link_out_of_the_repository_is_not_followed() {
+    let lab = Lab::new("config-link");
+    let desk = &lab.desk;
+    let elsewhere = lab._folder.0.join("elsewhere");
+    fs::rename(desk.shared(), &elsewhere).unwrap();
+    symlink(&elsewhere, desk.shared()).unwrap();
+    fs::create_dir(desk.config.join("notes")).unwrap();
+    fs::write(desk.config.join("notes/file"), "mine\n").unwrap();
+    assert!(desk.state().problem.unwrap().title.ends_with("repo/config is a link"));
+    let adopt = Order::Adopt { name: "notes".into(), in_spite: true };
+    assert!(Problem::of(&desk.obey(adopt).unwrap_err()).title.ends_with("is a link"));
+    assert!(!desk.config.join("notes").is_symlink() && !elsewhere.join("notes").exists());
+}
+
+#[test]
 fn one_side_deleted_what_the_other_changed() {
     for (winner, exists) in [(Winner::Mine, false), (Winner::Theirs, true)] {
         let lab = Lab::new(&format!("deleted-{exists}"));
@@ -763,7 +837,7 @@ fn one_side_deleted_what_the_other_changed() {
         lab.desk.ask().unwrap();
         assert_eq!(lab.desk.state().traffic.conflicts, [Path::new("b/y")]);
         let winners = vec![("b/y".into(), winner)];
-        lab.desk.exchange(Exchange { winners, ..exchange(Direction::Both) }).unwrap();
+        lab.desk.exchange(lab.desk.choose(winners)).unwrap();
         assert_eq!(lab.desk.shared().join("b/y").exists(), exists);
         assert_eq!(lab.desk.state().traffic.unsent.len(), 0);
     }
@@ -851,7 +925,7 @@ fn a_file_that_was_let_go_here_and_changed_there() {
     desk.put("config/b/y", "a secret\n");
     desk.ask().unwrap();
     assert_eq!(desk.state().traffic.conflicts, [Path::new("b/y")]);
-    let choose = |winner| Exchange { winners: vec![("b/y".into(), winner)], ..exchange(Direction::Both) };
+    let choose = |winner| desk.choose(vec![("b/y".into(), winner)]);
     // Even then, nothing takes the place of a file that is in no commit.
     let problem = Problem::of(&desk.exchange(choose(Winner::Theirs)).unwrap_err());
     assert_eq!(problem.title, "Files that Git does not know are in the way");
@@ -1311,7 +1385,7 @@ fn the_real_command_and_this_work_together() {
     assert_eq!(gave_up(&log), Some(1_798_230_071));
     assert_eq!(laptop.state().traffic.conflicts, [Path::new("b/y")]);
     let winners = vec![("b/y".into(), Winner::Mine)];
-    laptop.exchange(Exchange { winners, ..exchange(Direction::Both) }).unwrap();
+    laptop.exchange(laptop.choose(winners)).unwrap();
     laptop.obey(Order::Automatic(true)).unwrap();
     assert!(tell(laptop, "auto").0 && tell(desk, "sync").0);
     assert_eq!(desk.get("config/b/y"), "laptop\n");

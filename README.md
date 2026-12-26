@@ -185,14 +185,16 @@ noctalia msg plugins enable nixtify/nix-manager
 
 ## What it changes
 
-- **`flake.lock`**, once the new system is built. If a build fails or you stop it, the old file stays.
+- **`flake.lock`**, once the new system is built. If a build fails or you stop it, the old file stays. New commits that
+  you get can bring their own, but never replace one that you have not committed.
 - **Your generations**, when you switch, go back or remove some.
 - **Your own profile**, when you install, update or remove a program.
 - **The switches of `features.nix`**, only if your configuration works with `nxctl` and only those that you change.
 - **Your lists of programs**, one line for each change. A new list is made known to Git with `git add`.
 - **The dots**, only if your configuration works with `dots` and only when you ask. A sync commits what has changed in
   the folder `config/` of its repository and pushes it. Other commits go along only after a yes, and what is replaced is
-  kept in `~/.local/state/nix-manager/dots`.
+  kept in `~/.local/state/nix-manager/dots`. What others have changed in the rest of the repository comes with their
+  dots, and the page says so before.
 
 It never writes anything else into your configuration, and never commits or pushes anything else. New commits of the
 configuration are shown, and fetched only when you ask.

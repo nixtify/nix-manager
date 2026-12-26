@@ -82,6 +82,8 @@ pub struct Loose {
     pub new: Vec<PathBuf>,
     /// Those among them that Git was told to forget. If they are still here, it ignores them, and nobody else gets them.
     pub out: BTreeSet<PathBuf>,
+    /// Those among them with an earlier version that was staged. It is in no commit, and nowhere else.
+    pub staged: Vec<PathBuf>,
     /// How many others there are. Nothing in here ever touches them.
     pub others: usize,
 }
@@ -274,6 +276,8 @@ impl Repo {
             if !file.ends_with(b"/") {
                 loose.new.extend(state.starts_with(b"??").then(|| path(file)));
                 loose.out.extend(state.starts_with(b"D").then(|| path(file)));
+                let is_staged = b"MTARC".contains(&state[0]) && state[1] != b' ';
+                loose.staged.extend(is_staged.then(|| path(file)));
                 loose.dots.insert(path(file));
             }
         }
@@ -296,6 +300,12 @@ impl Repo {
         let text = self.read_below(&ask, below, &[])?;
         let place = Path::new(CONFIG).join(below);
         Ok(parts(&text).filter_map(|file| Some(path(file).strip_prefix(&place).ok()?.into())).collect())
+    }
+
+    /// Files outside of the dots that are different in two commits.
+    pub fn foreign(&self, one: &str, other: &str) -> Result<Vec<PathBuf>> {
+        let text = self.read(&["diff", "--name-only", "-z", "--no-renames", one, other, "--"], b"")?;
+        Ok(parts(&text).map(path).filter(|file| !file.starts_with(CONFIG)).collect())
     }
 
     pub fn base(&self, one: &str, other: &str) -> Option<String> {
@@ -460,6 +470,20 @@ impl Repo {
         let text = self.read(&["cat-file", "--batch-check=%(objectname)", "-Z"], &input)?;
         let is_id = |answer: &&str| answer.bytes().all(|byte| byte.is_ascii_hexdigit());
         Ok(parts(&text).map(|part| str::from_utf8(part).ok().filter(is_id).map(str::to_string)).collect())
+    }
+
+    /// The bytes of a file as it was staged. A link or another repository has none that are worth to be kept.
+    pub fn staged(&self, file: &Path) -> Result<Option<Vec<u8>>> {
+        let mut command = self.command(&["ls-files", "--stage", "-z", "--"]);
+        command.arg(file);
+        let text = answer(run::output(command, b"")?)?;
+        // "100644 1f2e… 0", a tab and the name.
+        let about = parts(&text).next().and_then(halves).map(|(about, _)| about);
+        let id = about
+            .as_deref()
+            .filter(|about| about.starts_with("100"))
+            .and_then(|about| about.split(' ').nth(1));
+        id.map(|id| self.blob(id)).transpose()
     }
 
     /// The bytes of a file as it was once.

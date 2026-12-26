@@ -293,10 +293,11 @@ impl App {
                 live.step("Get", "Getting the new commits");
                 pull::pull(&place, live)
             },
-            |app, count| {
+            |app, arrived| {
                 app.preview.replace(None);
-                format!("{} arrived. Build the system to use what is new", words::count(count, "commit"))
-                    .into()
+                let commits = words::count(arrived.commits, "commit");
+                let versions = if arrived.has_lock { ", with other versions of the sources" } else { "" };
+                format!("{commits} arrived{versions}. Build the system to use what is new").into()
             },
         );
     }
