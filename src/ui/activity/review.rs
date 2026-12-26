@@ -1,6 +1,6 @@
 //! The new system is built. Before anything happens, this says what it brings.
 
-use std::rc::Rc;
+use std::{collections::BTreeMap, rc::Rc};
 
 use gtk::prelude::*;
 
@@ -23,6 +23,7 @@ use crate::engine::{
     prepare::Prepared,
     store,
     store::{Changes, Kind},
+    switches::Values,
 };
 
 /// Writes below the steps what comes with the new system.
@@ -106,9 +107,9 @@ pub fn answers(app: &Rc<App>, prepared: &Prepared, is_current: bool) -> Bar {
         bar = bar.action(discard.quiet());
     }
     if !is_current {
-        let (updates, switches) = (app.chosen_updates(), prepared.switches.clone());
+        // The new one takes over everything that this one has changed.
         let building = Rc::clone(app);
-        let build = move || building.prepare(updates.clone(), switches.clone(), Vec::new());
+        let build = move || building.prepare(BTreeMap::new(), Values::new(), Vec::new());
         return bar.action(Action::new("refresh", "Build again", build).best());
     }
     if prepared.is_same {
