@@ -15,6 +15,7 @@ use gtk::{cairo, glib, prelude::*};
 use super::{
     drawings::{Blocks, paint, rounded},
     look,
+    mosaic::Air,
     motion::{self, Spring},
     narrow,
     widgets::{card, column, label, line, px, pxf, set_class, set_text, titled},
@@ -42,6 +43,8 @@ const KEPT: usize = 240;
 const SEEN: f64 = 0.02;
 /// A column with its gap, and the gap.
 const COLUMN: (f32, f32) = (10.0, 3.0);
+/// The least height of a bar, and the one with several rows of blocks that it takes where there is room.
+const BAR: (f32, f32) = (12.0, 60.0);
 
 /// What it shows, and how it gets there.
 #[derive(Default)]
@@ -153,7 +156,7 @@ impl Gauge {
             number
         });
         heat.set_visible(false);
-        let blocks = (!is_graph || !is_console).then(|| Rc::new(Blocks::new(12.0)));
+        let blocks = (!is_graph || !is_console).then(|| Rc::new(Blocks::new(BAR.0)));
         if let Some(blocks) = &blocks {
             blocks.tint(color);
             blocks.area.update_property(&[gtk::accessible::Property::Label(name)]);
@@ -161,7 +164,13 @@ impl Gauge {
         let area = blocks.as_ref().map_or_else(|| graph(&state, color), |blocks| blocks.area.clone());
         let widget = if is_console {
             let card = card(10.0);
-            card.append(&area);
+            let picture = line(0.0);
+            picture.set_vexpand(true);
+            picture.append(&area);
+            if !is_graph {
+                picture.append(&Air::new(BAR));
+            }
+            card.append(&picture);
             if let Some(more) = more {
                 card.append(more);
             }
@@ -178,8 +187,8 @@ impl Gauge {
             whole.set_margin_bottom(px(6.0));
             whole.upcast()
         };
-        // It is as tall as what stands beside it.
-        widget.set_vexpand(false);
+        // In the console, a taller window is more picture.
+        widget.set_vexpand(is_console && is_graph);
         widget.set_widget_name(&name.to_lowercase());
         Self { widget, heat, figure, state, area, blocks }
     }
@@ -261,12 +270,6 @@ impl Live {
 
     pub fn has_graphics(&self) -> bool {
         self.graphics.is_some()
-    }
-
-    /// Whether the graphs take the room that nothing else needs. Bars stay as they are.
-    pub fn set_growing(&self, grows: bool) {
-        let gauges = [&self.processor, &self.memory].into_iter().chain(self.graphics.iter().flatten());
-        gauges.filter(|gauge| gauge.blocks.is_none()).for_each(|gauge| gauge.widget.set_vexpand(grows));
     }
 
     /// Looks every second, until somebody closes the page. This has a thread of its own that sleeps nearly all the

@@ -14,10 +14,9 @@ use super::{
     module::is_console,
 };
 
-const FRAMED: [Plan; 2] = [
-    Plan { from: 520.0, map: &["ab", "cd", "ef"] },
-    Plan { from: 0.0, map: &["a", "b", "c", "d", "e", "f"] },
-];
+const FRAMED: [Plan; 2] = [Plan { from: 520.0, map: &["ab", "cd", "ef"] }, STACKED];
+/// Beside another module there is height for all of them, however wide it is.
+const STACKED: Plan = Plan { from: 0.0, map: &["a", "b", "c", "d", "e", "f"] };
 /// The same without a frame. One row has no room for the way to the generations, which stand right above it.
 const PLAIN: [Plan; 4] = [
     Plan { from: 1180.0, map: &["abcdf"] },
@@ -64,8 +63,13 @@ impl Shortcuts {
         let widget = if is_console() {
             let card = card(0.0);
             card.add_css_class("keyboard");
+            // Together they are as tall as the module beside them.
+            grid.set_vexpand(true);
+            grid.stack(&STACKED, 0.0);
             card.append(&grid);
-            titled("Shortcuts", None, &card)
+            let whole = titled("Shortcuts", None, &card);
+            whole.set_vexpand(false);
+            whole
         } else {
             grid.upcast()
         };

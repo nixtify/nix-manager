@@ -88,7 +88,7 @@ fn glances(changes: &Changes) -> Vec<Entry> {
     let counts = counts.into_iter().filter(|(.., count)| *count > 0);
     let counts = counts.map(|(name, detail, count)| Entry::new(name, detail, figure(count)));
     let growth = Some(words::growth(changes.growth)).filter(|growth| !growth.is_empty());
-    counts.chain(growth.map(|growth| Entry::new("On the disk", "", growth))).collect()
+    counts.chain(growth.map(|growth| Entry::new("System size", "", growth))).collect()
 }
 
 /// What can be done with the new system.
@@ -141,7 +141,7 @@ mod tests {
         let rows = glances(&changes);
         let rows: Vec<_> = rows.iter().map(|row| (&*row.name, &*row.about)).collect();
         assert_eq!(rows[0], ("Settings files", "3"));
-        assert_eq!((rows.len(), rows[1].0), (2, "On the disk"));
+        assert_eq!((rows.len(), rows[1].0), (2, "System size"));
         assert!(glances(&Changes::default()).is_empty());
     }
 }

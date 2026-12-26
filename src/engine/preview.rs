@@ -4,7 +4,8 @@
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
     fs,
-    time::Instant,
+    path::Path,
+    time::{Duration, Instant},
 };
 
 use anyhow::Result;
@@ -12,9 +13,11 @@ use anyhow::Result;
 use super::{
     explain::Problem,
     generations,
+    history::{History, Task},
     index::{self, Index},
-    live::Live,
+    live::{Item, Live},
     lock::Input,
+    past::Past,
     place::{self, Place},
     prepare::{self, Worked},
     store::{self, Changes, Graph, Packages},
@@ -32,8 +35,21 @@ pub struct Preview {
     pub updates: BTreeMap<String, String>,
     pub changes: Changes,
     pub exact: Option<Exact>,
+    /// `None` as long as nobody knows.
+    pub restart: Option<Restart>,
     /// Why there is nothing to guess from.
     pub trouble: Option<Problem>,
+}
+
+/// What only a restart can replace.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Restart {
+    /// The kernel, with its new version.
+    Kernel(String),
+    /// Something else that the computer starts with.
+    Start,
+    /// Nothing, as far as anybody can say before the system is built.
+    Nothing,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -44,6 +60,10 @@ pub struct Exact {
     pub builds: usize,
     /// Packages that no server has, so that this computer has to build them. Settings are built as well, but quickly.
     pub built_here: Vec<String>,
+    /// How long these took the last times, as far as the history knows.
+    pub took: BTreeMap<String, Duration>,
+    /// How large the packages are that are replaced, unpacked.
+    pub replaced: u64,
 }
 
 impl Preview {
@@ -62,6 +82,7 @@ impl Preview {
         let found: Vec<_> = missing.into_iter().filter(is_here).cloned().collect();
         self.changes.list.extend(found);
         self.changes.sort();
+        self.restart = new_kernel(&kernel(), &self.changes).or(self.restart.take());
     }
 }
 
@@ -83,6 +104,8 @@ pub fn guess(installed: &Packages, inputs: &[Input], updates: &BTreeMap<String, 
             preview.changes = index.estimate(installed);
         }
     }
+    // Whether anything else needs a restart, only Nix knows.
+    preview.restart = new_kernel(&kernel(), &preview.changes);
     Ok(preview)
 }
 
@@ -100,10 +123,12 @@ pub fn exact(
     if seconds >= QUICK {
         let _ = place::remember(&place::cache(TOOK), &seconds);
     }
+    let changes = changes(installed, &worked);
     Ok(Preview {
         updates: updates.clone(),
-        changes: changes(installed, &worked),
-        exact: Some(summary(&worked)),
+        restart: Some(restart(&kernel(), &changes, &worked)),
+        changes,
+        exact: Some(summary(installed, &worked)),
         trouble: None,
     })
 }
@@ -113,13 +138,70 @@ pub fn exact_took() -> Option<u64> {
     place::recall(&place::cache(TOOK))
 }
 
-fn summary(worked: &Worked) -> Exact {
+/// The package that the kernel of the running system comes from.
+fn kernel() -> String {
+    let path = store::target(Path::new(generations::RUNNING).join("kernel")).unwrap_or_default();
+    store::split_name(&path).0.to_string()
+}
+
+fn new_kernel(kernel: &str, changes: &Changes) -> Option<Restart> {
+    let change = changes.list.iter().find(|change| change.name == kernel)?;
+    Some(Restart::Kernel(change.after.clone()))
+}
+
+fn restart(kernel: &str, changes: &Changes, worked: &Worked) -> Restart {
+    let starts = |path: &String| {
+        let (name, _) = store::split_name(path);
+        name == kernel || name.starts_with("initrd")
+    };
+    let other = || {
+        if worked.fetches.iter().chain(&worked.builds).any(starts) {
+            Restart::Start
+        } else {
+            Restart::Nothing
+        }
+    };
+    new_kernel(kernel, changes).unwrap_or_else(other)
+}
+
+/// How large the installed packages are that something new comes for. Of several versions, only as many are replaced as
+/// there are new ones.
+fn replaced(installed: &Packages, fetches: &[String]) -> u64 {
+    let mut arriving: BTreeMap<&str, usize> = BTreeMap::new();
+    for path in fetches {
+        *arriving.entry(store::split_name(path).0).or_default() += 1;
+    }
+    let sizes = arriving.into_iter().filter_map(|(name, count)| {
+        let package = installed.0.get(name).filter(|package| package.count() > 0)?;
+        Some(package.size / package.count() as u64 * count.min(package.count()) as u64)
+    });
+    sizes.sum()
+}
+
+/// How long these packages took to build the last times.
+fn took(names: &[String]) -> BTreeMap<String, Duration> {
+    if names.is_empty() {
+        return BTreeMap::new();
+    }
+    // It asks about builds only, and those count from every kind of job.
+    let past = Past::read(&History::open(), &Task::CleanUp);
+    let known = names.iter().filter_map(|name| {
+        let item = Item { name: name.clone(), version: "new".into(), ..Item::default() };
+        Some((name.clone(), past.build(&item)?))
+    });
+    known.collect()
+}
+
+fn summary(installed: &Packages, worked: &Worked) -> Exact {
+    let built_here = built_here(&worked.builds);
     Exact {
         download: worked.download,
         unpacked: worked.unpacked,
         fetches: worked.fetches.len(),
         builds: worked.builds.len(),
-        built_here: built_here(&worked.builds),
+        took: took(&built_here),
+        built_here,
+        replaced: replaced(installed, &worked.fetches),
     }
 }
 
@@ -175,6 +257,42 @@ mod tests {
         let list = changes(&installed, &worked).list;
         let list: Vec<_> = list.iter().map(|one| (one.name.as_str(), one.after.as_str())).collect();
         assert_eq!(list, [("mesa", "26.3"), ("mpv", "0.42")]);
+    }
+
+    #[test]
+    fn a_restart_is_for_what_the_computer_starts_with() {
+        let path = |name: &str| format!("/nix/store/00qyr7b83jxs7chgnazgzlncj36812jr-{name}");
+        let worked = |names: &[&str]| Worked {
+            fetches: names.iter().map(|name| path(name)).collect(),
+            ..Worked::default()
+        };
+        let mut installed = Packages::default();
+        let package = Package { versions: BTreeSet::from(["7.2.2".to_string()]), ..Default::default() };
+        installed.0.insert("linux".into(), package);
+        let say = |names: &[&str]| {
+            let worked = worked(names);
+            restart("linux", &changes(&installed, &worked), &worked)
+        };
+        assert_eq!(say(&["linux-7.2.4", "mpv-1"]), Restart::Kernel("7.2.4".into()));
+        // The same version, made in another way.
+        assert_eq!(say(&["linux-7.2.2"]), Restart::Start);
+        assert_eq!(say(&["initrd-linux-7.2.2.drv"]), Restart::Start);
+        assert_eq!(say(&["mpv-1", "linux-pam-1.7"]), Restart::Nothing);
+    }
+
+    #[test]
+    fn what_stays_is_not_replaced() {
+        let package = |size: u64, count: usize| Package {
+            size,
+            paths: (0..count).map(|at| at.to_string()).collect(),
+            ..Default::default()
+        };
+        let mut installed = Packages::default();
+        installed.0.insert("mpv".into(), package(80, 1));
+        installed.0.insert("python3".into(), package(300, 3));
+        let new = ["mpv-2", "mpv-2-man", "python3-3.14", "gcc-15"];
+        let new = new.map(|name| format!("/nix/store/00qyr7b83jxs7chgnazgzlncj36812jr-{name}"));
+        assert_eq!(replaced(&installed, &new), 180);
     }
 
     #[test]

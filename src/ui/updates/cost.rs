@@ -1,37 +1,45 @@
-//! How much there is to get and to do. The guess knows only how many packages change, the rest is up to Nix.
+//! What the chosen update takes: how many packages change, what to download and to build, and how much larger the system
+//! gets. The guess knows only the packages, the rest is up to Nix.
 
-use std::rc::Rc;
+use std::{rc::Rc, time::Duration};
 
-use gtk::prelude::*;
+use gtk::{Align, pango::EllipsizeMode, prelude::*};
 
 use super::{
     super::{
         App,
+        drawings::Lamps,
         outlook::Outlook,
+        overview::module::{Headline, is_console},
         pane::Pane,
-        widgets::{Figure, Slot, column, icon, label, line, paragraph, px, set_class, set_text, spinner},
+        widgets::{
+            Slot, column, icon, label, line, paragraph, px, separator, set_text, spinner, whole_on_hover,
+        },
         words,
     },
     Act, last_time,
 };
-use crate::engine::preview::Exact;
+use crate::engine::preview::{Exact, Preview, Restart};
 
-/// More packages than this to build take long enough to say so.
+/// More packages than this to build take long enough to say so, if nobody knows how long.
 const MANY_BUILDS: usize = 5;
+/// So long can the names of packages be until only their number is said.
+const NAMES: usize = 24;
 
-/// Four numbers and one line about them. As long as only Nix knows most of them, it says that in their place. It is
-/// always equally tall.
+/// The same rows in every state, so that it is always equally tall. As long as only Nix knows what is in the last three,
+/// one sentence stands in their place.
 pub struct Cost {
     pub pane: Pane,
     app: Rc<App>,
+    count: Headline,
+    restart: gtk::Label,
     known: gtk::Stack,
-    figures: [Figure; 4],
-    guess: Figure,
+    values: [gtk::Label; 3],
     text: gtk::Label,
-    /// What there is to say or to do about it. It keeps its place when that is nothing.
-    below: gtk::Box,
-    signs: [(gtk::Widget, Sign); 3],
-    line: gtk::Label,
+    /// What comes and what it replaces, one after the other.
+    lamps: Lamps,
+    aside: gtk::Box,
+    signs: [(gtk::Widget, Sign); 2],
     act: Slot<Option<Act>>,
 }
 
@@ -39,96 +47,104 @@ pub struct Cost {
 enum Sign {
     Nothing,
     Working,
-    Computer,
     Alert,
 }
 
-/// What it says apart from the numbers.
-#[derive(Debug, PartialEq, Eq)]
-struct Words {
-    /// In the place of the numbers that nobody knows.
-    text: String,
-    /// The line below.
+/// What it says and offers.
+#[derive(Debug, PartialEq)]
+struct Story {
+    large: String,
+    rest: &'static str,
+    restart: String,
+    /// To download, to build and on the disk, or a sentence in place of them.
+    facts: Result<[String; 3], String>,
     sign: Sign,
-    line: &'static str,
     act: Option<Act>,
 }
 
 impl Cost {
     pub fn new(app: &Rc<App>) -> Self {
-        let numbers = gtk::Grid::builder()
-            .column_homogeneous(true)
-            .column_spacing(px(12.0))
-            .row_spacing(px(12.0))
-            .build();
-        let figures: [Figure; 4] = std::array::from_fn(|_| Figure::new());
-        for (at, figure) in figures.iter().enumerate() {
-            numbers.attach(&figure.widget, at as i32 % 2, at as i32 / 2, 1, 1);
-        }
-        let (guessed, guess, text) = (column(8.0), Figure::new(), paragraph("", &["caption"]));
-        // However long it is, the pane keeps its height.
-        text.set_lines(2);
-        text.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        guessed.append(&guess.widget);
-        guessed.append(&text);
-        let known = gtk::Stack::new();
-        known.add_named(&guessed, Some("guess"));
-        known.add_named(&numbers, Some("numbers"));
+        let whole = column(8.0);
+        whole.set_margin_top(px(4.0));
+        whole.set_margin_bottom(px(12.0));
+        let (count, restart) = (Headline::new(), value());
+        whole.append(&count.widget);
+        let first = line(16.0);
+        let widths = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
+        let name = |text: &str| {
+            let name = label(text, &["fact", mono()]);
+            name.set_ellipsize(EllipsizeMode::None);
+            widths.add_widget(&name);
+            name
+        };
+        first.append(&name("Restart"));
+        first.append(&restart);
+        whole.append(&first);
+        whole.append(&separator());
 
-        let below = line(10.0);
-        below.add_css_class("takes");
-        let signs = [
-            (spinner().upcast(), Sign::Working),
-            (icon("cpu").upcast(), Sign::Computer),
-            (icon("alert").upcast(), Sign::Alert),
-        ];
-        for (sign, _) in &signs {
-            below.append(sign);
-        }
-        let (line, act) = (label("", &[]), Slot::new());
-        line.set_hexpand(true);
-        below.append(&line);
-        act.place.set_valign(gtk::Align::Center);
-        below.append(&act.place);
+        let (rest, names, facts) = (line(16.0), column(6.0), column(6.0));
+        ["Download", "To build", "On the disk"].iter().for_each(|text| names.append(&name(text)));
+        let values = [value(), value(), value()];
+        values.iter().for_each(|value| facts.append(value));
+        let text = paragraph("", &[mono(), "dim"]);
+        text.set_lines(3);
+        text.set_ellipsize(EllipsizeMode::End);
+        text.set_valign(Align::Start);
+        whole_on_hover(&text);
+        let known = gtk::Stack::builder().hexpand(true).build();
+        known.add_named(&text, Some("text"));
+        known.add_named(&facts, Some("facts"));
+        rest.append(&names);
+        rest.append(&known);
+        whole.append(&rest);
+        let lamps = Lamps::new();
+        lamps.area.set_margin_top(px(4.0));
+        whole.append(&lamps.area);
+
+        let (aside, act) = (line(8.0), Slot::new());
+        let signs = [(spinner().upcast(), Sign::Working), (icon("alert").upcast(), Sign::Alert)];
+        signs.iter().for_each(|(sign, _): &(gtk::Widget, _)| aside.append(sign));
+        aside.append(&act.place);
         let pane = Pane::new("What it takes");
-        pane.add_row(&known);
-        pane.add_row(&below);
-        Self { pane, app: Rc::clone(app), known, figures, guess, text, below, signs, line, act }
+        pane.set_aside(&aside);
+        pane.add_row(&whole);
+        Self { pane, app: Rc::clone(app), count, restart, known, values, text, lamps, aside, signs, act }
     }
 
     pub fn update(&self) {
         let app = &self.app;
-        let (has_news, took) = {
+        let (is_loaded, has_news, took) = {
             let data = app.data.borrow();
-            (!data.is_loaded || !data.news().is_empty(), data.exact_took)
+            (data.is_loaded, !data.news().is_empty(), data.exact_took)
         };
-        self.pane.set_visible(has_news);
+        self.pane.set_visible(has_news || !is_loaded);
+        // Before anything is read, it is not known either what is chosen.
+        let outlook = if is_loaded { app.outlook() } else { Outlook::Guessing };
         let preview = app.fitting_preview();
-        let count = preview.as_ref().map_or(0, |preview| preview.changes.list.len());
         let exact = preview.as_ref().and_then(|preview| preview.exact.as_ref());
-        match exact {
-            Some(exact) => {
-                for (figure, (number, name)) in self.figures.iter().zip(numbers(count, exact)) {
-                    figure.show(&number, name);
-                }
-            }
-            None => {
-                self.guess.widget.set_visible(count > 0);
-                self.guess.show(&format!("about {count}"), many(count, "package changes", "packages change"));
+        let Story { large, rest, restart, facts, sign, act } = story(&outlook, preview.as_deref(), took);
+        self.count.show(&large, rest);
+        set_text(&self.restart, &restart);
+        self.known.set_visible_child_name(if facts.is_ok() { "facts" } else { "text" });
+        match facts {
+            Ok(facts) => self.values.iter().zip(&facts).for_each(|(value, text)| {
+                set_text(value, text);
+            }),
+            Err(text) => {
+                set_text(&self.text, &text);
             }
         }
-        self.known.set_visible_child_name(if exact.is_some() { "numbers" } else { "guess" });
-        let words = about(&app.outlook(), exact, took);
-        set_text(&self.text, &words.text);
-        set_text(&self.line, words.line);
-        self.line.set_visible(!words.line.is_empty());
-        let built_here = exact.map(|exact| exact.built_here.join(", ")).filter(|names| !names.is_empty());
-        self.line.set_tooltip_text(built_here.as_deref());
-        for (widget, sign) in &self.signs {
-            widget.set_visible(*sign == words.sign);
+        let builds = exact.map(builds_in_full).filter(|text| !text.is_empty());
+        self.values[1].set_tooltip_text(builds.as_deref());
+        match exact.and_then(old_part) {
+            Some(part) => self.lamps.hollow(part),
+            None => self.lamps.fill(0.0),
         }
-        set_class(&self.below, "blank", words.line.is_empty() && words.act.is_none());
-        self.act.show(words.act, |place, act| {
+        for (widget, own) in &self.signs {
+            widget.set_visible(*own == sign);
+        }
+        self.aside.set_visible(sign != Sign::Nothing || act.is_some());
+        self.act.show(act, |place, act| {
             if let Some(act) = act {
                 place.append(&act.button(app, &["small"]));
             }
@@ -136,52 +152,114 @@ impl Cost {
     }
 }
 
-fn numbers(count: usize, exact: &Exact) -> [(String, &'static str); 4] {
-    let builds = exact.built_here.len();
-    [
-        (count.to_string(), many(count, "package changes", "packages change")),
-        (words::size(exact.download), "to download"),
-        (words::size(exact.unpacked), "unpacked"),
-        (builds.to_string(), many(builds, "package to build", "packages to build")),
-    ]
+fn mono() -> &'static str {
+    if is_console() { "mono" } else { "version" }
 }
 
-fn many(count: usize, one: &'static str, more: &'static str) -> &'static str {
-    if count == 1 { one } else { more }
+fn value() -> gtk::Label {
+    let value = label("", &[mono()]);
+    value.set_hexpand(true);
+    whole_on_hover(&value);
+    value
 }
 
-fn about(outlook: &Outlook, exact: Option<&Exact>, took: Option<u64>) -> Words {
-    let say = |text: String, sign, line, act| Words { text, sign, line, act };
-    match (outlook, exact) {
+fn story(outlook: &Outlook, preview: Option<&Preview>, took: Option<u64>) -> Story {
+    let exact = preview.and_then(|preview| preview.exact.as_ref());
+    let count = preview.map_or(0, |preview| preview.changes.list.len());
+    let (large, rest) = match outlook {
+        Outlook::NothingChosen => ("Nothing".into(), "is chosen"),
+        _ if exact.is_some() => (words::thousands(count), packages(count)),
+        _ if count > 0 => (format!("about {}", words::thousands(count)), packages(count)),
+        Outlook::Guessing | Outlook::Working => ("Finding out".into(), "which packages change"),
+        _ => ("Not known yet".into(), "which packages change"),
+    };
+    let restart = match preview.and_then(|preview| preview.restart.as_ref()) {
+        _ if *outlook == Outlook::NothingChosen => String::new(),
+        // There are many kernels in the list that the guess is from.
+        Some(Restart::Kernel(_)) if exact.is_none() => "probably, for a new kernel".into(),
+        Some(Restart::Kernel(version)) => format!("for Linux {version}"),
+        Some(Restart::Start) => "to complete it".into(),
+        Some(Restart::Nothing) => "probably not".into(),
+        None => "not known yet".into(),
+    };
+    let (facts, sign, act) = match (outlook, exact) {
         (Outlook::NothingChosen, _) => {
-            say("Tick a source to see what it takes.".into(), Sign::Nothing, "", None)
+            (Err("Tick a source to see what it takes.".into()), Sign::Nothing, None)
         }
         (Outlook::Failed(problem), _) => {
-            say(problem.title.clone(), Sign::Alert, "Would not work", Some(Act::Again))
+            (Err(format!("Would not work. {}", problem.title)), Sign::Alert, Some(Act::Again))
         }
-        (_, Some(exact)) => {
-            let (sign, line) = match exact.built_here.len() {
-                0 if exact.download == 0 => (Sign::Nothing, "Everything is here already"),
-                // The number above says it.
-                0 => (Sign::Nothing, ""),
-                1..MANY_BUILDS => (Sign::Computer, "Your computer builds these"),
-                _ => (Sign::Alert, "Building these can take long"),
-            };
-            say(String::new(), sign, line, None)
-        }
+        (_, Some(exact)) => (Ok([download(exact), builds(exact), disk(exact)]), Sign::Nothing, None),
         (Outlook::Working, _) => {
-            let text = format!("Nix works out the download and what to build. {}", last_time(took));
-            say(text, Sign::Working, "Working it out", Some(Act::Stop))
+            (Err(format!("Nix is working this out. {}", last_time(took))), Sign::Working, Some(Act::Stop))
         }
-        (Outlook::Later, _) => say("Nix can say more when this job is done.".into(), Sign::Nothing, "", None),
+        (Outlook::Later, _) => (Err("Nix can say more when this job is done.".into()), Sign::Nothing, None),
         (Outlook::Open, _) => {
-            let text = format!("Nix can work out the download and what to build. {}", last_time(took));
-            say(text, Sign::Nothing, "", Some(Act::Look))
+            (Err(format!("Nix can work this out. {}", last_time(took))), Sign::Nothing, Some(Act::Look))
         }
-        (Outlook::Guessing | Outlook::Exact, None) => {
-            say(String::new(), Sign::Working, "Finding out which packages change", None)
-        }
+        (Outlook::Guessing | Outlook::Exact, None) => (Err(String::new()), Sign::Working, None),
+    };
+    Story { large, rest, restart, facts, sign, act }
+}
+
+fn packages(count: usize) -> &'static str {
+    if count == 1 { "package changes" } else { "packages change" }
+}
+
+fn download(exact: &Exact) -> String {
+    if exact.download == 0 { "nothing, all of it is here".into() } else { words::size(exact.download) }
+}
+
+/// "linux and nvidia-x11, about 12 min"
+fn builds(exact: &Exact) -> String {
+    let names = exact.built_here.join(", ");
+    let what = match exact.built_here.len() {
+        0 => return "nothing".into(),
+        count if names.chars().count() > NAMES => words::count(count, "package"),
+        _ => names,
+    };
+    let known: Duration = exact.took.values().sum();
+    let is_short = known.as_secs() < 60;
+    let time = match exact.built_here.len() - exact.took.len() {
+        0 if is_short => "under a minute".into(),
+        0 => format!("about {}", words::span(known.as_secs() as i64)),
+        // Nobody has built the others here yet.
+        _ if !is_short => format!("more than {}", words::span(known.as_secs() as i64)),
+        unknown if unknown >= MANY_BUILDS => "can take long".into(),
+        _ => return what,
+    };
+    format!("{what}, {time}")
+}
+
+/// Every package with the time that it took.
+fn builds_in_full(exact: &Exact) -> String {
+    let lines = exact.built_here.iter().map(|name| match exact.took.get(name) {
+        Some(took) => format!("{name}, {} the last time", words::took(*took)),
+        None => format!("{name}, not built here before"),
+    });
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+/// "+3.4 GB, +212 MB after a clean up". What is replaced stays as long as an older system needs it.
+fn disk(exact: &Exact) -> String {
+    if exact.unpacked == 0 {
+        return "about the same".into();
     }
+    // What is only needed to build something comes as well.
+    let word = if exact.built_here.is_empty() { "" } else { "up to " };
+    let now = format!("{word}{}", words::growth(exact.unpacked as i64));
+    let later = words::growth(exact.unpacked as i64 - exact.replaced as i64);
+    match (exact.replaced, later.is_empty()) {
+        (0, _) => now,
+        (_, true) => format!("{now}, about the same after a clean up"),
+        _ => format!("{now}, {later} after a clean up"),
+    }
+}
+
+/// How much of all that comes and goes is what goes.
+fn old_part(exact: &Exact) -> Option<f64> {
+    let whole = exact.unpacked + exact.replaced;
+    (exact.unpacked > 0).then(|| exact.replaced as f64 / whole as f64)
 }
 
 #[cfg(test)]
@@ -189,33 +267,64 @@ mod tests {
     use super::*;
     use crate::engine::explain::Problem;
 
-    fn exact(download: u64, builds: usize) -> Exact {
-        let built_here = (0..builds).map(|at| at.to_string()).collect();
-        Exact { download, unpacked: download * 3, built_here, ..Exact::default() }
+    fn exact(names: &[&str], took: &[(&str, u64)]) -> Exact {
+        Exact {
+            download: 512_000_000,
+            unpacked: 3_400_000_000,
+            replaced: 3_200_000_000,
+            built_here: names.iter().map(|name| (*name).into()).collect(),
+            took: took.iter().map(|(name, time)| ((*name).into(), Duration::from_secs(*time))).collect(),
+            ..Exact::default()
+        }
     }
 
     #[test]
-    fn the_numbers_of_nix() {
-        let said = numbers(12, &exact(2_000_000, 1));
-        assert_eq!(said.clone().map(|(number, _)| number), ["12", "2.0 MB", "6.0 MB", "1"]);
-        assert_eq!((said[0].1, said[3].1), ("packages change", "package to build"));
+    fn how_long_the_builds_take() {
+        let say = |names: &[&str], took: &[(&str, u64)]| builds(&exact(names, took));
+        assert_eq!(say(&[], &[]), "nothing");
+        assert_eq!(say(&["linux", "mango"], &[("linux", 700), ("mango", 40)]), "linux, mango, about 12 min");
+        assert_eq!(say(&["linux", "mango"], &[("linux", 700)]), "linux, mango, more than 11 min");
+        assert_eq!(say(&["mango"], &[("mango", 40)]), "mango, under a minute");
+        assert_eq!(say(&["mango"], &[]), "mango");
+        assert_eq!(
+            say(&["one", "two", "three", "four", "five", "a-long-name"], &[]),
+            "6 packages, can take long"
+        );
     }
 
     #[test]
-    fn many_builds_are_worth_a_warning() {
-        let sign = |exact: Exact| about(&Outlook::Exact, Some(&exact), None).sign;
-        assert_eq!(sign(exact(1, 0)), Sign::Nothing);
-        assert_eq!(sign(exact(1, 2)), Sign::Computer);
-        assert_eq!(sign(exact(1, 5)), Sign::Alert);
+    fn how_much_larger_the_system_gets() {
+        assert_eq!(disk(&exact(&[], &[])), "+3.4 GB, +200.0 MB after a clean up");
+        assert_eq!(disk(&exact(&["mango"], &[])), "up to +3.4 GB, +200.0 MB after a clean up");
+        let smaller = Exact { unpacked: 3_000_000_000, ..exact(&[], &[]) };
+        assert_eq!(disk(&smaller), "+3.0 GB, −200.0 MB after a clean up");
+        assert_eq!(disk(&Exact { replaced: 0, ..exact(&[], &[]) }), "+3.4 GB");
+        assert_eq!(disk(&Exact::default()), "about the same");
+        assert_eq!(old_part(&Exact::default()), None);
     }
 
     #[test]
     fn what_nobody_knows_yet_can_be_asked_for() {
-        let act = |outlook: Outlook| about(&outlook, None, Some(22)).act;
+        let guess = Preview { restart: Some(Restart::Kernel("7.2.4".into())), ..Preview::default() };
+        let act = |outlook: Outlook| story(&outlook, Some(&guess), Some(22)).act;
         assert_eq!(act(Outlook::Open), Some(Act::Look));
         assert_eq!(act(Outlook::Working), Some(Act::Stop));
         assert_eq!(act(Outlook::Failed(Problem::default())), Some(Act::Again));
         assert_eq!(act(Outlook::Later), None);
-        assert!(about(&Outlook::Open, None, Some(22)).text.ends_with("It took 22\u{a0}s the last time."));
+        let open = story(&Outlook::Open, Some(&guess), Some(22));
+        assert_eq!(open.restart, "probably, for a new kernel");
+        let known = Preview { exact: Some(Exact::default()), ..guess.clone() };
+        assert_eq!(story(&Outlook::Exact, Some(&known), None).restart, "for Linux 7.2.4");
+        assert!(open.facts.unwrap_err().ends_with("It took 22\u{a0}s the last time."));
+        assert_eq!(story(&Outlook::NothingChosen, None, None).restart, "");
+    }
+
+    #[test]
+    fn what_nix_said_stands_in_every_row() {
+        let known =
+            Preview { exact: Some(exact(&[], &[])), restart: Some(Restart::Nothing), ..Preview::default() };
+        let story = story(&Outlook::Exact, Some(&known), None);
+        assert_eq!(story.facts.unwrap()[..2], ["512.0 MB".to_string(), "nothing".into()]);
+        assert_eq!((story.restart.as_str(), story.act, story.sign), ("probably not", None, Sign::Nothing));
     }
 }

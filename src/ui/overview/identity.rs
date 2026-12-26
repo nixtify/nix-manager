@@ -29,13 +29,17 @@ use crate::{
 };
 
 /// The logo beside the facts, or above them. Without a frame both stand in the middle of the page.
-const FRAMED: [Plan; 5] = [
+const FRAMED: [Plan; 7] = [
+    Plan { from: 860.0, map: &["lllff"] },
+    Plan { from: 690.0, map: &["lf"] },
     Plan { from: 640.0, map: &["llllfffff"] },
     Plan { from: 600.0, map: &["lllffff"] },
     Plan { from: 480.0, map: &["lllfffff"] },
     Plan { from: 340.0, map: &["lllfffff"] },
     Plan { from: 0.0, map: &["l", "f"] },
 ];
+/// Where a frame is taller than wide, both below each other are larger.
+const STACKED: Plan = Plan { from: 400.0, map: &["lllllllll", "..fffffff"] };
 const CENTERED: [Plan; 4] = [
     Plan { from: 1100.0, map: &["..llllllfffffff."] },
     Plan { from: 520.0, map: &["lf"] },
@@ -63,7 +67,7 @@ const REPEATED: [&str; 4] = ["Packages", "Memory", "Disk", "Generation"];
 /// Most computers have one graphics card, so the line for another one only comes when there is one.
 const SECOND_CARD: usize = 9;
 /// The least height of a line of the list, and the one it takes where there is room.
-const LINE: (f32, f32) = (20.0, 23.0);
+const LINE: (f32, f32) = (20.0, 28.0);
 /// How long a value takes to be decoded, and how much later the next one begins, in seconds.
 const DECODES: (f64, f64) = (0.5, 0.045);
 
@@ -132,6 +136,9 @@ impl Identity {
         list.append(&swatches());
         let sides = Mosaic::new(if is_console() { &FRAMED } else { &CENTERED }, 28.0);
         sides.set_vexpand(true);
+        if is_console() {
+            sides.stack(&STACKED, 1.0);
+        }
         sides.put('l', &logo);
         sides.put('f', &list);
         let release = data("");
@@ -146,7 +153,7 @@ impl Identity {
         } else {
             sides.upcast()
         };
-        // The configuration has more use for the room that is left.
+        // Beside the graphs it grows with them. Alone it would only stand between two gaps.
         widget.set_vexpand(!is_console());
         widget.set_widget_name("identity");
         Rc::new(Self {
