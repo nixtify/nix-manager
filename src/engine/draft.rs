@@ -64,6 +64,11 @@ impl Draft {
         self.steps.last().unwrap_or(&NOTHING)
     }
 
+    /// What was wanted before the last step.
+    pub fn before(&self) -> &Wanted {
+        self.steps.iter().nth_back(1).unwrap_or(&NOTHING)
+    }
+
     /// Takes one step.
     pub fn change(&mut self, change: impl FnOnce(&mut Wanted)) {
         let mut wanted = self.now().clone();
@@ -215,6 +220,7 @@ mod tests {
         draft.change(|wanted| drop(wanted.switches.insert("kernel".into(), Value::Switch(true))));
         draft.change(want("new", Some(line(OWN, "Work", true))));
         assert_eq!((draft.now().count(), draft.now().changes(&lists()).len()), (3, 2));
+        assert_eq!(draft.before().count(), 2);
         draft.undo();
         assert_eq!((draft.now().count(), draft.now().programs.contains_key("new")), (2, false));
 

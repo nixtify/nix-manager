@@ -50,31 +50,36 @@ impl App {
         self.choices.borrow_mut().draft.settle(&data.switches, data.home.lists());
     }
 
-    /// Takes steps back that cannot be written, and says why.
+    /// Takes the last step back if it cannot be written, and says why.
     fn try_lists(self: &Rc<Self>) {
-        let (place, wanted, changes) = {
+        let (place, wanted, before, changes) = {
             let (data, choices) = (self.data.borrow(), self.choices.borrow());
             let (Some(place), Some(lists)) = (data.place.clone(), data.home.lists()) else { return };
             let wanted = choices.draft.now().clone();
-            let changes = wanted.changes(lists);
-            (place, wanted, changes)
+            let (before, changes) = (choices.draft.before().changes(lists), wanted.changes(lists));
+            (place, wanted, before, changes)
         };
         if changes.is_empty() {
             return;
         }
         let app = Rc::clone(self);
         background(
-            move || lists::plan(&place, &changes).map(drop),
+            move || {
+                let Err(error) = lists::plan(&place, &changes) else { return Ok(None) };
+                // A file that nobody can read or write is no reason to forget what was chosen before.
+                Ok(Some((Problem::of(&error), lists::plan(&place, &before).is_ok())))
+            },
             move |result| {
-                let Err(error) = result else { return };
+                let result = result.unwrap_or_else(|error| Some((Problem::of(&error), false)));
+                let Some((problem, is_last_step)) = result else { return };
                 // Another step came in the meantime, and with it another try.
                 if *app.choices.borrow().draft.now() != wanted {
                     return;
                 }
-                let problem = Problem::of(&error);
                 app.tell(format!("{problem}. {}", problem.text()), true);
-                app.undo();
-                app.try_lists();
+                if is_last_step {
+                    app.undo();
+                }
                 // Perhaps somebody has changed the file, and the page still shows how it was.
                 app.load(false);
             },
