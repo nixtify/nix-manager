@@ -3,21 +3,25 @@
 
 use std::{
     env, fs,
+    fs::TryLockError,
     io::{BufRead, BufReader, Write},
-    os::unix::fs::MetadataExt,
+    os::unix::{fs::MetadataExt, process::CommandExt},
     path::{Path, PathBuf},
-    process::{Command, ExitCode, Stdio},
+    process::{self, Command, ExitCode, Stdio},
 };
 
 use anyhow::{Context, Result, bail};
 use serde_json::json;
 
+const STORE: &str = "/nix/store";
 const PROFILES: &str = "/nix/var/nix/profiles";
 const TOOLS: &str = "/run/current-system/sw/bin";
 /// What the configuration wants to happen after an update, see `programs.nix-manager.afterUpdate`.
 const AFTERWARDS: &str = "/etc/nix-manager/after-update";
 /// NixOS uses the same name, so that two programs cannot switch at the same time.
 const UNIT: &str = "nixos-rebuild-switch-to-configuration";
+/// Every switch holds this file for as long as it lasts, whoever has started it.
+const LOCK: &str = "/run/nixos/switch-to-configuration.lock";
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = env::args().skip(1).collect();
@@ -44,6 +48,7 @@ fn run(words: &[&str]) -> Result<i32> {
     if unsafe { libc::geteuid() } != 0 {
         bail!("This part needs admin rights");
     }
+    leave_session(words)?;
     // The first line means that the password was right.
     say(json!({ "ready": true }));
     match words {
@@ -61,14 +66,45 @@ fn run(words: &[&str]) -> Result<i32> {
     }
 }
 
+/// Starts this program once more, outside of the session of the user. Otherwise it would end together with that, for
+/// example because the desktop crashes, and the system would stay in the middle of a switch.
+fn leave_session(words: &[&str]) -> Result<()> {
+    // The number of the process stays the same, so this happens only once.
+    let unit = format!("nix-manager-{}.scope", process::id());
+    let is_outside = fs::read_to_string("/proc/self/cgroup")?.lines().any(|line| line.ends_with(&unit));
+    if is_outside || !Path::new("/run/systemd/system").is_dir() {
+        return Ok(());
+    }
+    let mut command = tool("systemd-run");
+    command.args(["--scope", "--collect", "--no-ask-password", "--quiet", &format!("--unit={unit}"), "--"]);
+    Err(command.arg(env::current_exe()?).args(words).exec()).context("Cannot leave the session")
+}
+
+/// Another switch would refuse this one in the middle, after the list of generations has changed.
+fn check_free() -> Result<()> {
+    // Nobody has switched since the start if the file is not there.
+    let Ok(lock) = fs::File::open(LOCK) else { return Ok(()) };
+    if matches!(lock.try_lock(), Err(TryLockError::WouldBlock)) {
+        bail!("Another switch is running");
+    }
+    Ok(())
+}
+
 /// Only something in the store that is a whole system.
 fn checked_system(path: &str) -> Result<PathBuf> {
     let real = fs::canonicalize(path).with_context(|| format!("{path} does not exist"))?;
-    let is_direct = real.parent() == Some(Path::new("/nix/store"));
-    if !is_direct || real != Path::new(path) || !real.join("bin/switch-to-configuration").is_file() {
+    let is_direct = real.parent() == Some(Path::new(STORE));
+    if !is_direct || real != Path::new(path) || switcher(&real).is_none() {
         bail!("{path} is not a system");
     }
     Ok(real)
+}
+
+/// The program that lets a system take over. Anybody can add a link to the store, so what counts is where it ends. From
+/// there on nobody can change anything.
+fn switcher(system: &Path) -> Option<PathBuf> {
+    let program = fs::canonicalize(system.join("bin/switch-to-configuration")).ok()?;
+    (program.starts_with(STORE) && program.is_file()).then_some(program)
 }
 
 fn generation(number: &str) -> Result<PathBuf> {
@@ -84,14 +120,19 @@ fn activate(system: &Path, action: &str) -> Result<i32> {
     use_profile(&["--set", &system.to_string_lossy()])?;
     say(json!({ "set": true }));
     let code = switch(system, action)?;
-    // The new system is there either way, so a problem here is none of the switch.
-    if Path::new(AFTERWARDS).is_file() {
-        let _ = tool("sh").arg(AFTERWARDS).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    // With 4, the new system is there and some services had trouble.
+    if matches!(code, 0 | 4) && Path::new(AFTERWARDS).is_file() {
+        let status = tool("sh").arg(AFTERWARDS).stdout(Stdio::null()).stderr(Stdio::null()).status();
+        // The switch has worked all the same.
+        if !status.is_ok_and(|status| status.success()) {
+            say(json!({ "line": "The commands of programs.nix-manager.afterUpdate have failed" }));
+        }
     }
     Ok(code)
 }
 
 fn use_profile(arguments: &[&str]) -> Result<()> {
+    check_free()?;
     let profile = format!("{PROFILES}/system");
     let status =
         tool("nix-env").args(["--profile", &profile]).args(arguments).stdout(Stdio::null()).status()?;
@@ -115,7 +156,7 @@ fn tool(name: &str) -> Command {
 
 /// Lets the new system take over. It runs as a service, so that it goes on even if the window is closed by it.
 fn switch(system: &Path, action: &str) -> Result<i32> {
-    let program = system.join("bin/switch-to-configuration");
+    let program = switcher(system).context("This is not a system")?;
     let has_systemd = Path::new("/run/systemd/system").is_dir();
     let mut command = if has_systemd {
         let mut command = tool("systemd-run");
@@ -196,21 +237,21 @@ fn real(path: &str) -> Option<PathBuf> {
 fn splash(name: &str) -> Result<i32> {
     let plain = |name: &str| {
         !name.is_empty()
-            && !name.starts_with('-')
+            && !name.starts_with(['-', '.'])
             && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
     };
-    let program = Path::new(TOOLS).join("plmf");
-    // Only a program that belongs to root may run as root.
-    if !fs::metadata(&program).is_ok_and(|data| data.uid() == 0) {
-        bail!("This system cannot change its boot splash");
-    }
-    let mut command = tool("plmf");
-    match name {
-        "--reset" => command.arg("reset"),
-        _ if plain(name) => command.args(["set", name]),
+    let arguments = match name {
+        "--reset" => vec!["reset"],
+        _ if plain(name) => vec!["set", name],
         _ => bail!("{name} is not a name"),
     };
+    // Only a program that belongs to root may run as root.
+    if !fs::metadata(Path::new(TOOLS).join("plmf")).is_ok_and(|data| data.uid() == 0) {
+        bail!("This system cannot change its boot splash");
+    }
     say(json!({ "step": "splash" }));
+    let mut command = tool("plmf");
+    command.args(arguments);
     forward(command)
 }
 
@@ -225,5 +266,10 @@ mod tests {
         assert!(generation("1; rm").is_err());
         assert!(generation("../1").is_err());
         assert!(clean(&["x"]).is_err());
+        assert!(
+            ["..", "-x", "a/b", ""].iter().all(|name| {
+                splash(name).is_err_and(|error| error.to_string().ends_with("is not a name"))
+            })
+        );
     }
 }

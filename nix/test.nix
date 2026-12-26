@@ -25,7 +25,19 @@ pkgs.testers.runNixOSTest {
           }
         });
       '';
-      specialisation.other.configuration.environment.etc."other".text = "yes";
+      # Takes long enough to end the session in the middle of a switch.
+      systemd.services.slow = {
+        wantedBy = [ "multi-user.target" ];
+        serviceConfig = {
+          ExecStart = "${pkgs.coreutils}/bin/sleep infinity";
+          ExecStop = "${pkgs.coreutils}/bin/sleep 15";
+        };
+        environment.VERSION = "1";
+      };
+      specialisation = {
+        other.configuration.environment.etc."other".text = "yes";
+        slow.configuration.systemd.services.slow.environment.VERSION = pkgs.lib.mkForce "2";
+      };
     };
 
   testScript =
@@ -56,6 +68,11 @@ pkgs.testers.runNixOSTest {
           refused("activate /etc switch", "is not a system")
           refused("activate /nix/store switch", "is not a system")
           refused("splash zoot", "cannot change its boot splash")
+          # Everybody can add something to the store that leads out of it again.
+          machine.succeed("mkdir -p /tmp/fake/bin; cp -L /run/current-system/bin/switch-to-configuration /tmp/own")
+          machine.succeed("ln -s /tmp/own /tmp/fake/bin/switch-to-configuration")
+          fake = machine.succeed("su - alice -c 'nix-store --add /tmp/fake'").strip()
+          refused(f"activate {fake} switch", "is not a system")
 
       with subtest("Switch"):
           machine.succeed(ask(f"activate {first} switch"))
@@ -83,5 +100,26 @@ pkgs.testers.runNixOSTest {
           machine.succeed(ask("clean 1 2"))
           left = machine.succeed("ls /nix/var/nix/profiles | grep system-").split()
           assert left == ["system-3-link"], left
+
+      with subtest("A switch goes on when the session ends"):
+          slow = machine.succeed(f"readlink -f {first}/specialisation/slow").strip()
+          machine.succeed("rm /root/after-update; systemctl start user@1000.service")
+          words = f"/run/wrappers/bin/pkexec {helper} activate {slow} switch"
+          machine.succeed(f"systemd-run --user -M alice@ --collect {words}")
+          machine.wait_until_succeeds("systemctl show -p ActiveState slow | grep deactivating")
+          machine.succeed("systemctl stop user@1000.service")
+          machine.wait_until_succeeds("test -e /root/after-update")
+          assert running() == slow
+          machine.succeed("systemctl is-active slow")
+
+      with subtest("Nothing changes while another switch is running"):
+          before = machine.succeed("ls -l /nix/var/nix/profiles; rm /root/after-update")
+          machine.succeed("systemd-run --unit=another flock /run/nixos/switch-to-configuration.lock ${pkgs.coreutils}/bin/sleep 600")
+          machine.wait_until_fails("flock -n /run/nixos/switch-to-configuration.lock true")
+          for words in [f"activate {first} switch", "generation 3 switch"]:
+              refused(words, "Another switch is running")
+          assert machine.succeed("ls -l /nix/var/nix/profiles") == before
+          machine.fail("test -e /root/after-update")
+          machine.succeed("systemctl stop another")
     '';
 }

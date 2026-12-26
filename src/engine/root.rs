@@ -170,6 +170,10 @@ pub fn run(
                 .after_change()
         })
     })?;
+    // It has begun while somebody typed the password.
+    if error == ahead::another_switch().title {
+        return Err(ahead::another_switch().into());
+    }
     if !error.is_empty() {
         return Err(Problem::new(error, ASK_FOR_HELP)
             .because("The part for admin rights stopped with this.")
