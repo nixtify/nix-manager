@@ -10,7 +10,7 @@ use std::{
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-use super::place;
+use super::{explain::Problem, known, place};
 use crate::{paths, util};
 
 /// One file with its text before and after.
@@ -44,13 +44,14 @@ impl Edit {
         let edit = Self(files);
         // Comes first, so that nothing is lost if the computer stops right now.
         place::remember(note, &edit)?;
-        for file in &edit.0 {
-            if let Err(error) = write(&file.path, &file.after) {
-                edit.undo_with(note)?;
-                return Err(error);
-            }
+        let written = edit.rewrite(|file| (&file.before, &file.after));
+        if matches!(&written, Ok(others) if others.is_empty()) {
+            return Ok(Some(edit));
         }
-        Ok(Some(edit))
+        edit.undo_with(note)?;
+        let names = known::names(&written?);
+        let problem = Problem::new(format!("Somebody has changed {names} in the meantime"), "Try again.");
+        Err(problem.because("That was just now, and it stays as it is.").into())
     }
 
     /// Puts the old texts back. The answer names the files that stay as they are, because somebody has changed them since.
@@ -70,11 +71,16 @@ impl Edit {
         let (mut others, mut result) = (Vec::new(), Ok(()));
         for file in &self.0 {
             let (from, to) = texts(file);
+            let name = paths::display(&file.path);
+            // One that does not work does not keep the others from it.
             match fs::read_to_string(&file.path) {
-                // One that does not work does not keep the others from it.
                 Ok(text) if text == *from => result = result.and(write(&file.path, to)),
                 Ok(text) if text == *to => {}
-                _ => others.push(paths::display(&file.path)),
+                Err(error) if ![ErrorKind::NotFound, ErrorKind::InvalidData].contains(&error.kind()) => {
+                    // Nobody knows what is in it now, so it is not done yet.
+                    result = result.and(Err(error).with_context(|| format!("Cannot read {name}")));
+                }
+                _ => others.push(name),
             }
         }
         result.map(|()| others)
@@ -158,6 +164,36 @@ mod tests {
         fs::write(&files[0].path, "mine").unwrap();
         assert_eq!(edit.undo_with(&note).unwrap(), [paths::display(&files[0].path)]);
         assert_eq!(texts(&files), ["mine", "old"]);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn what_somebody_writes_just_before_stays() {
+        let (note, folder, files) = start("before");
+        fs::write(&files[1].path, "mine").unwrap();
+        let error = Edit::make_with(&note, files.clone()).unwrap_err().to_string();
+        assert!(error.contains("two in the meantime"), "{error}");
+        assert_eq!(texts(&files), ["old", "mine"]);
+        assert!(!note.exists());
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn what_cannot_be_read_is_tried_again() {
+        let (note, folder, files) = start("unreadable");
+        let edit = Edit::make_with(&note, files.clone()).unwrap().unwrap();
+        // Rights stop everybody but root, and a folder in its place stops root as well.
+        let aside = folder.join("aside");
+        fs::rename(&files[0].path, &aside).unwrap();
+        fs::create_dir(&files[0].path).unwrap();
+        assert!(edit.undo_with(&note).is_err());
+        assert_eq!(fs::read_to_string(&files[1].path).unwrap(), "old");
+        assert!(note.exists());
+        fs::remove_dir(&files[0].path).unwrap();
+        fs::rename(&aside, &files[0].path).unwrap();
+        assert!(edit.undo_with(&note).unwrap().is_empty());
+        assert_eq!(texts(&files), ["old", "old"]);
+        assert!(!note.exists());
         fs::remove_dir_all(folder).unwrap();
     }
 
