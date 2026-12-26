@@ -129,7 +129,7 @@ const PATIENCE: Duration = Duration::from_millis(1500);
 const TEXT: u64 = 256 << 10;
 
 /// Names that stand right before something secret.
-const KEYS: [&str; 10] = [
+const KEYS: [&str; 13] = [
     "password",
     "passwd",
     "passphrase",
@@ -139,6 +139,9 @@ const KEYS: [&str; 10] = [
     "api_key",
     "api-key",
     "private_key",
+    "privatekey",
+    "presharedkey",
+    "psk",
     "credential",
 ];
 
@@ -282,6 +285,8 @@ mod tests {
             "-----BEGIN OPENSSH PRIVATE KEY-----",
             "Authorization: Bearer abc123def456",
             "github_tokens: abc-def-ghi",
+            "PrivateKey = onlyletters",
+            "wifi.psk=onlyletters",
         ] {
             assert_eq!(secret_line(&format!("a = 1\n{line}\n")), Some(2), "{line}");
         }
