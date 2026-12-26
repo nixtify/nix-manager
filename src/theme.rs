@@ -1,6 +1,7 @@
 //! Colors and shape, taken from Noctalia when it is there.
 
 use std::{
+    collections::HashSet,
     fs,
     path::{Path, PathBuf},
 };
@@ -239,49 +240,57 @@ pub fn has_noctalia() -> bool {
 
 /// Merges Noctalia's files in the order it uses itself: later files win.
 fn noctalia_config() -> Table {
-    let mut merged = Table::new();
+    let mut files = Files::default();
     let system = std::env::var("XDG_CONFIG_DIRS").unwrap_or_else(|_| "/etc/xdg".into());
-    for directory in system.split(':').rev().filter(|directory| !directory.is_empty()) {
-        read_directory(&Path::new(directory).join("noctalia"), &mut merged, 0);
+    let system = system.split(':').rev().filter(|directory| !directory.is_empty());
+    for directory in system.map(|directory| Path::new(directory).join("noctalia")).chain([noctalia_dir()]) {
+        files.known.clear();
+        files.read_directory(&directory);
     }
-    read_directory(&noctalia_dir(), &mut merged, 0);
     if let Some(table) = read_table(&noctalia_state()) {
-        merge(&mut merged, table);
+        merge(&mut files.merged, table);
     }
-    merged
+    files.merged
 }
 
 fn read_table(path: &Path) -> Option<Table> {
     fs::read_to_string(path).ok()?.parse().ok()
 }
 
-fn read_directory(directory: &Path, merged: &mut Table, depth: u8) {
-    let mut files: Vec<PathBuf> = fs::read_dir(directory)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|extension| extension == "toml"))
-        .collect();
-    files.sort();
-    files.iter().for_each(|file| read_file(file, merged, depth));
+/// Files that can include each other. As in Noctalia, each counts only once, where it comes first.
+#[derive(Default)]
+struct Files {
+    merged: Table,
+    known: HashSet<PathBuf>,
 }
 
-/// Included files come first, so the file that includes them has the last word.
-fn read_file(path: &Path, merged: &mut Table, depth: u8) {
-    let Some(table) = read_table(path) else { return };
-    let includes = table.get("include").and_then(|include| include.get("files")).and_then(Value::as_array);
-    if depth < 4 {
+impl Files {
+    fn read_directory(&mut self, directory: &Path) {
+        let mut files: Vec<PathBuf> = fs::read_dir(directory)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|extension| extension == "toml"))
+            .collect();
+        files.sort();
+        files.iter().for_each(|file| self.read(file));
+    }
+
+    /// Included files come first, so the file that includes them has the last word.
+    fn read(&mut self, path: &Path) {
+        if !fs::canonicalize(path).is_ok_and(|path| self.known.insert(path)) {
+            return;
+        }
+        let Some(table) = read_table(path) else { return };
+        let includes =
+            table.get("include").and_then(|include| include.get("files")).and_then(Value::as_array);
         for include in includes.into_iter().flatten().filter_map(Value::as_str) {
             let target = path.parent().unwrap_or(path).join(paths::expand(include));
-            if target.is_dir() {
-                read_directory(&target, merged, depth + 1);
-            } else {
-                read_file(&target, merged, depth + 1);
-            }
+            if target.is_dir() { self.read_directory(&target) } else { self.read(&target) }
         }
+        merge(&mut self.merged, table);
     }
-    merge(merged, table);
 }
 
 fn merge(into: &mut Table, from: Table) {
@@ -398,6 +407,7 @@ pub fn connect() -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::util::Scratch;
 
     #[test]
     fn colors_are_parsed_and_mixed() {
@@ -414,6 +424,21 @@ mod tests {
         merge(&mut merged, "[shell]\ncorner_radius_scale = 0.0".parse().unwrap());
         assert_eq!(number(&merged["shell"]["corner_radius_scale"]), Some(0.0));
         assert_eq!(merged["shell"]["font_family"].as_str(), Some("Inter"));
+    }
+
+    #[test]
+    fn every_file_is_read_once() {
+        let scratch = Scratch::new("theme-include");
+        // Each of them includes all of them.
+        for number in 0..40 {
+            let text = format!("last = {number}\nn{number} = 1\n[include]\nfiles = [\".\", \"none\"]\n");
+            fs::write(scratch.0.join(format!("{number:02}.toml")), text).unwrap();
+        }
+        let mut files = Files::default();
+        files.read_directory(&scratch.0);
+        // The first one includes the others, so it has the last word.
+        assert_eq!(files.merged["last"].as_integer(), Some(0));
+        assert_eq!((files.known.len(), files.merged.len()), (40, 42));
     }
 
     #[test]
