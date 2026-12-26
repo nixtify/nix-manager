@@ -70,9 +70,10 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
     last ones. `picture.rs` is what all drawings have in common, `columns.rs`, `cores.rs` and `blocks.rs` are the
     drawings, `device.rs` is a pane that can grow, `plans.rs` its maps. `order.rs` sorts the list, `ending.rs` asks
     before something is ended, and `bar.rs` is what stands in the bar.
-  - `storage/`: `bar.rs` is the bar, `parts.rs` its legend, `content.rs` what is in one part, `gains.rs` the ways to get
-    more room. `settings/`: `rows.rs` has rows that know their value in the file and say when it is wrong, `halves.rs` puts
-    panes into two columns. `system/`: `facts.rs` has what the switches are called and need, `rows.rs` shows them.
+  - `storage/`: `bar.rs` is the bar, `parts.rs` its legend, `content.rs` what is in one part, `why.rs` says who needs a
+    version, and `gains.rs` has the ways to get more room. `settings/`: `rows.rs` has rows that know their value in the
+    file and say when it is wrong, `halves.rs` puts panes into two columns. `system/`: `facts.rs` has what the switches
+    are called and need, `rows.rs` shows them.
   - `jobs.rs` runs a job from its start to its end. In `jobs/`, `orders.rs` has everything that somebody can ask for,
     `finding.rs` reads the system and looks for updates, `records.rs` shows jobs that are over. `outlook.rs` finds out
     what the chosen update would bring.
@@ -123,8 +124,9 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
 - What can be done with a page stands in the bar below it, the best action last: `Living::bar` returns it as a value.
   Something for the page as a whole, like "Check", stands at the right of its `Head`. That something has worked is said
   by the button itself (`App::answer`), everything else that is said in passing by a message (`App::tell`).
-- A list of many things is a `List`. Its rows have a key, and their order never changes under the mouse. Its search is a
-  `Seek`, flat in the first row of the pane, so that Ctrl+F, "/" and Esc work.
+- A list of many things is a `List`. Its rows have a key, and their order never changes under the mouse. A row that
+  opens says so with `Row::opens`, and what is below it are rows of the list as well. No row ever gets taller. Its
+  search is a `Seek`, flat in the first row of the pane, so that Ctrl+F, "/" and Esc work.
 - A new job needs its words in `Name::of` (`spot.rs`), short enough for the sidebar.
 - One `primary` button per page. The window stays usable at half and a third of a monitor, and at the 460 px of the side
   panel.

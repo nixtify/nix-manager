@@ -33,6 +33,11 @@ impl Link {
     pub fn shell(&self) -> Option<&Path> {
         shell(self.places.first()?)
     }
+
+    /// The place that says most about it: the project of a shell, or the first of the links.
+    pub fn place(&self) -> Option<&Path> {
+        self.shell().or_else(|| self.places.first().map(PathBuf::as_path))
+    }
 }
 
 /// The project that has this link for its development shell. `direnv` keeps many links for one of them.

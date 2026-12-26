@@ -1,7 +1,7 @@
 //! What is in the chosen part of the store: the largest packages first, and above them who needs it if that is a
 //! question.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, collections::BTreeSet, rc::Rc};
 
 use gtk::{glib::markup_escape_text, prelude::*};
 
@@ -9,20 +9,20 @@ use super::{
     super::{
         App,
         drawings::Blocks,
-        list::{List, Row},
+        list::{Arrow, List, Row},
+        page::{Page, What},
         pane::Pane,
-        widgets::{column, label, line, px, set_text},
+        widgets::{column, copy_text, label, line, px, set_text, small_icon},
         words,
     },
-    Quiet, Silence, listed, name, parts,
+    NAMES, Quiet, Silence, listed, name, parts,
+    why::why,
 };
 use crate::engine::usage::{self, Keeper, Part, SMALL, Usage};
 
 /// How wide a row has to be at 100% before there are two of them side by side, and its blocks.
 const WIDTH: f32 = 480.0;
 const BLOCKS: f32 = 63.0;
-/// More letters than this say less than a number of versions.
-const VERSIONS: usize = 24;
 
 pub struct Content {
     pub pane: Pane,
@@ -31,12 +31,12 @@ pub struct Content {
     keepers: gtk::Box,
     rows: [Entry; 4],
     list: List<Entry>,
-    shown: RefCell<(Part, Vec<Shown>, usage::Content)>,
+    shown: RefCell<(Part, Vec<Shown>, usage::Content, BTreeSet<String>)>,
     quiet: Quiet,
 }
 
 impl Content {
-    pub fn new() -> Self {
+    pub fn new(app: &Rc<App>) -> Self {
         let pane = Pane::new("What is in it");
         let count = label("", &["caption"]);
         pane.set_aside(&count);
@@ -48,12 +48,14 @@ impl Content {
         }
         pane.add_row(&keepers);
         let list = List::new(WIDTH, 2, Entry::new);
+        let acting = Rc::clone(app);
+        list.when_opened(move |shown: &Shown| act(&acting, shown));
         pane.set_content(&list.widget);
         Self { pane, count, keepers, rows, list, shown: RefCell::default(), quiet: Quiet::new() }
     }
 
     pub fn update(&self, app: &Rc<App>) {
-        let part = app.choices.borrow().part;
+        let (part, open) = (app.choices.borrow().part, app.choices.borrow().unfolded.clone());
         let data = app.data.borrow();
         let content = data.usage.contents.get(&part).cloned().unwrap_or_default();
         let keepers = if part == Part::Other { keepers(&data.usage) } else { Vec::new() };
@@ -65,7 +67,7 @@ impl Content {
         let silence = Silence::of(app).or_else(|| (count == 0).then(|| nothing(part)));
         self.quiet.say(app, &self.pane, silence);
 
-        let now = (part, keepers, content);
+        let now = (part, keepers, content, open);
         if *self.shown.borrow() == now {
             return;
         }
@@ -74,10 +76,27 @@ impl Content {
             now.1.get(at).into_iter().for_each(|shown| row.show(shown));
         }
         self.keepers.set_visible(!now.1.is_empty());
-        self.list.set(packages(&now.2));
+        self.list.set(packages(part, &now.2, &now.3));
         if self.shown.replace(now).0 != part {
             self.list.start();
         }
+    }
+}
+
+/// Shows the versions of a package or hides them, and copies the place of one of them.
+fn act(app: &Rc<App>, shown: &Shown) {
+    if let Some(is_open) = shown.opens {
+        let mut choices = app.choices.borrow_mut();
+        if is_open {
+            choices.unfolded.remove(&shown.key)
+        } else {
+            choices.unfolded.insert(shown.key.clone())
+        };
+        drop(choices);
+        app.changed_on(&[Page::Storage], What::CHOICE);
+    } else if !shown.paths.is_empty() {
+        copy_text(&shown.paths.join("\n"));
+        app.tell(format!("Copied {}", words::count(shown.paths.len(), "path")), false);
     }
 }
 
@@ -94,6 +113,7 @@ fn nothing(part: Part) -> Silence {
 /// What one row shows.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Shown {
+    key: String,
     name: String,
     /// Quiet words after the name, and more of them for whoever points at it.
     about: String,
@@ -101,6 +121,10 @@ struct Shown {
     size: u64,
     /// Compared to the largest one or to all. Nothing for many small things together.
     part: Option<f64>,
+    /// Whether its versions are shown, if there are several.
+    opens: Option<bool>,
+    /// Where one of these versions is in the store. Only its row has this.
+    paths: Vec<String>,
 }
 
 /// Who needs what is in use elsewhere. Together they are all of it.
@@ -118,10 +142,11 @@ fn keepers(usage: &Usage) -> Vec<Shown> {
         };
         Shown {
             name: name.into(),
-            about: listed(&needed_by),
+            about: listed(&needed_by, NAMES),
             hint: needed_by.join("\n"),
             size: *size,
             part: Some(*size as f64 / usage.other.max(1) as f64),
+            ..Shown::default()
         }
     };
     let mut rows: Vec<Shown> = usage.keepers.iter().filter(|(_, size)| **size >= SMALL).map(row).collect();
@@ -131,37 +156,65 @@ fn keepers(usage: &Usage) -> Vec<Shown> {
     rows
 }
 
-fn packages(content: &usage::Content) -> Vec<Shown> {
-    let most = content.largest.first().map_or(1, |item| item.size.max(1));
-    let row = |item: &usage::Item| {
-        let (about, hint) = versions(item);
-        let part = Some(item.size as f64 / most as f64);
-        Shown { name: item.name.clone(), about, hint, size: item.size, part }
+fn packages(part: Part, content: &usage::Content, open: &BTreeSet<String>) -> Vec<Shown> {
+    let most = content.largest.first().map_or(1, |item| item.size.max(1)) as f64;
+    let rows = |item: &usage::Item| {
+        let count = item.versions.iter().filter(|version| !version.number.is_empty()).count();
+        let opens = (count > 1).then(|| open.contains(&item.name));
+        let about = match count {
+            0 if item.paths > 1 => format!("{} times", words::thousands(item.paths)),
+            0 => String::new(),
+            1 => item.versions[0].number.clone(),
+            _ => words::count(count, "version"),
+        };
+        let own = Shown {
+            key: item.name.clone(),
+            name: item.name.clone(),
+            about,
+            size: item.size,
+            part: Some(item.size as f64 / most),
+            opens,
+            ..Shown::default()
+        };
+        let below: Vec<Shown> = match opens {
+            Some(true) => item.versions.iter().map(|one| version(part, &item.name, one, most)).collect(),
+            _ => Vec::new(),
+        };
+        std::iter::once(own).chain(below)
     };
     let (count, size) = content.others;
     let others = (count > 0).then(|| Shown {
+        key: "more".into(),
         name: format!("{} more", words::thousands(count)),
         about: "all of them smaller".into(),
         size,
         ..Shown::default()
     });
-    content.largest.iter().map(row).chain(others).collect()
+    content.largest.iter().flat_map(rows).chain(others).collect()
 }
 
-/// Several versions of a package in one line, and what there is to say about them on pointing.
-fn versions(item: &usage::Item) -> (String, String) {
-    let all = item.versions.join(", ");
-    match item.versions.len() {
-        0 if item.paths > 1 => (format!("{} times", words::thousands(item.paths)), String::new()),
-        0 | 1 => (all, String::new()),
-        count if all.len() > VERSIONS => (words::count(count, "version"), all),
-        _ => (all, String::new()),
+/// The row of one version.
+fn version(part: Part, package: &str, version: &usage::Version, most: f64) -> Shown {
+    let (about, names) = why(package, part, &version.need);
+    let hint = [names.join("\n"), version.paths.join("\n"), "Enter or a click copies this".into()];
+    Shown {
+        key: format!("{package} {}", version.number),
+        name: if version.number.is_empty() { "No version".into() } else { version.number.clone() },
+        about,
+        hint: hint.into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join("\n\n"),
+        size: version.size,
+        part: Some(version.size as f64 / most),
+        opens: None,
+        paths: version.paths.clone(),
     }
 }
 
 /// A row: a name with quiet words after it, blocks for the size, and the size.
 struct Entry {
     widget: gtk::Box,
+    turn: Arrow,
+    /// Says that a click copies something.
+    copy: gtk::DrawingArea,
     /// One label for all words, so that a small window takes the quiet ones first and the numbers stay in their column.
     words: gtk::Label,
     blocks: Blocks,
@@ -173,7 +226,9 @@ impl Entry {
         let widget = line(12.0);
         widget.add_css_class("package");
         widget.set_accessible_role(gtk::AccessibleRole::ListItem);
-        let words = label("", &[]);
+        let (turn, copy, words) = (Arrow::new(), small_icon("copy"), label("", &[]));
+        copy.add_css_class("copies");
+        copy.set_valign(gtk::Align::Center);
         words.set_hexpand(true);
         let blocks = Blocks::new(8.0);
         blocks.area.set_hexpand(false);
@@ -186,10 +241,12 @@ impl Entry {
         size.set_width_chars(8);
         size.set_xalign(1.0);
         size.set_ellipsize(gtk::pango::EllipsizeMode::None);
+        widget.append(&turn.0);
         widget.append(&words);
+        widget.append(&copy);
         widget.append(&blocks.area);
         widget.append(&size);
-        Self { widget, words, blocks, size }
+        Self { widget, turn, copy, words, blocks, size }
     }
 }
 
@@ -197,7 +254,15 @@ impl Row for Entry {
     type Of = Shown;
 
     fn key(shown: &Shown) -> &str {
-        &shown.name
+        &shown.key
+    }
+
+    fn opens(shown: &Shown) -> Option<bool> {
+        shown.opens
+    }
+
+    fn is_below(shown: &Shown) -> bool {
+        !shown.paths.is_empty()
     }
 
     fn widget(&self) -> gtk::Widget {
@@ -207,6 +272,8 @@ impl Row for Entry {
     fn show(&self, shown: &Shown) {
         let (name, about) = (markup_escape_text(&shown.name), markup_escape_text(&shown.about));
         self.words.set_markup(&format!("{name} <span alpha=\"65%\">{about}</span>"));
+        self.turn.show(shown.opens);
+        self.copy.set_visible(!shown.paths.is_empty());
         self.words.set_tooltip_text((!shown.hint.is_empty()).then_some(&shown.hint));
         set_text(&self.size, &words::size(shown.size));
         self.blocks.area.set_opacity(if shown.part.is_some() { 1.0 } else { 0.0 });
@@ -219,26 +286,60 @@ mod tests {
     use super::*;
     use crate::engine::{links::Link, usage::Holder};
 
-    fn item(name: &str, versions: &[&str], paths: usize, size: u64) -> usage::Item {
-        let versions = versions.iter().map(ToString::to_string).collect();
-        usage::Item { name: name.into(), versions, paths, size }
+    fn item(name: &str, numbers: &[&str], paths: usize, size: u64) -> usage::Item {
+        let version = |number: &&str| usage::Version {
+            number: number.to_string(),
+            size: size / numbers.len() as u64,
+            paths: vec![format!("/nix/store/0-{name}-{number}")],
+            ..usage::Version::default()
+        };
+        usage::Item { name: name.into(), versions: numbers.iter().map(version).collect(), paths, size }
+    }
+
+    fn rows(item: usage::Item, open: &[&str]) -> Vec<Shown> {
+        let open = open.iter().map(ToString::to_string).collect();
+        packages(Part::Free, &usage::Content { largest: vec![item], others: (0, 0) }, &open)
     }
 
     #[test]
-    fn versions_fit_into_a_line() {
-        let said = |all: &[&str], paths| versions(&item("a", all, paths, 1));
-        assert_eq!(said(&["17", "21", "25"], 3), ("17, 21, 25".into(), String::new()));
-        assert_eq!(said(&[], 1), (String::new(), String::new()));
-        assert_eq!(said(&[], 1400).0, "1,400 times");
-        let long = ["0-unstable-2026-01-02", "0-unstable-2026-02-03"];
-        assert_eq!(said(&long, 2), ("2 versions".into(), long.join(", ")));
-        assert_eq!(said(&["7.2.2-with-a-very-long-name-behind-it"], 1).1, "");
+    fn several_versions_are_a_number() {
+        let said = |numbers: &[&str], paths| {
+            let rows = rows(item("a", numbers, paths, 1), &["b"]);
+            assert_eq!(rows.len(), 1);
+            (rows[0].about.clone(), rows[0].opens)
+        };
+        assert_eq!(said(&["25", "21"], 3), ("2 versions".into(), Some(false)));
+        assert_eq!(said(&["25"], 2), ("25".into(), None));
+        // Something without a version beside it is no other version.
+        assert_eq!(said(&["25", ""], 2), ("25".into(), None));
+        assert_eq!(said(&[], 1), (String::new(), None));
+        assert_eq!(said(&[], 1400), ("1,400 times".into(), None));
+    }
+
+    #[test]
+    fn versions_stand_below_their_package() {
+        let rows = rows(item("gtk", &["4.2", "4.1", ""], 3, 300), &["gtk"]);
+        let seen: Vec<_> = rows.iter().map(|row| (&*row.name, &*row.about, row.size, row.part)).collect();
+        let third = Some(1.0 / 3.0);
+        assert_eq!(
+            seen,
+            [
+                ("gtk", "2 versions", 300, Some(1.0)),
+                ("4.2", "nothing needs it", 100, third),
+                ("4.1", "nothing needs it", 100, third),
+                ("No version", "nothing needs it", 100, third)
+            ]
+        );
+        assert!(!Entry::is_below(&rows[0]) && rows[1..].iter().all(Entry::is_below));
+        let keys: BTreeSet<_> = rows.iter().map(|row| &row.key).collect();
+        assert_eq!(keys.len(), rows.len());
     }
 
     #[test]
     fn rows_add_up() {
         let largest = vec![item("firefox", &["1"], 1, 400), item("source", &[], 3, 100)];
-        let rows = packages(&usage::Content { largest, others: (1200, 50) });
+        let content = usage::Content { largest, others: (1200, 50) };
+        let rows = packages(Part::System, &content, &BTreeSet::new());
         let seen: Vec<_> = rows.iter().map(|row| (row.name.as_str(), row.size, row.part)).collect();
         assert_eq!(
             seen,

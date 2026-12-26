@@ -6,7 +6,7 @@
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, BTreeSet},
-    path::Path,
+    path::{Path, PathBuf},
     process::Command,
     sync::Arc,
 };
@@ -23,7 +23,7 @@ use super::{
     links::{self, Link},
     processes::{Process, Table},
     run, storage,
-    store::{self, Graph, Package, Packages, Set},
+    store::{self, Above, Graph, Package, Packages, Set, package_of},
 };
 
 /// So many packages of a part are listed. The others are one number.
@@ -57,12 +57,37 @@ impl Part {
     pub const ALL: [Self; 5] = [Self::System, Self::Programs, Self::Other, Self::Older, Self::Free];
 }
 
+/// Who needs a version of a package, as far as that says why it is still there.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum Need {
+    /// What somebody has chosen, by name and the nearest first. Without any, something of the system needs it.
+    Chosen(Vec<String>),
+    /// Older ones, the newest first.
+    Generations(Vec<u32>),
+    /// Links, by the place that says most, and whether a program that runs needs it as well.
+    Others(Vec<PathBuf>, bool),
+    #[default]
+    Nobody,
+}
+
+/// One of several versions of a package.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Version {
+    /// Empty for what has none, such as settings with the same name.
+    pub number: String,
+    pub size: u64,
+    /// The largest first.
+    pub paths: Vec<String>,
+    /// Only asked where there is more than one version.
+    pub need: Need,
+}
+
 /// A package, or several versions of it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Item {
     pub name: String,
-    /// The newest one is the last. Empty for things without a version, such as settings.
-    pub versions: Vec<String>,
+    /// The newest one first, and what has no version last. Together they are the whole package.
+    pub versions: Vec<Version>,
     /// How many paths it has in the store.
     pub paths: usize,
     pub size: u64,
@@ -359,17 +384,21 @@ impl Store {
         let other = union(&mut self.links.iter().map(|(_, set)| set).chain([&self.running.set]));
         let older = union(&mut self.generations.iter().map(|(_, set)| set));
         let (mut counted, mut contents) = (graph.nothing(), BTreeMap::new());
-        let mut next = |part: Part, set: &Set| {
+        let mut next = |part: Part, set: &Set, need: &dyn Fn(&[String]) -> Need| {
             let own = set.without(&counted);
             counted.join(&own);
-            contents.insert(part, Content::of(graph.packages(&own), &|path| graph.size_of(path)));
+            contents.insert(part, Content::of(graph.packages(&own), &|path| graph.size_of(path), need));
             graph.size(&own)
         };
-        let system = next(Part::System, &self.system);
-        let programs = next(Part::Programs, &self.programs);
-        let other = next(Part::Other, &other);
-        let older = next(Part::Older, &older);
-        let free = next(Part::Free, &graph.all());
+        let chosen = |set: &Set| {
+            let above = Above::new(graph, set);
+            move |paths: &[String]| Need::Chosen(above.choices(paths))
+        };
+        let system = next(Part::System, &self.system, &chosen(&self.system));
+        let programs = next(Part::Programs, &self.programs, &chosen(&self.programs));
+        let other = next(Part::Other, &other, &|paths| self.others(paths));
+        let older = next(Part::Older, &older, &|paths| self.older(paths));
+        let free = next(Part::Free, &graph.all(), &|_| Need::Nobody);
 
         let list: Vec<Generation> = self.generations.iter().map(|(one, _)| one.clone()).collect();
         let without_older = |keep: usize| {
@@ -398,6 +427,25 @@ impl Store {
             is_optimised: self.is_optimised,
             before: None,
         }
+    }
+
+    fn has(&self, set: &Set, paths: &[String]) -> bool {
+        paths.iter().any(|path| self.graph.is_in(set, path))
+    }
+
+    /// The links that keep one of these paths.
+    fn others(&self, paths: &[String]) -> Need {
+        let links = self.links.iter().filter(|(_, set)| self.has(set, paths));
+        let places = links.filter_map(|(link, _)| Some(link.place()?.to_path_buf()));
+        Need::Others(places.collect(), self.has(&self.running.set, paths))
+    }
+
+    /// The generations that have one of these paths.
+    fn older(&self, paths: &[String]) -> Need {
+        let having = self.generations.iter().filter(|(_, set)| self.has(set, paths));
+        let mut numbers: Vec<u32> = having.map(|(one, _)| one.number).collect();
+        numbers.sort_unstable_by_key(|number| Reverse(*number));
+        Need::Generations(numbers)
     }
 
     /// What only one kind of keeper needs, without what counts for the system or the programs of the user.
@@ -453,19 +501,46 @@ impl Store {
 }
 
 impl Content {
-    fn of(mut packages: Packages, size_of: &dyn Fn(&str) -> u64) -> Self {
+    fn of(mut packages: Packages, size_of: &dyn Fn(&str) -> u64, need: &dyn Fn(&[String]) -> Need) -> Self {
         tell_apart(&mut packages, size_of, &|path| Path::new(path).join(ALL_PACKAGES).exists());
+        let mut largest: Vec<(String, Package)> = packages.0.into_iter().collect();
+        largest.sort_by_key(|(_, package)| Reverse(package.size));
+        let others = largest.split_off(largest.len().min(LISTED));
         let item = |(name, package): (String, Package)| {
             let (paths, size) = (package.count(), package.size);
-            let mut versions: Vec<String> = package.versions.into_iter().collect();
-            versions.sort_by(|one, other| index::compare(one, other));
-            Item { name, versions, paths, size }
+            Item { name, versions: versions(package, size_of, need), paths, size }
         };
-        let mut largest: Vec<Item> = packages.0.into_iter().map(item).collect();
-        largest.sort_by_key(|item| Reverse(item.size));
-        let others = largest.split_off(largest.len().min(LISTED));
-        Self { others: (others.len(), others.iter().map(|item| item.size).sum()), largest }
+        Self {
+            others: (others.len(), others.iter().map(|(_, package)| package.size).sum()),
+            largest: largest.into_iter().map(item).collect(),
+        }
     }
+}
+
+/// The versions of a package, with everything that somebody may want to know if there are several.
+fn versions(
+    package: Package,
+    size_of: &dyn Fn(&str) -> u64,
+    need: &dyn Fn(&[String]) -> Need,
+) -> Vec<Version> {
+    if package.versions.is_empty() {
+        return Vec::new();
+    }
+    let mut paths = BTreeMap::<String, Vec<String>>::new();
+    for path in package.paths {
+        paths.entry(package_of(&path).1.to_string()).or_default().push(path);
+    }
+    let version = |(number, mut paths): (String, Vec<String>)| {
+        paths.sort_by_key(|path| Reverse(size_of(path)));
+        let size = paths.iter().map(|path| size_of(path)).sum();
+        Version { number, size, paths, need: Need::Nobody }
+    };
+    let mut versions: Vec<Version> = paths.into_iter().map(version).collect();
+    versions.sort_by(|one, other| index::compare(&other.number, &one.number));
+    if versions.len() > 1 {
+        versions.iter_mut().for_each(|version| version.need = need(&version.paths));
+    }
+    versions
 }
 
 /// A file that only the sources of Nixpkgs have.
@@ -614,7 +689,55 @@ mod tests {
         let usage = store().usage();
         let [item] = &usage.contents[&Part::Free].largest[..] else { panic!("one package") };
         assert_eq!((item.name.as_str(), item.size, item.paths), ("firefox", 2048 + 4096, 2));
-        assert_eq!(item.versions, ["159.0", "160.0"]);
+        let versions: Vec<_> = item.versions.iter().map(|one| (one.number.as_str(), one.size)).collect();
+        assert_eq!(versions, [("160.0", 2048), ("159.0", 4096)]);
+        assert_eq!(item.versions[0].paths, [path("firefox-160.0")]);
+    }
+
+    #[test]
+    fn each_version_says_who_needs_it() {
+        let graph = sample(&[
+            ("system-2", 1, &["system-path", "gtk-3.0"]),
+            ("system-path", 1, &["mpv-1.0", "gimp-1.0"]),
+            ("mpv-1.0", 1, &["gtk-4.2"]),
+            ("gimp-1.0", 1, &["gtk-4.1"]),
+            ("system-1", 1, &["nss-1.0", "nss-2.0", "nss"]),
+            ("tool", 1, &["llvm-20", "llvm-21"]),
+            ("shell", 1, &["llvm-21"]),
+            ("llvm-20", 1, &[]),
+            ("llvm-21", 1, &[]),
+            ("nss-1.0", 1, &[]),
+            ("nss-2.0", 1, &[]),
+            ("nss", 1, &[]),
+            ("gtk-3.0", 1, &[]),
+            ("gtk-4.1", 1, &[]),
+            ("gtk-4.2", 1, &[]),
+        ]);
+        let roots = [
+            ("/run/current-system", "system-2"),
+            ("/home/demo/tool/result", "tool"),
+            ("/home/demo/app/.direnv/flake-profile-1-link", "shell"),
+        ];
+        let roots: Vec<Root> = roots.iter().map(|(root, name)| (root.to_string(), path(name))).collect();
+        let older = Generation { number: 1, path: path("system-1"), ..Generation::default() };
+        let usage = Store::of(graph, &[older], &roots, Vec::new()).usage();
+        let needs = |part, name: &str| {
+            let item = usage.contents[&part].largest.iter().find(|item| item.name == name).unwrap();
+            let need = |version: &Version| (version.number.clone(), version.need.clone());
+            item.versions.iter().map(need).collect::<Vec<_>>()
+        };
+        let chosen = |names: &[&str]| Need::Chosen(names.iter().map(ToString::to_string).collect());
+        let gtk = [("4.2", chosen(&["mpv"])), ("4.1", chosen(&["gimp"])), ("3.0", chosen(&[]))];
+        assert_eq!(needs(Part::System, "gtk"), gtk.map(|(number, need)| (number.to_string(), need)));
+        let nss = needs(Part::Older, "nss");
+        assert_eq!(nss.iter().map(|(number, _)| number.as_str()).collect::<Vec<_>>(), ["2.0", "1.0", ""]);
+        assert_eq!(nss[2].1, Need::Generations(vec![1]));
+        let others = |places: &[&str]| Need::Others(places.iter().map(PathBuf::from).collect(), false);
+        let llvm = needs(Part::Other, "llvm");
+        assert_eq!(llvm[1], ("20".into(), others(&["/home/demo/tool/result"])));
+        assert_eq!(llvm[0], ("21".into(), others(&["/home/demo/app", "/home/demo/tool/result"])));
+        // Nobody asks for the only version.
+        assert_eq!(needs(Part::System, "mpv"), [("1.0".to_string(), Need::Nobody)]);
     }
 
     #[test]

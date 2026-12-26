@@ -13,7 +13,7 @@ use std::{
 
 use gtk::{Orientation, gdk, glib, prelude::*, subclass::prelude::*};
 
-use super::widgets::{px, set_class};
+use super::widgets::{icon, px, set_class};
 
 /// So many rows above and below what is visible are ready before somebody scrolls to them.
 const READY: usize = 32;
@@ -28,6 +28,16 @@ pub trait Row: 'static {
 
     /// Whether this only says what the rows below it have in common. The mouse and the keyboard pass over it.
     fn is_title(_of: &Self::Of) -> bool {
+        false
+    }
+
+    /// Whether it is open, for a row that others belong to. The arrow keys, Enter and a click turn it.
+    fn opens(_of: &Self::Of) -> Option<bool> {
+        None
+    }
+
+    /// Whether it belongs to the row above that is open. Both are always in the same column.
+    fn is_below(_of: &Self::Of) -> bool {
         false
     }
 
@@ -68,15 +78,7 @@ impl<R: Row> List<R> {
     }
 
     pub fn set(&self, things: Vec<R::Of>) {
-        let store = &self.store;
-        let anchor = self.widget.anchor();
-        let before = (0..store.count()).map(|at| store.key(at)).collect::<Vec<_>>();
-        store.things.replace(things.into_iter().map(Rc::new).collect());
-        let wanted: Vec<String> =
-            store.things.borrow().iter().map(|thing| R::key(thing).to_string()).collect();
-        let is_held = !self.is_other.take() && self.widget.imp().is_inside.get();
-        store.order.replace(if is_held { keep_order(&before, &wanted) } else { (0..wanted.len()).collect() });
-        self.widget.renew(anchor);
+        self.store.set(&self.widget, things, self.is_other.take());
     }
 
     pub fn is_empty(&self) -> bool {
@@ -111,6 +113,7 @@ impl<R: Row> List<R> {
     /// Runs when somebody presses Enter on a row or clicks it twice, or once if rows cannot be chosen.
     pub fn when_opened(&self, open: impl Fn(&R::Of) + 'static) {
         let store = Rc::clone(&self.store);
+        self.widget.add_css_class("opening");
         self.widget.imp().open.replace(Some(Rc::new(move |at| {
             if let Some(thing) = at.and_then(|at| store.thing(at)) {
                 open(&thing);
@@ -158,6 +161,17 @@ struct Store<R: Row> {
 }
 
 impl<R: Row> Store<R> {
+    fn set(&self, widget: &Shelf, things: Vec<R::Of>, is_other: bool) {
+        let anchor = widget.anchor();
+        let before = (0..self.count()).map(|at| self.key(at)).collect::<Vec<_>>();
+        self.things.replace(things.into_iter().map(Rc::new).collect());
+        let wanted: Vec<String> =
+            self.things.borrow().iter().map(|thing| R::key(thing).to_string()).collect();
+        let is_held = !is_other && widget.imp().is_inside.get();
+        self.order.replace(if is_held { keep_order(&before, &wanted) } else { (0..wanted.len()).collect() });
+        widget.renew(anchor);
+    }
+
     /// Not borrowed, because whoever gets it may give the list something new to show.
     fn thing(&self, at: usize) -> Option<Rc<R::Of>> {
         let place = *self.order.borrow().get(at)?;
@@ -170,6 +184,8 @@ trait Things {
     fn count(&self) -> usize;
     fn key(&self, at: usize) -> String;
     fn is_title(&self, at: usize) -> bool;
+    fn opens(&self, at: usize) -> Option<bool>;
+    fn is_below(&self, at: usize) -> bool;
     /// Builds one more row and says what its widget is.
     fn add_row(&self) -> gtk::Widget;
     fn show(&self, row: usize, at: usize);
@@ -188,6 +204,14 @@ impl<R: Row> Things for Store<R> {
 
     fn is_title(&self, at: usize) -> bool {
         R::is_title(&self.things.borrow()[self.order.borrow()[at]])
+    }
+
+    fn opens(&self, at: usize) -> Option<bool> {
+        R::opens(&self.things.borrow()[self.order.borrow()[at]])
+    }
+
+    fn is_below(&self, at: usize) -> bool {
+        R::is_below(&self.things.borrow()[self.order.borrow()[at]])
     }
 
     fn add_row(&self) -> gtk::Widget {
@@ -236,10 +260,10 @@ fn keep_order(before: &[String], wanted: &[String]) -> Vec<usize> {
 type Act = Rc<dyn Fn(Option<usize>)>;
 
 /// Where every row is. They are read downwards, one column after the other.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Grid {
-    count: usize,
-    columns: usize,
+    /// The first row of each column, and the end of the last one.
+    starts: Vec<usize>,
     /// The size of the whole, the space between two columns, and how tall a row is.
     width: i32,
     gap: i32,
@@ -247,22 +271,57 @@ struct Grid {
 }
 
 impl Grid {
-    fn new(count: usize, width: i32, (least, most): (i32, usize), gap: i32, tall: i32) -> Self {
+    /// All columns are equally long before a row opens. What is below that row makes only its own column longer, so
+    /// nothing jumps into another one.
+    fn new(
+        count: usize,
+        width: i32,
+        (least, most): (i32, usize),
+        gap: i32,
+        tall: i32,
+        is_below: impl Fn(usize) -> bool,
+    ) -> Self {
         let fitting = ((width + gap) / (least + gap).max(1)).max(1) as usize;
-        Self { count, columns: fitting.min(most), width, gap, tall: tall.max(1) }
+        let starts = match fitting.min(most) {
+            1 => vec![0, count],
+            columns => {
+                let own: Vec<usize> = (0..count).filter(|at| !is_below(*at)).collect();
+                let each = own.len().div_ceil(columns);
+                let start = |column: usize| own.get(column * each).copied().unwrap_or(count);
+                (0..columns).map(start).chain([count]).collect()
+            }
+        };
+        Self { starts, width, gap, tall: tall.max(1) }
     }
 
-    /// Rows in a column.
+    fn count(&self) -> usize {
+        self.starts[self.columns()]
+    }
+
+    fn columns(&self) -> usize {
+        self.starts.len() - 1
+    }
+
+    /// The rows of a column.
+    fn of(&self, column: usize) -> Range<usize> {
+        self.starts[column]..self.starts[column + 1]
+    }
+
+    /// Rows in the longest column.
     fn rows(&self) -> usize {
-        self.count.div_ceil(self.columns)
+        (0..self.columns()).map(|column| self.of(column).len()).max().unwrap_or(0)
     }
 
     fn height(&self) -> i32 {
         self.rows() as i32 * self.tall
     }
 
+    fn column(&self, at: usize) -> usize {
+        self.starts.partition_point(|start| *start <= at).clamp(1, self.columns()) - 1
+    }
+
     fn row(&self, at: usize) -> usize {
-        at % self.rows().max(1)
+        at - self.starts[self.column(at)]
     }
 
     fn top(&self, at: usize) -> i32 {
@@ -271,18 +330,17 @@ impl Grid {
 
     /// Where a column begins and ends.
     fn side(&self, column: usize) -> Range<i32> {
-        let step = f64::from(self.width + self.gap) / self.columns as f64;
+        let step = f64::from(self.width + self.gap) / self.columns() as f64;
         let start = (column as f64 * step).round() as i32;
         start..((column + 1) as f64 * step).round() as i32 - self.gap
     }
 
     /// Everything in these rows, in all columns.
     fn within(&self, rows: Range<usize>) -> impl Iterator<Item = usize> {
-        let (tall, count) = (self.rows(), self.count);
-        let rows = rows.start.min(tall)..rows.end.min(tall);
-        (0..self.columns)
-            .flat_map(move |column| rows.clone().map(move |row| column * tall + row))
-            .filter(move |at| *at < count)
+        (0..self.columns()).flat_map(move |column| {
+            let own = self.of(column);
+            (own.start + rows.start).min(own.end)..(own.start + rows.end).min(own.end)
+        })
     }
 
     /// The rows that touch this part of the height.
@@ -291,24 +349,28 @@ impl Grid {
     }
 
     fn at(&self, x: i32, y: i32) -> Option<usize> {
-        let column = (0..self.columns).find(|column| self.side(*column).contains(&x))?;
-        let row = usize::try_from(y.div_euclid(self.tall)).ok().filter(|row| *row < self.rows())?;
-        Some(column * self.rows() + row).filter(|at| *at < self.count)
+        let column = (0..self.columns()).find(|column| self.side(*column).contains(&x))?;
+        self.beside(column, usize::try_from(y.div_euclid(self.tall)).ok()?)
+    }
+
+    /// What is in this row of a column.
+    fn beside(&self, column: usize, row: usize) -> Option<usize> {
+        self.of(column).nth(row)
     }
 
     /// Where the keyboard goes from here. Titles on the way are passed.
     fn step(&self, at: usize, key: gdk::Key, page: usize, is_title: impl Fn(usize) -> bool) -> Option<usize> {
-        let last = self.count.checked_sub(1)?;
-        let rows = self.rows();
+        let last = self.count().checked_sub(1)?;
+        let (column, row) = (self.column(at), self.row(at));
         let to = match key {
             gdk::Key::Up => at.saturating_sub(1),
             gdk::Key::Down => at + 1,
-            gdk::Key::Page_Up => at - self.row(at).min(page),
-            gdk::Key::Page_Down => at + (rows - 1 - self.row(at)).min(page),
+            gdk::Key::Page_Up => at - row.min(page),
+            gdk::Key::Page_Down => (at + page).min(self.of(column).end - 1),
             gdk::Key::Home => 0,
             gdk::Key::End => last,
-            gdk::Key::Left => at.checked_sub(rows)?,
-            gdk::Key::Right if at + rows < self.count => at + rows,
+            gdk::Key::Left => self.beside(column.checked_sub(1)?, row)?,
+            gdk::Key::Right if column + 1 < self.columns() => self.beside(column + 1, row)?,
             _ => return None,
         }
         .min(last);
@@ -326,6 +388,17 @@ mod imp {
         /// What it shows.
         key: Option<String>,
         at: usize,
+    }
+
+    impl Slot {
+        /// Says what kind of row it is.
+        fn dress(&self, store: &dyn Things, at: usize) {
+            let opens = store.opens(at);
+            set_class(&self.widget, "part", store.is_title(at));
+            set_class(&self.widget, "opens", opens.is_some());
+            set_class(&self.widget, "below", store.is_below(at));
+            self.widget.update_state(&[gtk::accessible::State::Expanded(opens)]);
+        }
     }
 
     #[derive(glib::Properties)]
@@ -435,11 +508,12 @@ mod imp {
             let slots = self.slots.borrow();
             let mut shown = 0;
             for slot in &*slots {
-                let is_seen = slot.key.is_some() && slot.at < grid.count && seen.contains(&grid.row(slot.at));
+                let is_seen =
+                    slot.key.is_some() && slot.at < grid.count() && seen.contains(&grid.row(slot.at));
                 slot.widget.set_child_visible(is_seen);
                 if is_seen {
                     shown += 1;
-                    let side = grid.side(slot.at / grid.rows());
+                    let side = grid.side(grid.column(slot.at));
                     let (least, ..) = slot.widget.measure(Orientation::Horizontal, -1);
                     let place = gtk::Allocation::new(
                         side.start,
@@ -492,7 +566,8 @@ mod imp {
             let tall =
                 self.slots.borrow().first().map(|slot| slot.widget.measure(Orientation::Vertical, -1).1);
             let (least, most) = self.columns.get();
-            Grid::new(self.count(), width, (px(least), most), px(24.0), tall.unwrap_or(1))
+            let is_below = |at| self.store.get().is_some_and(|store| store.is_below(at));
+            Grid::new(self.count(), width, (px(least), most), px(24.0), tall.unwrap_or(1), is_below)
         }
 
         /// How far down the visible part begins.
@@ -530,6 +605,7 @@ mod imp {
                     Some(at) => {
                         if is_new {
                             store.show(row, at);
+                            slot.dress(&**store, at);
                         }
                         slot.at = at;
                     }
@@ -543,7 +619,7 @@ mod imp {
                 let row = free.pop().unwrap_or_else(|| self.add_slot(store));
                 store.show(row, at);
                 let slot = &mut self.slots.borrow_mut()[row];
-                set_class(&slot.widget, "part", store.is_title(at));
+                slot.dress(&**store, at);
                 #[cfg(debug_assertions)]
                 slot.widget.set_widget_name(&format!("row {key}"));
                 (slot.key, slot.at) = (Some(key), at);
@@ -613,6 +689,11 @@ impl Shelf {
             let at = own.grid(shelf.width()).at(x as i32, y as i32 + own.top());
             let Some(at) = at.filter(|at| !shelf.is_title(*at)) else { return };
             shelf.grab_focus();
+            // A click marks nothing where it does nothing.
+            let does_something = |store: &Rc<dyn Things>| store.opens(at).is_some() || store.is_below(at);
+            if own.choose.borrow().is_none() && !own.store.get().is_some_and(does_something) {
+                return;
+            }
             shelf.move_to(at);
             if times == 2 || own.choose.borrow().is_none() || own.opens_at_once.get() {
                 shelf.open();
@@ -650,7 +731,7 @@ impl Shelf {
         let pointed = own.is_inside.get().then(|| grid.at(x, y + top)).flatten();
         // At the very beginning, the beginning stays.
         let first =
-            || (top > 0).then(|| (top as usize).div_ceil(grid.tall as usize)).filter(|at| *at < grid.count);
+            || (top > 0).then(|| (top as usize).div_ceil(grid.tall as usize)).filter(|at| *at < grid.count());
         let at = pointed.or_else(first)?;
         Some((own.store.get()?.key(at), grid.top(at) - top))
     }
@@ -743,6 +824,7 @@ impl Shelf {
         let page = (self.height() / grid.tall).max(1) as usize;
         let step = |at: usize, key: gdk::Key| grid.step(at, key, page, |at| self.is_title(at));
         let next = match self.at() {
+            Some(at) if self.turn(at, key) => return true,
             Some(at) => step(at, key),
             None if matches!(key, gdk::Key::Down | gdk::Key::Up) => step(0, gdk::Key::Home),
             None => None,
@@ -751,6 +833,21 @@ impl Shelf {
         self.move_to(next);
         self.reveal(next);
         true
+    }
+
+    /// Opens a row to the right and closes it to the left, which also leads from what is below it back to it.
+    fn turn(&self, at: usize, key: gdk::Key) -> bool {
+        let Some(store) = self.imp().store.get() else { return false };
+        match (key, store.opens(at)) {
+            (gdk::Key::Right, Some(false)) | (gdk::Key::Left, Some(true)) => self.open(),
+            (gdk::Key::Left, _) if store.is_below(at) => {
+                let above = (0..at).rev().find(|at| !store.is_below(*at)).unwrap_or_default();
+                self.move_to(above);
+                self.reveal(above);
+                true
+            }
+            _ => false,
+        }
     }
 
     fn open(&self) -> bool {
@@ -762,6 +859,23 @@ impl Shelf {
             }
             _ => false,
         }
+    }
+}
+
+/// The arrow at the front of a row that opens.
+pub struct Arrow(pub gtk::Box);
+
+impl Arrow {
+    pub fn new() -> Self {
+        let arrow = gtk::Box::builder().valign(gtk::Align::Center).css_classes(["chevron"]).build();
+        arrow.append(&icon("next"));
+        Self(arrow)
+    }
+
+    /// Its room stays without it, so that all names begin at the same place.
+    pub fn show(&self, opens: Option<bool>) {
+        self.0.set_opacity(if opens.is_some() { 1.0 } else { 0.0 });
+        set_class(&self.0, "down", opens == Some(true));
     }
 }
 
@@ -791,8 +905,8 @@ mod tests {
 
     #[test]
     fn columns_are_read_downwards() {
-        let grid = Grid::new(7, 210, (100, 3), 10, 20);
-        assert_eq!((grid.columns, grid.rows(), grid.height()), (2, 4, 80));
+        let grid = Grid::new(7, 210, (100, 3), 10, 20, |_| false);
+        assert_eq!((grid.columns(), grid.rows(), grid.height()), (2, 4, 80));
         assert_eq!((grid.side(0), grid.side(1)), (0..100, 110..210));
         assert_eq!((grid.top(3), grid.top(4)), (60, 0));
         assert_eq!(grid.within(2..9).collect::<Vec<_>>(), [2, 3, 6]);
@@ -803,16 +917,34 @@ mod tests {
     }
 
     #[test]
+    fn a_row_that_opens_moves_only_its_own_column() {
+        // The second of six rows has three below it.
+        let is_below = |at: usize| (2..5).contains(&at);
+        let grid = Grid::new(9, 210, (100, 2), 10, 20, is_below);
+        assert_eq!((grid.of(0), grid.of(1), grid.rows()), (0..6, 6..9, 6));
+        assert_eq!((grid.column(5), grid.row(5)), (0, 5));
+        assert_eq!((grid.column(6), grid.top(6), grid.top(7)), (1, 0, 20));
+        assert_eq!(grid.within(2..9).collect::<Vec<_>>(), [2, 3, 4, 5, 8]);
+        assert_eq!((grid.at(115, 45), grid.at(115, 65)), (Some(8), None));
+        let step = |at, key| grid.step(at, key, 9, |_| false);
+        assert_eq!((step(1, gdk::Key::Right), step(8, gdk::Key::Left)), (Some(7), Some(2)));
+        assert_eq!((step(5, gdk::Key::Right), step(6, gdk::Key::Page_Down)), (None, Some(8)));
+        // More columns than there is something for.
+        let few = Grid::new(1, 1000, (100, 3), 10, 20, |_| false);
+        assert_eq!((few.columns(), few.rows(), few.column(0)), (3, 1, 0));
+    }
+
+    #[test]
     fn a_narrow_list_has_one_column() {
-        let grid = Grid::new(7, 60, (100, 3), 10, 20);
-        assert_eq!((grid.columns, grid.rows()), (1, 7));
+        let grid = Grid::new(7, 60, (100, 3), 10, 20, |_| false);
+        assert_eq!((grid.columns(), grid.rows()), (1, 7));
         assert_eq!(grid.between(30, 70), 1..4);
-        assert_eq!(Grid::new(0, 60, (100, 3), 10, 20).height(), 0);
+        assert_eq!(Grid::new(0, 60, (100, 3), 10, 20, |_| false).height(), 0);
     }
 
     #[test]
     fn the_keyboard_stays_inside() {
-        let grid = Grid::new(7, 210, (100, 3), 10, 20);
+        let grid = Grid::new(7, 210, (100, 3), 10, 20, |_| false);
         let step = |at, key| grid.step(at, key, 2, |_| false);
         assert_eq!((step(0, gdk::Key::Up), step(6, gdk::Key::Down)), (Some(0), Some(6)));
         assert_eq!(
@@ -821,12 +953,15 @@ mod tests {
         );
         assert_eq!((step(0, gdk::Key::Page_Down), step(4, gdk::Key::Page_Down)), (Some(2), Some(6)));
         assert_eq!((step(3, gdk::Key::Home), step(3, gdk::Key::End)), (Some(0), Some(6)));
-        assert_eq!(Grid::new(0, 210, (100, 3), 10, 20).step(0, gdk::Key::Down, 2, |_| false), None);
+        assert_eq!(
+            Grid::new(0, 210, (100, 3), 10, 20, |_| false).step(0, gdk::Key::Down, 2, |_| false),
+            None
+        );
     }
 
     #[test]
     fn the_keyboard_passes_titles() {
-        let grid = Grid::new(6, 100, (100, 1), 10, 20);
+        let grid = Grid::new(6, 100, (100, 1), 10, 20, |_| false);
         let step = |at, key| grid.step(at, key, 3, |at| [0, 3].contains(&at));
         assert_eq!((step(2, gdk::Key::Down), step(4, gdk::Key::Up)), (Some(4), Some(2)));
         assert_eq!((step(1, gdk::Key::Up), step(5, gdk::Key::Home)), (Some(1), Some(1)));

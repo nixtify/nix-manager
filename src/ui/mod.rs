@@ -129,8 +129,9 @@ struct Choices {
     source: Option<String>,
     /// What somebody looks for among the packages of the update.
     packages: updates::Choice,
-    /// The part of the store whose packages are listed.
+    /// The part of the store whose packages are listed, and those whose versions are shown.
     part: Part,
+    unfolded: BTreeSet<String>,
     /// Builds that somebody has let go. They can be taken back until the next clean up.
     let_go: Vec<Removed>,
     /// What is typed into the settings and not saved yet, by the name of the setting.

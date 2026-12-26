@@ -134,13 +134,17 @@ pane .content {{ padding-bottom: {space_m}; }}
 shelf {{ outline: none; }}
 shelf > * {{ outline: 2px solid transparent; outline-offset: -2px; border-radius: {r_md}; }}
 shelf:focus-visible > .chosen {{ outline-color: {secondary}; }}
-shelf.choosing > :hover {{ background: {low}; }}
+shelf.choosing > :hover, shelf > .opens:hover, shelf > .below:hover {{ background: {low}; }}
+/* What belongs to the row above stands a little further in. */
+shelf > .below > .chevron {{ margin-right: {space_m}; }}
 shelf.choosing > .part:hover {{ background: transparent; }}
 shelf > .part {{ color: {on_surface}; font-weight: 700; }}
 shelf > .part > * {{ margin-bottom: {space_xs}; }}
 /* At half the height of the words. */
 shelf > .part > separator {{ margin-bottom: {space_m}; }}
 shelf.choosing > .chosen {{ background: {chosen}; }}
+/* Where nothing can be chosen, this only says where the keyboard is. */
+shelf.opening:focus > .chosen {{ background: {chosen}; }}
 shelf.choosing > .chosen, shelf.choosing > .chosen .caption {{ color: {on_surface}; }}
 .tabs button {{ background: transparent; border-color: transparent; color: {variant}; min-height: {row}; }}
 .tabs button:hover {{ background: {hover}; color: {on_hover}; }}
@@ -165,6 +169,8 @@ shelf.choosing > .chosen, shelf.choosing > .chosen .caption {{ color: {on_surfac
 .parts {{ padding-bottom: {space_m}; }}
 .parts button:checked {{ background: {chosen}; color: {on_surface}; border-color: transparent; }}
 .package {{ padding: 0 {space_s}; min-height: {row}; }}
+.package:hover .copies {{ color: {on_surface}; }}
+.copies {{ color: {variant}; }}
 .keepers {{ padding-bottom: {space_s}; border-bottom: 1px solid {outline}; }}
 .gain {{ padding: {space_xs} {space_s}; border-radius: {r_md}; }}
 .gain:hover {{ background: {low}; }}
