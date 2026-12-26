@@ -103,7 +103,7 @@ fn counted(versions: &str) -> String {
 fn sides(change: &Change) -> (String, String) {
     match change.kind {
         Kind::Added => ("new".into(), counted(&change.after)),
-        Kind::Removed => (counted(&change.before), "gone".into()),
+        Kind::Removed => (counted(&change.before), "removed".into()),
         _ => (counted(&change.before), counted(&change.after)),
     }
 }
@@ -269,7 +269,7 @@ mod tests {
         let said = |kind, before, after| sides(&change(kind, before, after));
         assert_eq!(said(Kind::Updated, "1, 2", "3"), ("2 versions".into(), "3".into()));
         assert_eq!(said(Kind::Added, "", "1, 2, 3"), ("new".into(), "3 versions".into()));
-        assert_eq!(said(Kind::Removed, "1", ""), ("1".into(), "gone".into()));
+        assert_eq!(said(Kind::Removed, "1", ""), ("1".into(), "removed".into()));
     }
 
     #[test]
