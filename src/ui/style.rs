@@ -31,6 +31,8 @@ pub const TINTS: (f32, f32) = (0.1, 0.14);
 pub const SIGN: f32 = 16.0;
 /// Above and below each of its lines, and above the next file.
 pub const AIR: (f32, f32) = (3.0, 16.0);
+/// How much brighter the chosen row is than a card.
+pub const CHOSEN: f32 = 0.13;
 /// How far the text of a row is inside of it.
 pub const INSET: f32 = 8.0;
 /// Height of questions about many files at most. Half a row says that there are more.
@@ -134,12 +136,12 @@ shelf > * {{ outline: 2px solid transparent; outline-offset: -2px; border-radius
 shelf:focus-visible > .chosen {{ outline-color: {secondary}; }}
 shelf.choosing > :hover {{ background: {low}; }}
 shelf.choosing > .part:hover {{ background: transparent; }}
-shelf > .part {{ font-size: {caption}; color: {variant}; }}
-shelf > .part > label {{ margin-bottom: {space_xs}; }}
-/* The edge is a shadow, so that it takes no room from the text. */
-shelf.choosing > .chosen {{ background: {container}; box-shadow: inset {edge} 0 0 0 {on_surface}; }}
-/* A card has that color already. */
-pane:not(.console) shelf.choosing > .chosen {{ background: {surface}; }}
+shelf > .part {{ color: {on_surface}; font-weight: 700; }}
+shelf > .part > * {{ margin-bottom: {space_xs}; }}
+/* At half the height of the words. */
+shelf > .part > separator {{ margin-bottom: {space_m}; }}
+shelf.choosing > .chosen {{ background: {chosen}; }}
+shelf.choosing > .chosen, shelf.choosing > .chosen .caption {{ color: {on_surface}; }}
 .tabs button {{ background: transparent; border-color: transparent; color: {variant}; min-height: {row}; }}
 .tabs button:hover {{ background: {hover}; color: {on_hover}; }}
 .tabs button:checked {{ background: {container}; border-color: {outline}; color: {on_surface}; }}
@@ -161,7 +163,7 @@ pane:not(.console) shelf.choosing > .chosen {{ background: {surface}; }}
 .parts button {{ background: transparent; border-color: transparent; font-weight: 400; padding: {space_xs} {space_s}; }}
 .parts button:hover {{ background: {low}; color: {on_surface}; }}
 .parts {{ padding-bottom: {space_m}; }}
-.parts button:checked {{ background: {container}; color: {on_surface}; border-color: transparent; box-shadow: inset {edge} 0 0 0 {on_surface}; }}
+.parts button:checked {{ background: {chosen}; color: {on_surface}; border-color: transparent; }}
 .package {{ padding: 0 {space_s}; min-height: {row}; }}
 .keepers {{ padding-bottom: {space_s}; border-bottom: 1px solid {outline}; }}
 .gain {{ padding: {space_xs} {space_s}; border-radius: {r_md}; }}
@@ -444,6 +446,7 @@ scrolledwindow undershoot, scrolledwindow overshoot {{ background: none; }}
         low = p.surface_low,
         container = p.surface_container,
         highest = p.surface_highest,
+        chosen = p.surface_container.mix(p.on_surface, CHOSEN),
         variant = p.on_surface_variant,
         primary = p.primary,
         on_primary = p.on_primary,

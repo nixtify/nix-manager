@@ -104,7 +104,7 @@ impl Living for Updates {
             return Bar::default();
         }
         let (chosen, news) = (app.chosen_updates(), data.news());
-        let is_waiting = data.prepared.is_some() && !app.is_working();
+        let is_waiting = data.waiting().is_some() && !app.is_working();
         let bar = match chosen.len() {
             _ if is_waiting => Bar::new("A new system is ready", "It is built and waits for you"),
             0 => Bar::new("Your configuration", "Builds what it says now, with the sources you have"),

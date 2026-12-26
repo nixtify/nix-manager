@@ -299,7 +299,7 @@ impl Need {
         match () {
             () if app.is_working() || !data.is_loaded => None,
             () if data.place.is_none() => Some(Self::Configuration),
-            () if data.prepared.is_some() => Some(Self::Updates),
+            () if data.waiting().is_some() => Some(Self::Updates),
             () if data.needs_restart => Some(Self::Restart),
             () if is_full => Some(Self::Storage),
             () if !data.news().is_empty() => Some(Self::Updates),

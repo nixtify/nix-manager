@@ -149,9 +149,12 @@ impl Processor {
 /// The threads of every core with what they did, in the groups that they belong to.
 fn sets(moment: &Moment, record: &Record, hot: f64) -> Vec<Set> {
     let layout = &moment.about.processor.layout;
+    let has_clock = moment.about.processor.highest.is_some();
     let mut number = 0;
     let mut core = |core: &crate::engine::processor::Core| {
-        let clock = moment.clocks.get(number).copied().flatten().map(words::gigahertz);
+        // The clock of a core that rests means nothing. An empty place would look like a mistake.
+        let clock = moment.clocks.get(number).copied().flatten();
+        let clock = has_clock.then(|| clock.map_or("idle".into(), words::gigahertz));
         let heat = moment.heat.cores.get(number).copied().flatten();
         number += 1;
         let threads = core.threads.iter().filter_map(|thread| record.threads.get(*thread).cloned()).collect();
@@ -219,5 +222,22 @@ mod tests {
         let sets = sets(&moment, &record, 90.0);
         assert_eq!((sets.len(), sets[0].cores.len(), sets[0].name.as_str()), (1, 4, "4 threads"));
         assert_eq!(sets[0].cores[3].threads[0].now(), Some(0.5));
+    }
+
+    #[test]
+    fn a_core_that_rests_says_so() {
+        let mut core = processor::Core::default();
+        core.threads = vec![0];
+        let cores = vec![core; 2];
+        let layout = Layout { parts: vec![Part { kind: Kind::Whole, cores, cache: 0 }] };
+        let words = |highest| {
+            let processor = About { layout: layout.clone(), highest, ..About::default() };
+            let about = crate::engine::performance::About { processor, ..Default::default() };
+            let moment = Moment { about: about.into(), clocks: vec![Some(5.1e9), None], ..Moment::default() };
+            let cores = sets(&moment, &Record::default(), 90.0).remove(0).cores;
+            cores.into_iter().map(|core| core.words).collect::<Vec<_>>()
+        };
+        assert_eq!(words(Some(5.6e9)), ["5.1 GHz", "idle"]);
+        assert_eq!(words(None), ["", ""]);
     }
 }

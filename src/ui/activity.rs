@@ -201,6 +201,7 @@ impl Living for Activity {
         // How a switch ended is only news once.
         if let Some(app) = self.app.upgrade().filter(|_| !is_shown) {
             app.landing.take();
+            app.forget_nothing();
         }
     }
 }

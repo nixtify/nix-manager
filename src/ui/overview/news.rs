@@ -126,7 +126,7 @@ impl News {
 
 /// Goes to where the story comes from.
 fn open(app: &Rc<App>) {
-    let is_about_job = app.is_working() || app.data.borrow().prepared.is_some() || failure(app).is_some();
+    let is_about_job = app.is_working() || app.data.borrow().waiting().is_some() || failure(app).is_some();
     match () {
         () if is_about_job => app.go(Page::Activity),
         () if Need::first(app) == Some(Need::Restart) => app.ask_restart(),
@@ -168,19 +168,8 @@ fn story(known: &Data, first: Option<Need>, is_checking: bool, brings: &str) -> 
     if !known.is_loaded {
         return say("Reading", "", "The state of your system", "");
     }
-    match &known.prepared {
-        Some(prepared) if prepared.is_same => {
-            return say(
-                "Nothing changes",
-                "",
-                "The build is the system you have",
-                "There is nothing to switch to",
-            );
-        }
-        Some(prepared) => {
-            return say("Ready", "to switch", "The new system is built", &what_changes(&prepared.changes));
-        }
-        None => {}
+    if let Some(prepared) = known.waiting() {
+        return say("Ready", "to switch", "The new system is built", &what_changes(&prepared.changes));
     }
     if first == Some(Need::Restart) {
         return say("Restart", "to finish", "The new kernel starts with the computer", "Ask to restart");
@@ -238,6 +227,7 @@ mod tests {
     use crate::engine::{
         check::Check,
         lock::{Input, Origin},
+        prepare::Prepared,
         store::Change,
     };
 
@@ -274,6 +264,14 @@ mod tests {
         assert_eq!(story(&known, None, true, "").aside, "checking");
         // When somebody asked has nothing to do with a restart.
         assert_eq!(story(&known, Some(Need::Restart), true, "").aside, "");
+        // A build that changed nothing hides no updates, and a new system comes before them.
+        let mut nothing = Prepared::default();
+        nothing.is_same = true;
+        known.prepared = Some(nothing);
+        assert_eq!(headline(&known, false), "1 update");
+        known.prepared = Some(Prepared::default());
+        assert_eq!(headline(&known, false), "Ready to switch");
+        known.prepared = None;
         known.inputs[0].revision = "abc".into();
         assert_eq!(headline(&known, false), "Up to date");
     }

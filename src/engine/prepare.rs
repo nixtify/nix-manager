@@ -529,6 +529,12 @@ impl Prepared {
         self.updated.iter().map(with_revisions).collect()
     }
 
+    /// Whether somebody can do something with it. A build that led to the running system changes nothing, and without new
+    /// sources there is nothing to keep of it either.
+    pub fn is_worth_keeping(&self) -> bool {
+        !self.is_same || !self.updated.is_empty() || self.edit.is_some()
+    }
+
     /// Whether the configuration is still the one this was built from.
     pub fn is_current(&self) -> bool {
         let lock = fs::read_to_string(self.place().lock()).unwrap_or_default();
@@ -600,7 +606,7 @@ impl Prepared {
         !self.is_same && next.as_ref() == Some(&self.system) && self.is_current()
     }
 
-    fn forget(&self) {
+    pub fn forget(&self) {
         let _ = fs::remove_file(prepared_file());
         let _ = fs::remove_file(result_link());
     }

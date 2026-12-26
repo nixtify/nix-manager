@@ -54,7 +54,8 @@ impl Group {
 /// A row of the list.
 #[derive(Clone, Debug, PartialEq)]
 enum Entry {
-    Title(Group),
+    /// With the number of folders below it.
+    Title(Group, usize),
     Folder(Item),
 }
 
@@ -75,11 +76,11 @@ fn entries(state: &State, sought: &str) -> Vec<Entry> {
     let fits = |folder: &&Folder| folder.name.to_string_lossy().to_lowercase().contains(&sought);
     let mut entries = Vec::new();
     for group in Group::ALL {
-        let mut own =
-            state.folders.iter().filter(|folder| Group::of(folder) == group).filter(fits).peekable();
-        if own.peek().is_some() {
-            entries.push(Entry::Title(group));
-            entries.extend(own.map(|folder| Entry::Folder(Item::new(folder, state))));
+        let own = state.folders.iter().filter(|folder| Group::of(folder) == group).filter(fits);
+        let own: Vec<_> = own.map(|folder| Entry::Folder(Item::new(folder, state))).collect();
+        if !own.is_empty() {
+            entries.push(Entry::Title(group, own.len()));
+            entries.extend(own);
         }
     }
     entries
@@ -135,6 +136,8 @@ struct FolderRow {
     widget: gtk::Box,
     symbol: gtk::DrawingArea,
     name: gtk::Label,
+    /// From the name of a group to its number, so that everybody sees where one ends.
+    rule: gtk::Separator,
     fact: gtk::Label,
 }
 
@@ -143,13 +146,15 @@ impl FolderRow {
         let widget = line(12.0);
         widget.add_css_class("folder");
         let (symbol, name, fact) = (icon("folder"), label("", &[]), label("", &["caption"]));
-        name.set_hexpand(true);
+        let rule = gtk::Separator::new(gtk::Orientation::Horizontal);
+        rule.set_hexpand(true);
         fact.set_ellipsize(EllipsizeMode::None);
-        fact.set_valign(Align::Center);
-        widget.append(&symbol);
-        widget.append(&name);
-        widget.append(&fact);
-        Self { widget, symbol, name, fact }
+        for part in
+            [symbol.upcast_ref::<gtk::Widget>(), name.upcast_ref(), rule.upcast_ref(), fact.upcast_ref()]
+        {
+            widget.append(part);
+        }
+        Self { widget, symbol, name, rule, fact }
     }
 }
 
@@ -159,15 +164,15 @@ impl Row for FolderRow {
     fn key(of: &Entry) -> &str {
         match of {
             // No folder has a slash in its name.
-            Entry::Title(Group::Shared) => "/shared",
-            Entry::Title(Group::Elsewhere) => "/elsewhere",
-            Entry::Title(Group::Own) => "/own",
+            Entry::Title(Group::Shared, _) => "/shared",
+            Entry::Title(Group::Elsewhere, _) => "/elsewhere",
+            Entry::Title(Group::Own, _) => "/own",
             Entry::Folder(item) => &item.shown,
         }
     }
 
     fn is_title(of: &Entry) -> bool {
-        matches!(of, Entry::Title(_))
+        matches!(of, Entry::Title(..))
     }
 
     fn widget(&self) -> gtk::Widget {
@@ -175,15 +180,21 @@ impl Row for FolderRow {
     }
 
     fn show(&self, of: &Entry) {
+        let is_title = Self::is_title(of);
+        self.symbol.set_visible(!is_title);
+        self.rule.set_visible(is_title);
+        self.name.set_hexpand(!is_title);
         // A title belongs to what is below it.
-        self.symbol.set_visible(!Self::is_title(of));
-        self.name.set_valign(if Self::is_title(of) { Align::End } else { Align::Center });
+        let place = if is_title { Align::End } else { Align::Center };
+        self.name.set_valign(place);
+        self.fact.set_valign(place);
+        self.rule.set_valign(place);
         let (name, fact, is_urgent, is_faint) = match of {
-            Entry::Title(group) => (group.name(), "", false, false),
-            Entry::Folder(item) => (&*item.shown, &*item.fact, item.is_urgent, !item.is_shared),
+            Entry::Title(group, count) => (group.name(), count.to_string(), false, false),
+            Entry::Folder(item) => (&*item.shown, item.fact.clone(), item.is_urgent, !item.is_shared),
         };
         set_text(&self.name, name);
-        set_text(&self.fact, fact);
+        set_text(&self.fact, &fact);
         set_class(&self.fact, "bad", is_urgent);
         set_class(&self.widget, "faint", is_faint);
     }
@@ -287,7 +298,7 @@ mod tests {
 
     fn shown(entry: &Entry) -> &str {
         match entry {
-            Entry::Title(group) => group.name(),
+            Entry::Title(group, _) => group.name(),
             Entry::Folder(item) => &item.shown,
         }
     }

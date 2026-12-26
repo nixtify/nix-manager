@@ -95,6 +95,11 @@ impl Data {
         }
     }
 
+    /// The new system that waits to be switched on. One that is the same as the running system is none.
+    pub fn waiting(&self) -> Option<&Prepared> {
+        self.prepared.as_ref().filter(|prepared| !prepared.is_same)
+    }
+
     pub fn running(&self) -> Option<&Generation> {
         self.generations.iter().find(|one| one.is_running)
     }

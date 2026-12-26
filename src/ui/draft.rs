@@ -101,7 +101,7 @@ impl App {
     pub(super) fn draft_bar(self: &Rc<Self>, page: Page) -> Option<Bar> {
         let (data, choices) = (self.data.borrow(), self.choices.borrow());
         let wanted = choices.draft.now();
-        if wanted.count() == 0 && data.prepared.is_some() && data.is_current {
+        if wanted.count() == 0 && data.waiting().is_some() && data.is_current {
             let app = Rc::clone(self);
             let review = Action::new("", "Review", move || app.go(Page::Activity));
             let bar = Bar::new("A new system is ready", "It is built and waits for you");

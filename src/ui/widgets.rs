@@ -54,7 +54,7 @@ pub fn icon_path(name: &str) -> &'static str {
         "sparkles" => {
             "M10 5l1.8 5.2l5.2 1.8l-5.2 1.8l-1.8 5.2l-1.8 -5.2l-5.2 -1.8l5.2 -1.8z M18 3v4 M16 5h4 M18 17v4 M16 19h4"
         }
-        "stop" => "M7 7h10v10h-10z",
+        "stop" => "M7.5 7.5h9v9h-9z",
         "switches" => {
             "M8 5h8a3.5 3.5 0 0 1 0 7h-8a3.5 3.5 0 0 1 0 -7z M8 8.5h0.1 M8 15h8a3 3 0 0 1 0 6h-8a3 3 0 0 1 0 -6z M16 18h0.1"
         }
@@ -66,7 +66,8 @@ pub fn icon_path(name: &str) -> &'static str {
 
 pub fn icon(name: &str) -> gtk::DrawingArea {
     let area = gtk::DrawingArea::builder().valign(Align::Center).halign(Align::Center).build();
-    // The logo is the only one that is filled.
+    // The logo is filled, and so is the square that stops something: only its outline would look like an empty box.
+    let is_filled = name == "stop";
     let path = (name != "flake").then(|| gsk::Path::parse(icon_path(name)).expect("icon paths are valid"));
     resize_icon(&area, crate::ui::scale());
     area.set_draw_func(move |area, context, width, height| {
@@ -85,6 +86,9 @@ pub fn icon(name: &str) -> gtk::DrawingArea {
         context.set_line_join(gtk::cairo::LineJoin::Round);
         let _ = if let Some(path) = &path {
             path.to_cairo(context);
+            if is_filled {
+                let _ = context.fill_preserve();
+            }
             context.stroke()
         } else {
             super::logo::icon(context, 24.0);

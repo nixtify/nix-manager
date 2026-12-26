@@ -101,8 +101,8 @@ impl News {
         if let Some(landing) = &*app.landing.borrow() {
             return done(landing.ending.word());
         }
-        if app.data.borrow().prepared.is_some() {
-            return done("Ready to switch");
+        if let Some(prepared) = &app.data.borrow().prepared {
+            return done(if prepared.is_same { "Nothing changes" } else { "Ready to switch" });
         }
         match app.done.get() {
             Some((word, since)) if since.elapsed() < LINGERS => done(word),
@@ -124,8 +124,11 @@ fn hint(app: &App) -> Option<String> {
     if let Some(finished) = &*app.finished.borrow() {
         return Some(format!("{}\n{}", finished.problem.title, words::moment(finished.time)));
     }
-    let is_waiting = app.data.borrow().prepared.is_some();
-    is_waiting.then(|| "The new system is built and waits for you".into())
+    let data = app.data.borrow();
+    let about = |same| {
+        if same { "The build is the system you have" } else { "The new system is built and waits for you" }
+    };
+    data.prepared.as_ref().map(|prepared| about(prepared.is_same).into())
 }
 
 pub struct Spot {

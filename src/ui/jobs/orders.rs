@@ -225,6 +225,15 @@ impl App {
         }
     }
 
+    /// A build that changed nothing at all is only news once. Nobody has to say that it can go.
+    pub(in crate::ui) fn forget_nothing(self: &Rc<Self>) {
+        let is_nothing = |prepared: &mut Prepared| !prepared.is_worth_keeping();
+        let nothing = self.data.borrow_mut().prepared.take_if(is_nothing);
+        if let Some(nothing) = nothing {
+            nothing.forget();
+        }
+    }
+
     /// A build that turned out to be the same system only has to be written down.
     pub(in crate::ui) fn keep(self: &Rc<Self>) {
         let Some(prepared) = self.data.borrow_mut().prepared.take() else { return };
