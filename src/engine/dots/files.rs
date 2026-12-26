@@ -1,7 +1,7 @@
 //! What is in a folder: its files, and who has changed each of them last.
 
 use std::{
-    collections::{BTreeMap, HashMap, VecDeque},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
@@ -24,6 +24,8 @@ pub struct File {
     pub time: i64,
     /// The commit that did it, if there is one.
     pub by: Option<Commit>,
+    /// It is in a folder of the repository, but Git leaves it out, so nobody else gets it.
+    pub is_ignored: bool,
 }
 
 /// By name.
@@ -39,7 +41,9 @@ impl Dots {
     pub fn files(&self, folder: &Folder) -> Files {
         let is_shared = matches!(folder.standing, Standing::Linked | Standing::Unused);
         let place = if is_shared { self.shared() } else { self.config.clone() }.join(&folder.name);
-        let mut by = if is_shared { self.last_changes(Path::new(&folder.name)) } else { HashMap::new() };
+        let name = Path::new(&folder.name);
+        let mut by = if is_shared { self.last_changes(name) } else { HashMap::new() };
+        let ignored = if is_shared { self.repo.ignored(name).unwrap_or_default() } else { HashSet::new() };
         let mut files = BTreeMap::new();
         let mut waiting = VecDeque::from([PathBuf::new()]);
         while let Some(inside) = waiting.pop_front() {
@@ -52,10 +56,12 @@ impl Dots {
                 if files.len() == MOST {
                     return Files { list: files.into_values().collect(), is_all: false };
                 }
-                let by = by.remove(&path);
+                let is_ignored = path.ancestors().any(|place| ignored.contains(place));
+                // The last commit of one that was let go says nothing about the file that is here.
+                let by = by.remove(&path).filter(|_| !is_ignored);
                 // Git writes a file anew when it gets it, which is not when somebody changed it.
                 let time = by.as_ref().map_or(data.mtime(), |commit| commit.time);
-                files.insert(path.clone(), File { path, bytes: data.len(), time, by });
+                files.insert(path.clone(), File { path, bytes: data.len(), time, by, is_ignored });
             }
         }
         Files { list: files.into_values().collect(), is_all: true }

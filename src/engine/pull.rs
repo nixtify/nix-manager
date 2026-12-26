@@ -7,12 +7,13 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     changed::Changed,
+    dots::{self, Repo},
     explain::Problem,
     live::Live,
     nixlog::{self, Reader},
     place::Place,
     prepare,
-    run::{self, git},
+    run::{self, Said, git},
 };
 use crate::util::Cancel;
 
@@ -100,6 +101,8 @@ pub fn pull(place: &Place, live: &Live) -> Result<usize> {
     if remote.waiting.is_empty() {
         return Ok(0);
     }
+    let upstream = format!("origin/{}", remote.branch);
+    Repo::at(folder.clone()).has_room_for(&upstream)?;
     // The lock file is not a text to merge. The local one is kept, and Nix adds what the new version needs.
     let lock = place.lock();
     let is_changed =
@@ -109,20 +112,22 @@ pub fn pull(place: &Place, live: &Live) -> Result<usize> {
         prepare::keep_lock(text)?;
         run::read(git(folder, &["restore", "--source=HEAD", "--staged", "--worktree", "--", "flake.lock"]))?;
     }
-    let upstream = format!("origin/{}", remote.branch);
-    let merged = run::read(git(folder, &["merge", "--ff-only", "--autostash", &upstream]));
+    // Without being told, Git replaces files that it ignores.
+    let merge = ["merge", "--ff-only", "--autostash", "--no-overwrite-ignore", &upstream];
+    let looks = || run::read(git(folder, &["status", "--porcelain"])).ok();
+    let before = looks();
+    let merged = run::read(git(folder, &merge));
+    // Git can also stop when some of the files are new already.
+    if merged.is_ok() || before.is_none() || looks() != before {
+        live.has_changed(Changed::Configuration);
+    }
     if let Some(text) = &local {
         crate::util::write_atomic(&lock, text, 0o644)?;
     }
-    if merged.is_ok() {
-        live.has_changed(Changed::Configuration);
-    }
     place.check_conflicts()?;
-    merged.map_err(|error| {
-        Problem::new("The new commits do not fit", "Put your own changes into a commit, or take them back.")
-            .because("They change files that are changed here as well.")
-            .showing(error.to_string())
-            .after_change()
+    merged.map_err(|error| match error.downcast_ref::<Said>() {
+        Some(said) => dots::explain(&said.all).into(),
+        None => error,
     })?;
     if local.is_some() {
         // The files are new already, so stopping here would leave them without what belongs to them.
@@ -181,6 +186,21 @@ mod tests {
         assert_eq!(fs::read_to_string(here.join("one")).unwrap(), "new\n");
         assert_eq!(fs::read_to_string(here.join("two")).unwrap(), "mine\n");
         assert_ne!(before, place.fingerprint());
+
+        // One that is only here, and that Git ignores, has the name of something new.
+        fs::write(here.join(".git/info/exclude"), "local\n").unwrap();
+        fs::write(here.join("local"), "mine\n").unwrap();
+        fs::write(server.join("local"), "theirs\n").unwrap();
+        git_in(&server, &["add", "."]);
+        git_in(&server, &["commit", "-qm", "Add another"]);
+        fetch(&place).unwrap();
+        let live = Live::default();
+        let problem = Problem::of(&pull(&place, &live).unwrap_err());
+        assert_eq!(problem.title, "Files that Git does not know are in the way");
+        assert!(problem.excerpt.contains("local"), "{}", problem.excerpt);
+        assert_eq!(fs::read_to_string(here.join("local")).unwrap(), "mine\n");
+        assert_eq!(fs::read_to_string(here.join("two")).unwrap(), "mine\n");
+        assert_eq!(live.lock().changed, Changed::Nothing);
         fs::remove_dir_all(start).unwrap();
     }
 }

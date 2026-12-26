@@ -34,8 +34,6 @@ pub const SEND_STEPS: [(&str, &str); 3] = [(ASK, "search"), (JOIN, "compare"), (
 const TRIES: usize = 4;
 /// How many of the commits that come in are looked at to find out who made them.
 const RECENT: usize = 500;
-/// Those that go out are all named, because somebody has to agree to them.
-const ALL: usize = i32::MAX as usize;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Direction {
@@ -102,7 +100,7 @@ impl Traffic {
         self.unsent = changes::since(repo, &base, Path::new(""), &loose)?;
         let branch = branch?;
         let Some(there) = there else { return Err(trouble::unknown_branch(&branch.name).into()) };
-        self.outgoing = repo.log(&format!("{there}..{here}"), None, ALL)?;
+        self.outgoing = repo.outgoing(&there, &here)?;
         if base == there {
             return Ok(());
         }
@@ -114,7 +112,7 @@ impl Traffic {
         // Whether both sides fit is only known after a try.
         let aside = repo.aside(false)?;
         let (small, _) = by_size(repo, &loose);
-        let now = if small.is_empty() { here } else { aside.snapshot(&here, &small)? };
+        let now = if small.is_empty() { here } else { aside.snapshot(&here, &small, &loose.out)? };
         let merged = aside.merge(&now, &there)?;
         let (dots, foreign): (Vec<_>, Vec<_>) =
             merged.conflicts.into_iter().partition(|file| file.starts_with(CONFIG));
@@ -132,7 +130,8 @@ impl Traffic {
 /// Files that are in no commit, those that can be sent and those that are too large for that.
 fn by_size(repo: &Repo, loose: &Loose) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let size = |file: &PathBuf| repo.folder.join(file).symlink_metadata().map_or(0, |data| data.len());
-    loose.dots.iter().cloned().partition(|file| size(file) <= MOST_BYTES)
+    // Nothing of a file is sent that is only taken out.
+    loose.dots.iter().cloned().partition(|file| loose.out.contains(file) || size(file) <= MOST_BYTES)
 }
 
 fn does_not_fit(repo: &Repo, files: &[PathBuf]) -> Problem {
@@ -196,7 +195,7 @@ impl Try<'_> {
         let Some(there) = there else { return Err(trouble::unknown_branch(&name).into()) };
         let loose = repo.loose()?;
         if self.sends() {
-            self.ask_for_foreign(&repo.log(&format!("{there}..{here}"), None, ALL)?)?;
+            self.ask_for_foreign(&repo.outgoing(&there, &here)?)?;
         }
 
         live.step(JOIN, "Bringing both sides together");
@@ -215,8 +214,12 @@ impl Try<'_> {
             let (small, large) = by_size(repo, &loose);
             self.too_large = large;
             if !small.is_empty() {
-                repo.commit(&small, &self.message()?, live)?;
+                repo.commit(&small, &loose.out, &self.message()?, live)?;
                 here = repo.branch()?.here;
+                if self.sends() {
+                    // Somebody can have made a commit since the question above. From here on, `here` stays the same.
+                    self.ask_for_foreign(&repo.outgoing(&there, &here)?)?;
+                }
             }
         }
         let tip = match (is_split, base == here) {
@@ -261,8 +264,8 @@ impl Try<'_> {
         let titles: Vec<&str> = outgoing.iter().filter(is_new).map(|entry| &*entry.commit.title).collect();
         let title = match titles.len() {
             0 => return Ok(()),
-            1 => "A commit would be sent that has nothing to do with the dots".to_string(),
-            number => format!("{number} commits would be sent that have nothing to do with the dots"),
+            1 => "A commit has files that do not belong to the dots".to_string(),
+            number => format!("{number} commits have files that do not belong to the dots"),
         };
         let problem = Problem::new(title, "Say on the page Dots that they may go along.")
             .because("They are in the same repository, so they go along or everything waits.");

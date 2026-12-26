@@ -163,6 +163,8 @@ fn about(sheet: &Sheet) -> String {
         (Way::Back, Kind::Removed) => "goes away",
         (_, Kind::Added) => "new",
         (_, Kind::Changed) => "changed",
+        // For the others it is deleted.
+        (_, Kind::Removed) if change.is_kept => "taken out",
         (_, Kind::Removed) => "deleted",
     };
     let mut parts = vec![format!("{what} {place}").trim_end().to_string()];
@@ -178,6 +180,10 @@ fn about(sheet: &Sheet) -> String {
     });
     if change.is_too_large {
         parts.push("too large to be sent".into());
+    }
+    if change.is_kept {
+        let is_back = sheet.way == Way::Back;
+        parts.push(if is_back { "in place of the one here" } else { "stays on this computer only" }.into());
     }
     parts.retain(|part| !part.is_empty());
     parts.join(", ")
@@ -272,6 +278,11 @@ mod tests {
         assert_eq!(about(&one), "changed here, 10 bytes before, 12 bytes now, too large to be sent");
         (one.way, one.change.by) = (Way::There, None);
         assert!(about(&one).starts_with("changed on another computer"));
+        (one.change.is_too_large, one.change.is_kept) = (false, true);
+        (one.way, one.change.after) = (Way::Here, None);
+        assert_eq!(about(&one), "taken out here, 10 bytes, stays on this computer only");
+        (one.way, one.change.before, one.change.after) = (Way::Back, None, Some(Source::File));
+        assert_eq!(about(&one), "comes back, 12 bytes, in place of the one here");
     }
 
     #[test]

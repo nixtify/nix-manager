@@ -49,6 +49,8 @@ pub struct Change {
     pub time: Option<i64>,
     /// It is larger than `dots` allows, and stays here.
     pub is_too_large: bool,
+    /// Git was told to forget it and ignores it, but it is still here.
+    pub is_kept: bool,
 }
 
 impl Change {
@@ -84,13 +86,30 @@ pub fn since(repo: &Repo, commit: &str, below: &Path, loose: &Loose) -> Result<V
     } else {
         compare(&*repo.aware_of(&loose.new)?, commit, None, below)?
     };
+    let shared = repo.folder.join(CONFIG);
     for change in &mut changes {
-        let data = fs::symlink_metadata(repo.folder.join(CONFIG).join(&change.path));
+        let data = fs::symlink_metadata(shared.join(&change.path));
+        change.is_kept = change.after.is_none()
+            && data.as_ref().is_ok_and(|data| !data.is_dir())
+            && in_place(&shared, &change.path) == Some(&change.path);
         change.time = data.ok().map(|data| data.mtime());
         change.is_too_large =
             change.sizes.1 > MOST_BYTES && loose.dots.contains(&Path::new(CONFIG).join(&change.path));
     }
     Ok(changes)
+}
+
+/// What stands in the place of a file: something with its name, or a link or a file where one of its folders should be.
+pub fn in_place<'a>(folder: &Path, file: &'a Path) -> Option<&'a Path> {
+    let mut places: Vec<&Path> = file.ancestors().filter(|place| *place != Path::new("")).collect();
+    places.reverse();
+    for place in places {
+        let data = fs::symlink_metadata(folder.join(place)).ok()?;
+        if place == file || !data.is_dir() {
+            return Some(place);
+        }
+    }
+    None
 }
 
 /// What is different between two commits, and who did it. `log` has the commits on the way.
@@ -135,6 +154,7 @@ fn compare(repo: &Repo, one: &str, other: Option<&str>, below: &Path) -> Result<
             by: None,
             time: None,
             is_too_large: false,
+            is_kept: false,
         };
         changes.insert(change.path.clone(), change);
     }
