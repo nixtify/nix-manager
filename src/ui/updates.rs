@@ -26,9 +26,9 @@ use packages::Packages;
 use sources::Sources;
 pub use sources::Way;
 
-/// Sources, packages and what it takes.
+/// What it takes, the sources and the packages. The first answers what everybody asks, so it always stands at the top.
 const PLANS: [Plan; 2] =
-    [Plan { from: 700.0, map: &["SSSSPPPPPPP", "ccccPPPPPPP"] }, Plan { from: 0.0, map: &["=", "*"] }];
+    [Plan { from: 840.0, map: &["ccccPPPPPPP", "SSSSPPPPPPP"] }, Plan { from: 0.0, map: &["c", "=", "*"] }];
 
 pub struct Updates {
     app: Rc<App>,
@@ -48,8 +48,8 @@ impl Updates {
         let head = Head::new().action("refresh", "Check", hint, move || checking.check());
         let panes = Arrangement::new(app, Page::Updates, &PLANS);
         panes.set_head(&head.widget);
-        panes.put('s', "Sources", &sources.pane);
         panes.put('c', "What it takes", &cost.pane);
+        panes.put('s', "Sources", &sources.pane);
         panes.put('p', "Packages", &packages.pane);
         let whole = gtk::Stack::new();
         whole.add_named(&panes.widget(), Some("panes"));

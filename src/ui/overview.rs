@@ -5,7 +5,7 @@ mod configuration;
 mod generations;
 mod health;
 mod identity;
-mod module;
+pub(super) mod module;
 mod news;
 mod shortcuts;
 mod store;

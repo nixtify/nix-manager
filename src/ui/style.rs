@@ -51,8 +51,6 @@ pub fn sheet(theme: &Theme, scale: f32) -> String {
     let card_border = if theme.borders { p.outline.to_string() } else { "transparent".into() };
     let speed = if theme.animations { "120ms ease-out" } else { "0ms" };
     let turn = if theme.animations { "900ms" } else { "0ms" };
-    // A row that can hold a button of the height of a row, with its border.
-    let held = format!("{}px", (ROW * scale).round() + 2.0);
     let font =
         theme.font.as_ref().map(|name| format!("font-family: \"{name}\", sans-serif;")).unwrap_or_default();
 
@@ -152,8 +150,6 @@ shelf.choosing > .chosen, shelf.choosing > .chosen .caption {{ color: {on_surfac
 .choice .details {{ padding-bottom: 0; }}
 .switches > .group:first-child {{ padding-top: {space_s}; }}
 .group {{ padding: {space_l} 0 {space_s} 0; }}
-.takes {{ min-height: {held}; margin-top: {space_m}; border-top: 1px solid {outline}; padding: {space_s} 0; }}
-.takes.blank {{ border-color: transparent; }}
 .chevron {{ transition: transform {speed}; }}
 .chevron.down {{ transform: rotate(90deg); }}
 @keyframes turn {{ to {{ transform: rotate(1turn); }} }}

@@ -618,27 +618,6 @@ pub fn sides(spacing: f32) -> gtk::Box {
     sides
 }
 
-/// A number and what it counts.
-pub struct Figure {
-    pub widget: gtk::Box,
-    number: gtk::Label,
-    name: gtk::Label,
-}
-
-impl Figure {
-    pub fn new() -> Self {
-        let (widget, number, name) = (column(0.0), label("", &["figure"]), label("", &["caption"]));
-        widget.append(&number);
-        widget.append(&name);
-        Self { widget, number, name }
-    }
-
-    pub fn show(&self, number: &str, name: &str) {
-        set_text(&self.number, number);
-        set_text(&self.name, name);
-    }
-}
-
 /// A part of a page that is written anew, but only when what it shows is different. For small parts that somebody
 /// seldom touches: what has the focus or moves needs widgets that stay.
 pub struct Slot<T> {
