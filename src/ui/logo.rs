@@ -1,15 +1,18 @@
 //! The logo of NixOS as something that lives: made of letters, pixels or triangles. In a job every package brings a part
 //! of it, so that it grows from the middle while packages arrive, and goes from the outside while they are deleted.
 
+mod ripple;
 mod shape;
 
 use std::{
     cell::{Cell, RefCell},
+    collections::HashMap,
     time::Duration,
 };
 
-use gtk::{gdk, glib, graphene, gsk, pango, prelude::*, subclass::prelude::*};
+use gtk::{cairo, gdk, glib, graphene, gsk, pango, prelude::*, subclass::prelude::*};
 
+use ripple::{Ring, Ripple};
 pub use shape::icon;
 use shape::{Piece, REACH, Shape, outline, pixels, polygon, raster, triangles};
 
@@ -28,9 +31,12 @@ const APPEARS: f64 = 0.45;
 const ARRIVES: f64 = 0.9;
 /// Pictures per second are enough for the slow movements here.
 const PAUSE: f64 = 1.0 / 40.0;
-/// At rest, one second in so many brings one letter to life, which then shows so many others until it is itself again.
-const SELDOM: u32 = 5;
-const OTHERS: u32 = 4;
+/// The time between two pictures at rest. The clock of the window would ask for many times more.
+const CALM: Duration = Duration::from_millis(80);
+/// The shortest and the longest time between two ripples of its own accord, in seconds.
+const RESTS: (f64, f64) = (1.2, 2.8);
+/// How long the logo leaves a pointer alone that it has just answered.
+const ANSWERS: f64 = 0.45;
 /// The letters that Nix uses in the names of the store.
 const LETTERS: &[u8; 32] = b"0123456789abcdfghijklmnpqrsvwxyz";
 /// Size of a letter where there is room, and the smallest one for jobs with very many packages.
@@ -88,6 +94,13 @@ struct Line {
     picture: Option<gsk::RenderNode>,
 }
 
+/// What the ripples do in one picture: whether a ring runs, and how many pixels the loose pieces are away.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Stir {
+    has_ring: bool,
+    adrift: HashMap<usize, (f64, f64)>,
+}
+
 /// How a piece looks right now.
 struct Look {
     color: gdk::RGBA,
@@ -126,6 +139,12 @@ mod imp {
         pub(super) moves_until: Cell<f64>,
         /// Whether the clock of the window runs for it.
         pub(super) is_moving: Cell<bool>,
+        pub(super) ripples: RefCell<Vec<Ripple>>,
+        /// What there was to see of them in the last picture.
+        pub(super) stir: RefCell<Stir>,
+        /// When the next one comes, and when a pointer may ask for one again.
+        pub(super) next: Cell<f64>,
+        pub(super) patience: Cell<f64>,
     }
 
     #[glib::object_subclass]
@@ -255,31 +274,73 @@ impl Logo {
         self.queue_draw();
     }
 
-    /// Now and then, one letter of the logo at rest looks for its place again. The other styles stand still: a triangle or
-    /// a pixel is so large that it would only blink.
+    /// Lets something fall into the logo every now and then while it rests, and where a pointer moves over it.
     pub fn stay_awake(&self) {
-        motion::repeat(self, Duration::from_secs(1), |logo| {
-            let (own, now) = (logo.imp(), logo.now());
-            let is_letters = own.grid.get().is_some_and(|grid| grid.emblem == Emblem::Letters);
-            if !is_letters || own.mode.get() != Mode::Done || now < own.moves_until.get() {
-                return;
+        motion::repeat(self, Duration::from_millis(500), |logo| {
+            let own = logo.imp();
+            if logo.now() >= own.next.get().max(own.moves_until.get() + RESTS.0) {
+                logo.ripple(Ripple::any);
             }
-            let count = own.pieces.borrow().len();
-            if let Some(at) = restless(now as usize, count).filter(|_| motion::may_play(logo)) {
-                own.pieces.borrow_mut()[at].since = now;
-                logo.settle(OTHERS);
+        });
+        let pointer = gtk::EventControllerMotion::new();
+        pointer.connect_motion(|pointer, x, y| {
+            let Some(logo) = pointer.widget().and_downcast::<Self>() else { return };
+            let now = logo.now();
+            if now >= logo.imp().patience.get() {
+                logo.imp().patience.set(now + ANSWERS);
+                let (step, middle_x, middle_y) = logo.scale();
+                let place = ((x - middle_x) / step, (y - middle_y) / step);
+                logo.ripple(|pieces, now| Ripple::at(pieces, place, now));
+            }
+        });
+        self.add_controller(pointer);
+    }
+
+    /// Begins a ripple if the logo rests, and draws until all of them are over.
+    fn ripple(&self, begin: impl FnOnce(&[Piece], f64) -> Ripple) {
+        let (own, now) = (self.imp(), self.now());
+        if own.mode.get() != Mode::Done || now < own.moves_until.get() || !motion::may_play(self) {
+            return;
+        }
+        let ripple = begin(&own.pieces.borrow(), now);
+        let rests = RESTS.0 + (RESTS.1 - RESTS.0) * f64::from(noise(now as usize, 7) % 100) / 100.0;
+        own.next.set(ripple.end() + rests);
+        let is_first = own.ripples.borrow().is_empty();
+        own.ripples.borrow_mut().push(ripple);
+        if !is_first {
+            return;
+        }
+        let logo = self.downgrade();
+        glib::timeout_add_local(CALM, move || {
+            let Some(logo) = logo.upgrade() else { return glib::ControlFlow::Break };
+            let (own, now) = (logo.imp(), logo.now());
+            own.ripples.borrow_mut().retain(|ripple| ripple.end() > now);
+            let stir = logo.stir(now);
+            // Loose pieces are slow, and often no pixel is different.
+            if stir.has_ring || stir != *own.stir.borrow() {
+                logo.queue_draw();
+            }
+            if own.ripples.borrow().is_empty() {
+                glib::ControlFlow::Break
+            } else {
+                glib::ControlFlow::Continue
             }
         });
     }
 
-    /// Draws one letter that looks for its place. The clock of the window would ask for ten times as many pictures.
-    fn settle(&self, left: u32) {
-        self.queue_draw();
-        if left > 0 {
-            let logo = self.downgrade();
-            glib::timeout_add_local_once(Duration::from_secs_f64(APPEARS / f64::from(OTHERS)), move || {
-                logo.upgrade().inspect(|logo| logo.settle(left - 1));
-            });
+    fn stir(&self, now: f64) -> Stir {
+        let own = self.imp();
+        if own.mode.get() != Mode::Done {
+            return Stir::default();
+        }
+        let ripples = own.ripples.borrow();
+        let (step, ..) = self.scale();
+        // Between two pixels they would shimmer.
+        let whole = |away: f64| motion::whole(self, away * step);
+        let adrift = ripples.iter().flat_map(|ripple| ripple.adrift(now));
+        Stir {
+            has_ring: ripples.iter().any(|ripple| ripple.ring(now).is_some()),
+            adrift: adrift.map(|(index, (x, y))| (index, (whole(x), whole(y)))).collect(),
         }
     }
 
@@ -326,6 +387,7 @@ impl Logo {
                 own.pieces.replace(pieces);
                 own.grid.set(Some(grid));
                 own.lines.take();
+                own.ripples.take();
                 own.is_fresh.set(true);
                 return;
             }
@@ -456,12 +518,14 @@ impl Logo {
             let left = (left - index as f64) / (pieces.len() as f64 * 0.04);
             self.appearance(grid.emblem, (index, piece), palette, now, left)
         });
-        if grid.emblem == Emblem::Letters {
-            self.write(snapshot, &grid, pieces.iter().zip(looks), now);
-            return;
-        }
         let (step, middle_x, middle_y) = self.scale();
         let place = |x: f64, y: f64| (middle_x + x * step, middle_y + y * step);
+        own.stir.replace(self.stir(now));
+        let adrift = &own.stir.borrow().adrift;
+        if grid.emblem == Emblem::Letters {
+            self.write(snapshot, &grid, pieces.iter().zip(looks), now, adrift);
+            return;
+        }
         // One picture for all colors costs much less than a shape of its own for each.
         let size = graphene::Rect::new(0.0, 0.0, self.width() as f32, self.height() as f32);
         let picture = snapshot.append_cairo(&size);
@@ -474,16 +538,25 @@ impl Logo {
                 let empty = empty(palette, second);
                 let main = if second { palette.secondary } else { palette.primary };
                 outline(&picture, second, place);
-                picture.set_source_color(&if is_whole { empty.mix(main, shown) } else { empty }.rgba(1.0));
-                let _ = picture.fill();
+                let color = if is_whole { empty.mix(main, shown) } else { empty };
+                picture.set_source_color(&color.rgba(1.0));
+                let _ = picture.fill_preserve();
+                let ripples = own.ripples.borrow();
+                for ring in ripples.iter().filter(|_| is_whole).filter_map(|ripple| ripple.ring(now)) {
+                    let _ = picture.set_source(shadow(&ring, empty, place, step));
+                    let _ = picture.fill_preserve();
+                }
+                picture.new_path();
             }
             if is_whole {
                 return;
             }
         }
         let mut groups: Vec<(gdk::RGBA, Vec<Shape>)> = Vec::new();
-        for (piece, look) in pieces.iter().zip(looks) {
+        for (index, (piece, look)) in pieces.iter().zip(looks).enumerate() {
             let Some(look) = look else { continue };
+            let (x, y) = adrift.get(&index).copied().unwrap_or_default();
+            let piece = &Piece { x: piece.x + x / step, y: piece.y + y / step, ..*piece };
             let at = groups.iter().position(|(other, _)| *other == look.color).unwrap_or_else(|| {
                 groups.push((look.color, Vec::new()));
                 groups.len() - 1
@@ -580,6 +653,17 @@ impl Logo {
             let color = palette.on_surface.mix(color, coarse(age) as f32);
             return Some(Look { color: solid(color), part: whole * swing(age), is_restless: age < 0.7 });
         }
+        let stir = |ripple: &Ripple| ripple.at_point((piece.x, piece.y), now);
+        let stirred = own.ripples.borrow().iter().map(stir).fold(0.0, f64::max);
+        if mode == Mode::Done && stirred > 0.0 {
+            // Letters are thin. What is a surface would get a hole.
+            let depth = if emblem == Emblem::Letters { 0.9 } else { 0.45 };
+            return Some(Look {
+                color: solid(color.mix(empty, coarse(stirred) as f32 * depth)),
+                part: whole * (1.0 - 0.3 * stirred),
+                is_restless: stirred > 0.35,
+            });
+        }
         let is_going = matches!(mode, Mode::Melting(_)) && left < 1.0;
         Some(Look {
             color: solid(color.mix(palette.on_surface, (light * 0.5) as f32)),
@@ -596,7 +680,9 @@ impl Logo {
         grid: &Grid,
         pieces: impl Iterator<Item = (&'a Piece, Option<Look>)>,
         now: f64,
+        adrift: &HashMap<usize, (f64, f64)>,
     ) {
+        let mut loose = Vec::new();
         let mut lines: Vec<Vec<Letter>> = vec![vec![None; grid.columns]; grid.rows];
         for (index, (piece, look)) in pieces.enumerate() {
             let Some(look) = look else { continue };
@@ -606,7 +692,10 @@ impl Logo {
             } else {
                 piece.letter
             };
-            lines[piece.row][piece.column] = Some((letter, look.color));
+            match adrift.get(&index) {
+                Some(away) => loose.push((piece, (letter, look.color), away)),
+                None => lines[piece.row][piece.column] = Some((letter, look.color)),
+            }
         }
         let left = (f64::from(self.width()) - grid.columns as f64 * grid.advance) / 2.0;
         let top = (f64::from(self.height()) - grid.rows as f64 * grid.height) / 2.0;
@@ -618,13 +707,43 @@ impl Logo {
                 line.picture = picture(&layout, &letters);
                 line.letters = letters;
             }
-            let Some(picture) = &line.picture else { continue };
-            snapshot.save();
-            snapshot.translate(&graphene::Point::new(left as f32, (top + row as f64 * grid.height) as f32));
-            snapshot.append_node(picture);
-            snapshot.restore();
+            if let Some(picture) = &line.picture {
+                put(snapshot, picture, (left, top + row as f64 * grid.height));
+            }
+        }
+        for (piece, letter, (x, y)) in loose {
+            let (column, row) = (piece.column as f64 * grid.advance, piece.row as f64 * grid.height);
+            if let Some(picture) = picture(&layout, &[Some(letter)]) {
+                put(snapshot, &picture, (left + column + x, top + row + y));
+            }
         }
     }
+}
+
+fn put(snapshot: &gtk::Snapshot, picture: &gsk::RenderNode, (x, y): (f64, f64)) {
+    snapshot.save();
+    snapshot.translate(&graphene::Point::new(x as f32, y as f32));
+    snapshot.append_node(picture);
+    snapshot.restore();
+}
+
+/// A ring over a logo that is drawn without its pieces, in the color that it lets through.
+fn shadow(
+    ring: &Ring,
+    color: Color,
+    place: impl Fn(f64, f64) -> (f64, f64),
+    step: f64,
+) -> cairo::RadialGradient {
+    let (x, y) = place(ring.middle.0, ring.middle.1);
+    let (inner, outer) = (ring.from * step, ring.to * step);
+    let shadow = cairo::RadialGradient::new(x, y, inner, x, y, outer);
+    for (at, depth) in [(0.0, 0.0), (0.5, ring.depth), (1.0, 0.0)] {
+        let color = color.rgba(depth as f32);
+        let [red, green, blue, alpha] =
+            [color.red(), color.green(), color.blue(), color.alpha()].map(f64::from);
+        shadow.add_color_stop_rgba(at, red, green, blue, alpha);
+    }
+    shadow
 }
 
 /// A line of letters, each in its own color.
@@ -690,12 +809,6 @@ fn noise(place: usize, time: usize) -> u32 {
     number ^ (number >> 13)
 }
 
-/// The piece that comes to life in this second, if there is one. The next one is always far from the last one.
-fn restless(second: usize, count: usize) -> Option<usize> {
-    let golden = (second as f64 * 0.618_034).fract();
-    (count > 0 && noise(second, 7).is_multiple_of(SELDOM)).then_some((golden * count as f64) as usize)
-}
-
 /// A text that is still being decoded: what is known so far, and letters that look for their place.
 pub fn decoded(text: &str, part: f64) -> String {
     let count = text.chars().count();
@@ -718,15 +831,6 @@ fn swing(part: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn letters_come_to_life_now_and_then() {
-        assert_eq!(restless(5, 0), None);
-        let places: Vec<usize> = (50_000..50_600).filter_map(|second| restless(second, 900)).collect();
-        assert!((100..200).contains(&places.len()), "{}", places.len());
-        assert!(places.iter().all(|at| *at < 900));
-        assert!(places.windows(2).all(|pair| pair[0].abs_diff(pair[1]) > 9));
-    }
 
     #[test]
     fn a_swing_ends_where_it_should() {

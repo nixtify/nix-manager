@@ -76,9 +76,10 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
   - `jobs.rs` runs a job from its start to its end. In `jobs/`, `orders.rs` has everything that somebody can ask for,
     `finding.rs` reads the system and looks for updates, `records.rs` shows jobs that are over. `outlook.rs` finds out
     what the chosen update would bring.
-  - Drawing: `style.rs` writes the CSS, `widgets.rs` has the building blocks, `logo.rs` draws the logo of NixOS and
-    `logo/shape.rs` knows its shape, `drawings.rs` draws the rest, `diff.rs` lists what changes, `rail.rs` draws the
-    line of a timeline, `motion.rs` has the springs, and timers that rest while nobody can see what they move.
+  - Drawing: `style.rs` writes the CSS, `widgets.rs` has the building blocks, `logo.rs` draws the logo of NixOS,
+    `logo/shape.rs` knows its shape and `logo/ripple.rs` what it does at rest, `drawings.rs` draws the rest, `diff.rs`
+    lists what changes, `rail.rs` draws the line of a timeline, `motion.rs` has the springs, and timers that rest while
+    nobody can see what they move.
   - Only in debug builds: `film.rs` films the start, `places.rs` writes down where everything is.
 - `src/theme.rs`: colors and shape from Noctalia.
 - `src/config.rs`: settings in `~/.config/nix-manager/config.toml`. Each value is read on its own, and the page
