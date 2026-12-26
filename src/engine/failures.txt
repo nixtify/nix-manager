@@ -761,6 +761,21 @@ again: AfterChange
 | Did you mean `services.pipewire'?
 @nix {"action":"msg","level":0,"msg":"error:\n       error: The option `services.pipewrie' does not exist. Definition values:\n       - In `/nix/store/sky64dpsi0c9wxhzra07qmgg5djqd9s3-source/host.nix':\n           {\n             enable = true;\n           }\n\n       error: The option `services.pipewrie' does not exist. Definition values:\n       - In `/nix/store/sky64dpsi0c9wxhzra07qmgg5djqd9s3-source/host.nix':\n           {\n             enable = true;\n           }\n\n       Did you mean `services.pipewire'?"}
 
+== nixos-secret-twice
+title: users.users.demo.password is set twice
+reason: host.nix says [removed] and [removed].
+advice: Remove one of them, or let one win with lib.mkForce.
+again: AfterChange
+@nix {"action":"msg","level":0,"msg":"error:\n       error: The option `users.users.demo.password' has conflicting definition values:\n       - In `/nix/store/5q9z4gxizaxcifgzyvg7nzccqi2chxm5-source/host.nix': \"correct horse\"\n       - In `/nix/store/5q9z4gxizaxcifgzyvg7nzccqi2chxm5-source/host.nix': \"battery staple\"\n       Use `lib.mkForce value` or `lib.mkDefault value` to change the priority on any of these definitions."}
+
+== nixos-secret-wrong-type
+title: users.users.demo.password has the wrong kind of value
+reason: It has to be: null or text in the right form.
+advice: Correct the file, then build again.
+again: AfterChange
+| - In `host.nix': [removed]
+@nix {"action":"msg","level":0,"msg":"error:\n       error: A definition for option `users.users.demo.password' is not of type `null or string'. TypeError: Definition values:\n       - In `/nix/store/5q9z4gxizaxcifgzyvg7nzccqi2chxm5-source/host.nix': 12345678"}
+
 == nixos-wrong-argument
 title: A module asks for “inputs”, but nobody passes it
 reason: It is one of the names at the top of host.nix.

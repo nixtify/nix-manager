@@ -158,9 +158,9 @@ impl App {
     /// What a report has in it, and what not.
     pub(in crate::ui) fn about_report(&self) -> &'static str {
         if self.settings.borrow().jobs.nameless {
-            "Everything about this job. Names, addresses and passwords are left out"
+            "Everything about this job. Names, addresses and passwords are left out if they are recognized, so read it first"
         } else {
-            "Everything about this job, with names and addresses. Only passwords are left out"
+            "Everything about this job, with names and addresses. Passwords are left out if they are recognized, so read it first"
         }
     }
 

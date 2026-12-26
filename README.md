@@ -215,9 +215,9 @@ systems from the Nix store.
 - Differences between systems come from `nix path-info`, which knows what each system consists of.
 - There is one process. It ends when the window is closed and no job runs. If a job ended without a window, the program
   stays for up to an hour, because most desktops only pass on a click on its notification while it runs.
-- Every job leaves a record below `~/.local/state/nix-manager/history`, with all that Nix said and without passwords. A
-  failure is shown until you close it, also after a restart. "Copy" makes a report of it that leaves out your name, your
-  computer and private addresses, unless you want them in it.
+- Every job leaves a record below `~/.local/state/nix-manager/history`, with all that Nix said and without the passwords
+  that are recognized. A failure is shown until you close it, also after a restart. "Copy" makes a report of it that also
+  leaves out names, computers and private addresses, unless you want them in it. Read it before you share it.
 
 ## Build from source
 
