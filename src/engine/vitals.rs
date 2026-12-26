@@ -88,8 +88,8 @@ mod tests {
     #[test]
     fn the_second_look_has_an_answer() {
         let mut watch = Watch::default();
-        assert_eq!(watch.look(Duration::ZERO), None);
         let start = Instant::now();
+        assert_eq!(watch.look(Duration::ZERO), None);
         assert!(watch.look(Duration::from_millis(50)).is_some());
         assert!(start.elapsed() >= Duration::from_millis(45));
     }

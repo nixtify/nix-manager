@@ -127,6 +127,18 @@ impl Drop for Scratch {
     }
 }
 
+/// Writes a program for a test. Another process does that: whatever a test starts while this one has the file open would
+/// have it open as well, and nobody can run a file that somebody is writing.
+#[cfg(test)]
+pub fn write_script(path: &Path, text: &str) {
+    use std::process::{Command, Stdio};
+    let mut shell = Command::new("sh");
+    shell.args(["-c", "cat > \"$0\" && chmod 755 \"$0\""]).arg(path).stdin(Stdio::piped());
+    let mut shell = shell.spawn().unwrap();
+    std::io::Write::write_all(&mut shell.stdin.take().unwrap(), text.as_bytes()).unwrap();
+    assert!(shell.wait().unwrap().success());
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

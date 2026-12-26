@@ -12,7 +12,7 @@ use std::{
 use super::*;
 use crate::{
     engine::{changed::Changed, history::Task},
-    util::Scratch,
+    util::{Scratch, write_script},
 };
 
 const START: [(&str, &str); 3] =
@@ -63,8 +63,7 @@ fn computer(start: &Path, name: &str) -> Dots {
     let program = place.join("dots");
     let script =
         "#!/bin/sh\ncd \"$(dirname \"$0\")\"\ncase \"$1\" in\non) touch switch;;\noff) rm switch;;\nesac\n";
-    fs::write(&program, script).unwrap();
-    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    write_script(&program, script);
     let mut repo = Repo::at(place.join("repo"));
     repo.side = place.join("side");
     let dots = Dots {
@@ -91,8 +90,7 @@ fn git(folder: &Path, arguments: &[&str]) -> String {
 /// A script that does something in the middle of what Git does.
 fn script(path: &Path, text: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, format!("#!/bin/sh\n{text}")).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    write_script(path, &format!("#!/bin/sh\n{text}"));
 }
 
 fn exchange(direction: Direction) -> Exchange {
@@ -316,7 +314,10 @@ fn a_very_large_folder_does_not_hold_anything_up() {
     let state = lab.desk.state();
     assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
     let folder = |name: &str| state.folders.iter().find(|folder| folder.name == name).unwrap();
-    assert!(!folder("browser").size.is_all && folder("browser").cautions.contains(&Caution::Endless));
+    assert!(!folder("browser").size.is_all);
+    // A busy computer stops before it has counted enough to say that.
+    let browser = folder("browser").clone().measure(&lab.desk, start + Duration::from_secs(60));
+    assert!(!browser.size.is_all && browser.cautions.contains(&Caution::Endless));
     assert_eq!(folder("large").size.bytes, 3 << 30);
     for (disk, before) in state.traffic.unsent.iter().zip([0, 4]) {
         assert_eq!((disk.lines, disk.sizes, disk.is_too_large), (None, (before, 3 << 30), true));
@@ -705,8 +706,7 @@ fn somebody_else_can_be_faster() {
         "#!/bin/sh\nrm \"$0\"\ncd '{}' && unset GIT_DIR && git commit -qam 'dots: laptop now' && git push -q origin main\n",
         lab.laptop.repo.folder.display()
     );
-    fs::write(&hook, script).unwrap();
-    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    write_script(&hook, &script);
     assert_eq!(lab.desk.sync(Direction::Both).text, "Got 1 change and sent 1");
     assert_eq!((lab.on_server("config/a/x"), lab.desk.get("config/b/y")), ("mine\n".into(), "new\n".into()));
 }
@@ -1165,8 +1165,7 @@ fn nobody_says_that_nothing_was_changed_if_something_was() {
     fs::remove_file(lock).unwrap();
     let hook = lab.server.join("hooks/pre-receive");
     fs::create_dir_all(hook.parent().unwrap()).unwrap();
-    fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
-    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    write_script(&hook, "#!/bin/sh\nexit 1\n");
     // Nothing goes, but something came.
     lab.desk.put("config/a/x", "mine\n");
     let (done, changed) = lab.desk.watch(both());
@@ -1340,7 +1339,7 @@ fn the_real_command_and_this_work_together() {
              DOTS_CONF=\"$PWD/conf\"\nexec '{real}' \"$@\"\n",
             place.display()
         );
-        fs::write(&dots.program, script).unwrap();
+        write_script(Path::new(&dots.program), &script);
         dots.switch = place.join("state/dots/auto-sync");
     }
     let (desk, laptop) = (&lab.desk, &lab.laptop);

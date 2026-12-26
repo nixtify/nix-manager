@@ -369,7 +369,7 @@ fn refusal(said: &str) -> Problem {
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, os::unix::fs::PermissionsExt, time::Instant};
+    use std::{fs, time::Instant};
 
     use super::*;
     use crate::{
@@ -378,7 +378,7 @@ mod tests {
             history::{End, History, Subject, Task},
             recorder::{Ending, Recorder},
         },
-        util::Scratch,
+        util::{Scratch, write_script},
     };
 
     #[test]
@@ -454,8 +454,7 @@ mod tests {
              *) echo \"what is $*\" >&2; exit 8;;\nesac\n",
             folder.0.display()
         );
-        fs::write(&program, script).unwrap();
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        write_script(&program, &script);
         (folder, GitHub::at(&program))
     }
 
