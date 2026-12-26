@@ -47,7 +47,7 @@ struct Kind {
 }
 
 const DISKS: Kind = Kind {
-    title: "disk",
+    title: "Disk",
     more: "Show more about the disks (5)",
     ways: ["read", "write"],
     idle: 3e6,
@@ -57,7 +57,7 @@ const DISKS: Kind = Kind {
 };
 
 const NETWORK: Kind = Kind {
-    title: "net",
+    title: "Net",
     more: "Show more about the network (6)",
     ways: ["down", "up"],
     idle: 5e5,

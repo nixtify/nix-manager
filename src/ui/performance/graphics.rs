@@ -39,7 +39,7 @@ pub struct Card {
 
 impl Card {
     pub fn new(turn: impl Fn() + Clone + 'static) -> Self {
-        let device = Device::new("gpu", "Show more about the graphics card (2)", turn);
+        let device = Device::new("GPU", "Show more about the graphics card (2)", turn);
         let course = device.picture(Columns::new(|palette| palette.primary, true), 40.0);
         course.area.set_vexpand(true);
         let whole = column(8.0);
@@ -179,7 +179,7 @@ pub struct Video {
 
 impl Video {
     pub fn new(turn: impl Fn() + Clone + 'static) -> Self {
-        let device = Device::new("vram", "Show more about the memory of the graphics card (3)", turn);
+        let device = Device::new("VRAM", "Show more about the memory of the graphics card (3)", turn);
         let cells = device.picture(Cells::default(), 12.0);
         let course = device.picture(Columns::new(|palette| palette.primary, true), 60.0);
         let about = paragraph("", &["quiet"]);

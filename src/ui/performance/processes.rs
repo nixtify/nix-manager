@@ -336,7 +336,7 @@ pub struct Processes {
 impl Processes {
     pub fn new(act: impl Fn(Act) + 'static) -> Self {
         let act: Rc<dyn Fn(Act)> = Rc::new(act);
-        let pane = Pane::new("processes");
+        let pane = Pane::new("Processes");
         let common = Rc::<Common>::default();
         let (aside, count) = (line(10.0), label("", &["figure-now", "idle"]));
         aside.append(&count);

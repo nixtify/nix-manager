@@ -68,7 +68,7 @@ impl Halves {
 
 impl Processor {
     pub fn new(turn: impl Fn() + Clone + 'static) -> Self {
-        let device = Device::new("cpu", "Show more about the processor (1)", turn);
+        let device = Device::new("CPU", "Show more about the processor (1)", turn);
         let course = device.picture(Columns::new(|palette| palette.primary, true), 60.0);
         let threads = device.picture(Threads::default(), 60.0);
         let roll = device.picture(Roll::default(), 60.0);

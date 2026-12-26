@@ -84,7 +84,7 @@ pub struct Program {
 
 impl Program {
     pub fn new() -> Self {
-        let pane = Pane::new("right now");
+        let pane = Pane::new("Right now");
         // What is under the mouse stands in the line of the title, as in the panes of the devices.
         let said = label("", &["figure-now"]);
         said.set_ellipsize(pango::EllipsizeMode::Middle);
@@ -177,7 +177,7 @@ impl Program {
 
     /// `is_chosen` says whether somebody wanted to see just this one.
     pub fn show(&self, record: &Record, subject: Option<Subject>, is_chosen: bool) {
-        self.pane.set_title(if is_chosen { "selected" } else { "right now" });
+        self.pane.set_title(if is_chosen { "Selected" } else { "Right now" });
         self.whole.set_visible(subject.is_some());
         let Some(subject) = subject else { return };
         let (group, usage) = (subject.group, subject.usage());
