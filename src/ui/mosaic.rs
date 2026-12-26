@@ -52,6 +52,8 @@ impl Part {
 /// Left, top, width and height.
 type Field = [f64; 4];
 
+type Map = &'static [&'static str];
+
 /// Where a part is: columns and rows.
 pub type Place = (Range<usize>, Range<usize>);
 
@@ -81,6 +83,8 @@ mod imp {
     pub struct Rows {
         /// So many are there in any case.
         pub(super) least: Cell<usize>,
+        /// It asks for so many, if that is more.
+        pub(super) wanted: Cell<usize>,
         pub(super) gap: Cell<i32>,
     }
 
@@ -101,13 +105,16 @@ mod imp {
 
     impl WidgetImpl for Rows {
         fn measure(&self, orientation: Orientation, size: i32) -> (i32, i32, i32, i32) {
-            let sizes = self.obj().list().map(|row| row.measure(orientation, size).1);
+            let mut sizes = self.obj().list().map(|row| row.measure(orientation, size).1);
             if orientation == Orientation::Horizontal {
                 return (0, sizes.max().unwrap_or(0), -1, -1);
             }
-            let least: i32 = sizes.take(self.least.get()).map(|tall| tall + self.gap.get()).sum();
-            let least = (least - self.gap.get()).max(0);
-            (least, least, -1, -1)
+            let (least, wanted) = (self.least.get(), self.wanted.get());
+            let mut sum =
+                |count: usize| sizes.by_ref().take(count).map(|tall| tall + self.gap.get()).sum::<i32>();
+            let (first, more) = (sum(least), sum(wanted.saturating_sub(least)));
+            let tall = |sum: i32| (sum - self.gap.get()).max(0);
+            (tall(first), tall(first + more), -1, -1)
         }
 
         fn size_allocate(&self, width: i32, height: i32, _: i32) {
@@ -127,6 +134,8 @@ mod imp {
     #[derive(Default)]
     pub struct Mosaic {
         pub(super) plans: Cell<&'static [Plan]>,
+        /// The one for places with much height, and the least height of those as a part of their width.
+        pub(super) tall: Cell<Option<(&'static Plan, f64)>>,
         pub(super) gap: Cell<f32>,
         pub(super) parts: RefCell<Vec<Part>>,
         /// The one that is seen at the `*`.
@@ -181,10 +190,8 @@ mod imp {
                 let least = own.least_height(width, &shares);
                 return (least, least, -1, -1);
             }
-            let (rows, _) = own.rows(width);
-            let gaps = own.gaps(&rows);
-            let sum = |of: fn(&(i32, i32)) -> i32| rows.iter().map(of).sum::<i32>() + gaps;
-            (sum(|row| row.0), sum(|row| row.1), -1, -1)
+            let (least, wanted) = own.height_of(own.map(width), width);
+            (least, wanted, -1, -1)
         }
 
         fn size_allocate(&self, width: i32, height: i32, _: i32) {
@@ -233,6 +240,12 @@ impl Rows {
         rows
     }
 
+    /// Asks for room for so many of them.
+    pub fn wanting(self, count: usize) -> Self {
+        self.imp().wanted.set(count);
+        self
+    }
+
     pub fn add(&self, row: &impl IsA<gtk::Widget>) {
         row.set_parent(self);
     }
@@ -258,6 +271,12 @@ impl Mosaic {
         mosaic.imp().gap.set(gap);
         mosaic.set_hexpand(true);
         mosaic
+    }
+
+    /// Takes this plan where there is enough height for it, and at least this part of the width. How much height it asks
+    /// for stays the same.
+    pub fn stack(&self, plan: &'static Plan, least: f64) {
+        self.imp().tall.set(Some((plan, least)));
     }
 
     /// Puts a module in the place with this letter, instead of what was there. The keyboard goes through them in the
@@ -369,10 +388,26 @@ impl Mosaic {
         });
     }
 
-    fn map(&self, width: i32) -> &'static [&'static str] {
+    fn map(&self, width: i32) -> Map {
         let plans = self.imp().plans.get();
         let fits = plans.iter().find(|plan| width >= px(plan.from)).or(plans.last());
         fits.map_or(&[], |plan| plan.map)
+    }
+
+    fn map_in(&self, width: i32, height: i32) -> Map {
+        let fits = |(plan, least): &(&Plan, f64)| {
+            width >= px(plan.from)
+                && f64::from(height) >= f64::from(width) * least
+                && height >= self.height_of(plan.map, width).0
+        };
+        self.imp().tall.get().filter(fits).map_or_else(|| self.map(width), |(plan, _)| plan.map)
+    }
+
+    /// The least and the wanted height of a map without fixed shares.
+    fn height_of(&self, map: &[&str], width: i32) -> (i32, i32) {
+        let (rows, _) = self.rows(map, width);
+        let gaps = self.gaps(&rows);
+        rows.iter().fold((gaps, gaps), |sum, row| (sum.0 + row.0, sum.1 + row.1))
     }
 
     fn gap(&self) -> i32 {
@@ -447,8 +482,7 @@ impl Mosaic {
     }
 
     /// The least and the wanted height of every row, and whether it takes the room that is left.
-    fn rows(&self, width: i32) -> (Vec<(i32, i32)>, Vec<bool>) {
-        let map = self.map(width);
+    fn rows(&self, map: &[&str], width: i32) -> (Vec<(i32, i32)>, Vec<bool>) {
         let count = count(map);
         let gap = self.gap();
         let mut rows = vec![(0, 0); map.len()];
@@ -488,12 +522,12 @@ impl Mosaic {
     }
 
     fn arrange(&self, width: i32, height: i32) {
-        let map = self.map(width);
+        let map = self.map_in(width, height);
         let (count, gap) = (count(map), self.gap());
         // Where every row begins, and where one after the last would.
         let edges = shares(map).map_or_else(
             || {
-                let (rows, grows) = self.rows(width);
+                let (rows, grows) = self.rows(map, width);
                 let mut edges = vec![0];
                 for tall in spread(&rows, &grows, height - self.gaps(&rows)) {
                     let last = edges[edges.len() - 1];

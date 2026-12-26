@@ -21,8 +21,8 @@ use crate::{engine::pull::Remote, paths};
 
 /// So many lines about the state of the folder, or the commits would have no room.
 const LINES: usize = 3;
-/// So many commits have room in any case, also before they are known.
-const COMMITS: usize = 3;
+/// So many commits are there in any case, and so many where there is room. They have it before they are known.
+const COMMITS: (usize, usize) = (1, 6);
 
 /// What the module says.
 #[derive(Debug, PartialEq)]
@@ -53,8 +53,6 @@ impl Configuration {
         let story = Slot::new();
         story.place.set_vexpand(true);
         module.add(&story.place);
-        // Without frames, the room that is left belongs to the logo.
-        module.widget.set_vexpand(is_console());
         Self { module, story }
     }
 
@@ -112,7 +110,7 @@ fn reading(has_commits: bool) -> Story {
         path: "Reading".into(),
         branch: String::new(),
         lines: names.iter().map(|name| (*name, String::new())).collect(),
-        commits: vec![Default::default(); if has_commits { COMMITS } else { 0 }],
+        commits: vec![Default::default(); if has_commits { COMMITS.1 } else { 0 }],
     }
 }
 
@@ -185,7 +183,7 @@ fn write(place: &gtk::Box, story: &Story) {
 
 /// The last commits, as many as there is room for.
 fn rows(commits: &[[String; 3]]) -> Rows {
-    let rows = Rows::new(COMMITS, 0);
+    let rows = Rows::new(COMMITS.0, 0).wanting(COMMITS.1);
     rows.set_vexpand(true);
     for [id, title, age] in commits {
         let row = line(12.0);

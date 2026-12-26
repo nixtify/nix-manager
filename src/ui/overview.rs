@@ -22,7 +22,7 @@ use super::{
     App,
     bar::Bar,
     mosaic::{Mosaic, Plan},
-    motion, narrow,
+    motion,
     page::{Living, Page, What},
     performance,
     pulse::Live,
@@ -45,18 +45,7 @@ use store::Store;
 /// g(enerations), f(older of the configuration), k(eys). Health is only there when something is wrong.
 ///
 /// Where there is little room, the page begins with what matters most.
-const CONSOLE: [Plan; 7] = [
-    Plan {
-        from: 1180.0,
-        map: &[
-            "iiiiiicccmmm",
-            "iiiiiixxxvvv",
-            "iiiiiidddddd",
-            "hhhhhhhhhhhh",
-            "uuuussssgggg",
-            "ffffffffkkkk",
-        ],
-    },
+const CONSOLE: [Plan; 6] = [
     // The facts keep the room that their longest lines need.
     Plan {
         from: 1110.0,
@@ -84,18 +73,24 @@ const CONSOLE: [Plan; 7] = [
         from: 860.0,
         map: &["iiiicc", "iiiimm", "iiiixx", "iiiivv", "dddddd", "hhhhhh", "uussgg", "fffkkk"],
     },
-    Plan { from: 480.0, map: &["ii", "cm", "xv", "dd", "hh", "us", "gg", "ff", "kk"] },
+    Plan { from: 480.0, map: &["ii", "cm", "xv", "ds", "hh", "ug", "ff", "kk"] },
     Plan { from: 340.0, map: &["uu", "hh", "cm", "xv", "dd", "sg", "ii", "ff", "kk"] },
     Plan { from: 0.0, map: &["u", "h", "c", "m", "x", "v", "d", "s", "g", "i", "f", "k"] },
 ];
 /// The same for a computer whose graphics card says nothing.
 const CONSOLE_PLAIN: [Plan; 5] = [
     Plan {
-        from: 1180.0,
-        map: &["iiiiiicccmmm", "iiiiiidddddd", "hhhhhhhhhhhh", "uuuussssgggg", "ffffffffkkkk"],
+        from: 1110.0,
+        map: &[
+            "iiiiiiiiiiiiiicccccmmmmm",
+            "iiiiiiiiiiiiiidddddddddd",
+            "hhhhhhhhhhhhhhhhhhhhhhhh",
+            "uuuuuuuussssssssgggggggg",
+            "ffffffffffffffffkkkkkkkk",
+        ],
     },
     Plan { from: 860.0, map: &["iiiicc", "iiiimm", "iiiidd", "hhhhhh", "uussgg", "fffkkk"] },
-    Plan { from: 480.0, map: &["ii", "cm", "dd", "hh", "us", "gg", "ff", "kk"] },
+    Plan { from: 480.0, map: &["ii", "cm", "ds", "hh", "ug", "ff", "kk"] },
     Plan { from: 340.0, map: &["uu", "hh", "cm", "dd", "sg", "ii", "ff", "kk"] },
     Plan { from: 0.0, map: &["u", "h", "c", "m", "d", "s", "g", "i", "f", "k"] },
 ];
@@ -143,8 +138,8 @@ pub struct Overview {
     configuration: Configuration,
     shortcuts: Shortcuts,
     health: Health,
-    /// It shows the numbers by itself.
-    live: Rc<Live>,
+    /// It shows the numbers by itself, for as long as somebody holds it.
+    _live: Rc<Live>,
 }
 
 impl Overview {
@@ -171,7 +166,7 @@ impl Overview {
             configuration: Configuration::new(app),
             shortcuts: Shortcuts::new(app),
             health: Health::new(),
-            live: Rc::clone(&live),
+            _live: Rc::clone(&live),
         };
         // The keyboard goes through them in this order.
         overview.page.put('i', &overview.identity.widget);
@@ -229,7 +224,6 @@ impl Living for Overview {
     fn update(&self, _: What) {
         let app = &self.app;
         let first = Need::first(app);
-        self.live.set_growing(narrow());
         self.identity.update(app, app.overview.facts.get());
         self.health.update(app, first);
         self.news.update(app, first);

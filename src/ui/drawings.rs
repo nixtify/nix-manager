@@ -81,7 +81,8 @@ pub fn amounts(counts: [usize; 3], most: usize) -> gtk::DrawingArea {
     area
 }
 
-/// A bar of small blocks, for something that people watch while it fills up. The next block glows.
+/// A bar of small blocks, for something that people watch while it fills up. The next block glows. Where there is height
+/// for it, the blocks stand in several rows, and every column fills up from the bottom.
 pub struct Blocks {
     pub area: gtk::DrawingArea,
     part: Rc<Cell<f64>>,
@@ -92,7 +93,8 @@ type Paint = fn(&Palette) -> Color;
 
 impl Blocks {
     pub fn new(height: f32) -> Self {
-        let area = gtk::DrawingArea::builder().hexpand(true).content_height(px(height)).build();
+        let tall = px(height);
+        let area = gtk::DrawingArea::builder().hexpand(true).content_height(tall).build();
         area.set_accessible_role(gtk::AccessibleRole::ProgressBar);
         let part = Rc::new(Cell::new(0.0));
         let color: Rc<Cell<Paint>> = Rc::new(Cell::new(|palette| palette.primary));
@@ -101,17 +103,19 @@ impl Blocks {
             let look = look();
             let main = main.get()(&look.palette);
             // The last block ends where the bar does.
-            let (width, height) = (f64::from(width) + f64::from(pxf(3.0)), f64::from(height));
+            let gap = f64::from(pxf(3.0));
+            let (width, height) = (f64::from(width) + gap, f64::from(height) + gap);
             let count = (width / f64::from(pxf(11.0))).floor().max(1.0);
-            let step = width / count;
-            let wide = (step - f64::from(pxf(3.0))).round();
-            let done: f64 = shown.get() * count;
-            for index in 0..count as usize {
+            let rows = (height / (f64::from(tall) + gap)).floor().max(1.0);
+            let (step, down) = (width / count, height / rows);
+            let (wide, tall) = ((step - gap).round(), (down - gap).round());
+            let done: f64 = shown.get() * count * rows;
+            for index in 0..(count * rows) as usize {
                 let full = (done - index as f64).clamp(0.0, 1.0) as f32;
                 let color = look.palette.surface_highest.mix(main, full);
-                let x = (index as f64 * step).round();
+                let (column, row) = (index / rows as usize, rows as usize - 1 - index % rows as usize);
                 paint(context, color, 1.0);
-                block(context, (x, 0.0, wide, height));
+                block(context, ((column as f64 * step).round(), (row as f64 * down).round(), wide, tall));
             }
         });
         Self { area, part, color }
