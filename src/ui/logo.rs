@@ -368,7 +368,9 @@ impl Logo {
             return;
         }
         let mut grid = Grid { emblem, parts: 1, ..Grid::default() };
-        grid.letter = f64::from(super::widgets::pxf(LETTER.0)).round().min(wish.2 as f64 / 24.0).max(3.0);
+        // A place that is taller than the logo makes no larger letters, or the logo loses its shape.
+        let fits = (2.0 * REACH.1 * self.scale().0 / 24.0).max(LETTER.1).min(wish.2 as f64 / 24.0);
+        grid.letter = f64::from(super::widgets::pxf(LETTER.0)).round().min(fits).max(3.0);
         loop {
             if emblem == Emblem::Letters {
                 self.measure_letters(&mut grid);
