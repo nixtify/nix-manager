@@ -26,7 +26,7 @@ const FORMAT: &str = "nix-manager details 1";
 const SOURCES: &str = "https://github.com/NixOS/nixpkgs/blob";
 
 /// Sets such as `python314Packages`, whose parts are found by nothing but their language.
-const LANGUAGES: [&str; 21] = [
+pub(super) const LANGUAGES: [&str; 21] = [
     "agda",
     "akku",
     "beam",

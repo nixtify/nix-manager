@@ -302,6 +302,8 @@ fn configuration(rows: &Rc<Rows>) -> (Group, Rc<Field>, Rc<Field>) {
         ..value!(programs.source)
     };
     configuration.field("New programs from", "The channel behind the page Programs", source);
+    let words = "Icons and screenshots, from search.nixos.org";
+    configuration.switch("Pictures of programs", words, value!(programs.pictures));
     (configuration, folder, host)
 }
 

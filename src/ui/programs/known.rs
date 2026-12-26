@@ -20,6 +20,7 @@ use crate::engine::{
     explain::Problem,
     index::{Found, Index},
     listfile::plain_name,
+    pictures::{Look, Pictures},
     preview,
     store::Packages,
 };
@@ -38,6 +39,16 @@ pub struct State {
     pub found: Option<(String, Vec<Found>)>,
     /// Why there is no list.
     pub problem: Option<Problem>,
+    /// Which programs have icons and screenshots, unless nobody wants to see them.
+    pub pictures: Option<Arc<Pictures>>,
+    /// Why there are no pictures, or only old ones.
+    pub no_pictures: Option<Problem>,
+}
+
+impl State {
+    pub fn look(&self, found: &Found) -> Option<&Look> {
+        self.pictures.as_ref()?.of(found.entry().attribute)
+    }
 }
 
 pub struct Knowledge {
@@ -48,6 +59,8 @@ pub struct Knowledge {
     /// Somebody wanted to look again while it was reading.
     is_late: Cell<bool>,
     is_fetching: Cell<bool>,
+    /// The list of packages that somebody has asked for pictures of. They are asked for once.
+    pictured: RefCell<String>,
     /// Grows with every letter, so that a slow answer never replaces a newer one.
     turn: Cell<u32>,
 }
@@ -60,6 +73,13 @@ struct News {
     asked: HashSet<String>,
 }
 
+fn is_same<T>(one: &Option<Arc<T>>, other: &Option<Arc<T>>) -> bool {
+    match (one, other) {
+        (Some(one), Some(other)) => Arc::ptr_eq(one, other),
+        (one, other) => one.is_none() && other.is_none(),
+    }
+}
+
 impl Knowledge {
     pub fn new(app: &Rc<App>) -> Rc<Self> {
         Rc::new(Self {
@@ -69,6 +89,7 @@ impl Knowledge {
             is_reading: Cell::default(),
             is_late: Cell::default(),
             is_fetching: Cell::default(),
+            pictured: RefCell::default(),
             turn: Cell::default(),
         })
     }
@@ -90,28 +111,30 @@ impl Knowledge {
         let (channel, before) = (self.app.channel(), self.state.borrow().index.clone());
         let has_all = self.state.borrow().asked.is_superset(&names);
         let needs_system = self.app.slow.borrow().installed.is_none();
+        let wants_pictures = self.app.settings.borrow().programs.pictures;
         let own = Rc::clone(self);
         background(
             move || {
                 let index = Index::recall(&channel);
-                let is_same = match (&before, &index) {
-                    (Some(before), Some(index)) => Arc::ptr_eq(before, index),
-                    (None, None) => true,
-                    _ => false,
-                };
-                let news = (!is_same || !has_all).then(|| News {
+                let news = (!is_same(&before, &index) || !has_all).then(|| News {
                     count: index.as_ref().map_or(0, |index| index.count()),
                     known: index.as_ref().map(|index| index.pick(&names)).unwrap_or_default(),
                     // Without a list, nobody was asked.
                     asked: if index.is_some() { names } else { HashSet::new() },
                     index,
                 });
-                Ok((news, needs_system.then(preview::installed).transpose()?))
+                let pictures = wants_pictures.then(|| Pictures::recall(&channel)).flatten();
+                Ok((news, pictures, needs_system.then(preview::installed).transpose()?))
             },
             move |result| {
                 own.is_reading.set(false);
                 match result {
-                    Ok((news, installed)) => own.learn(news, installed),
+                    Ok((news, pictures, installed)) => {
+                        own.learn(news, pictures, installed);
+                        if wants_pictures {
+                            own.fetch_pictures();
+                        }
+                    }
                     Err(error) => own.app.tell(format!("Cannot look into your system: {error}"), true),
                 }
                 if own.is_late.take() {
@@ -121,18 +144,25 @@ impl Knowledge {
         );
     }
 
-    fn learn(self: &Rc<Self>, news: Option<News>, installed: Option<Packages>) {
-        if news.is_none() && installed.is_none() {
+    fn learn(
+        self: &Rc<Self>,
+        news: Option<News>,
+        pictures: Option<Arc<Pictures>>,
+        installed: Option<Packages>,
+    ) {
+        let has_same_pictures = is_same(&self.state.borrow().pictures, &pictures);
+        if news.is_none() && installed.is_none() && has_same_pictures {
             return;
         }
+        self.state.borrow_mut().pictures = pictures;
         if let Some(installed) = installed {
             self.app.slow.borrow_mut().installed = Some(Arc::new(installed));
         }
         if let Some(News { index, count, known, asked }) = news {
             let is_new = {
                 let mut state = self.state.borrow_mut();
-                let is_new = index.is_some();
-                *state = State { index, count, known, asked, found: state.found.take(), problem: None };
+                let (is_new, before) = (index.is_some(), std::mem::take(&mut *state));
+                *state = State { index, count, known, asked, problem: None, ..before };
                 is_new
             };
             if is_new {
@@ -221,6 +251,38 @@ impl Knowledge {
                 }
             },
         );
+    }
+
+    /// Finds out which programs have pictures, if the list of packages is a newer one. The old answer stays until then,
+    /// and also if there is no new one.
+    fn fetch_pictures(self: &Rc<Self>) {
+        let revision = {
+            let state = self.state.borrow();
+            let Some(index) = &state.index else { return };
+            if state.pictures.as_ref().is_some_and(|pictures| pictures.is_for(&index.revision)) {
+                return;
+            }
+            index.revision.clone()
+        };
+        if self.pictured.replace(revision.clone()) == revision {
+            return;
+        }
+        let (channel, own) = (self.app.channel(), Rc::clone(self));
+        background(
+            move || Pictures::update(&channel, &revision),
+            move |result| {
+                own.state.borrow_mut().no_pictures = result.err().map(|error| Problem::of(&error));
+                // The next look finds them.
+                own.app.changed_on(&[Page::Programs], What::CHOICE);
+            },
+        );
+    }
+
+    /// Asks once more for what did not come.
+    pub fn try_again(&self) {
+        if self.state.borrow_mut().no_pictures.take().is_some() {
+            self.pictured.take();
+        }
     }
 
     fn tell(&self) {

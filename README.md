@@ -10,8 +10,9 @@
 - **Generations**: a timeline with the differences between systems. Switch to an older one or remove those that you do not
   need.
 - **Storage**: what uses the space in the Nix store, and cleaning it up.
-- **Programs**: search Nixpkgs, and see what a program is, how much comes with it and why it is there. Add it to your
-  configuration, switch it off or take it out, and build all of that at once. Or install it only for your user.
+- **Programs**: search Nixpkgs, and see what a program is, how it looks, how much comes with it and why it is there. Add
+  it to your configuration, switch it off or take it out, and build all of that at once. Or install it only for your
+  user.
 - **Dots**: the folders of `~/.config` that several computers share, for configurations that work with `dots`. See what
   has changed here and there, bring both sides together, and get an earlier version back.
 - **Performance**: processor, graphics card, memory, disks and network, and all programs with what they need. It shows
@@ -135,6 +136,7 @@ They are kept in `~/.config/nix-manager/config.toml` and apply at once.
 - **Window**: floating above the others, an ordinary window, or a panel at the left or right side of the screen.
 - **Colors, corners and size**: those of the desktop, or your own.
 - **Pages**: Programs, Dots, Performance and System can be left out of the navigation.
+- **Pictures of programs**: their icons and screenshots can be left out. Then nothing is asked of `search.nixos.org`.
 - **Jobs**: how much is shown while one runs, how long their history stays, whether a notification says how they ended,
   and whether names are taken out of reports.
 
@@ -214,6 +216,9 @@ systems from the Nix store.
   with every update.
 - An update writes the new versions into a copy of `flake.lock` and builds the system from it. The copy replaces the file
   after the build.
+- Icons and screenshots of programs come from `search.nixos.org`, for the channel of your configuration. Which program
+  has which pictures is one download for all of them. The pictures follow one by one when you see them, so the server
+  can tell from that which programs you look at. They stay in the cache and are not asked for again.
 - Differences between systems come from `nix path-info`, which knows what each system consists of.
 - There is one process. It ends when the window is closed and no job runs. If a job ended without a window, the program
   stays for up to an hour, because most desktops only pass on a click on its notification while it runs.

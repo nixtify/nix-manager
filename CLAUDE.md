@@ -31,6 +31,8 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
     back, also after a crash.
   - `details.rs`: what there is to know about one package, and what to know before it goes into a list. `modules.rs` finds
     the module of NixOS for it, `weight.rs` asks Nix what it would download.
+  - `pictures.rs`: which programs have an icon and screenshots, for a whole channel. In `pictures/`, `server.rs` asks
+    the search page of NixOS with the key that this page gives to every browser, and `files.rs` keeps the pictures.
   - `dots/`: folders of `~/.config` that the command `dots` keeps in the repository of the configuration. `mod.rs` has the
     state and the orders. `git.rs` is the only one that knows Git, `folders.rs` says where each folder stands and
     `caution.rs` why it is better left out, `files.rs` what is in it, `changes.rs` and `lines.rs` what is different,
@@ -57,7 +59,9 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
   - Each page has its own file, and a folder if it has parts. The Overview is made of modules: `mosaic.rs` lays them
     out, `pulse.rs` has those with live numbers, and in `overview/` each of the others has a file, with what they have in
     common in `module.rs`. In `programs/`, `known.rs` and `facts.rs` find out what the page says: the first from the
-    index and at once, the second in the background and for the chosen program only.
+    index and at once, the second in the background and for the chosen program only. `rows.rs` draws the list, `top.rs`
+    says what the chosen program is, `acts.rs` what can be done with it and `selected.rs` everything else. `album.rs`
+    has the pictures that somebody can see, `pixels.rs` reads them, and `gallery.rs` shows the screenshots.
   - `activity/` is the page of a job. `stage.rs` has everything while it runs, and stays when the job is over.
     `verses.rs` are its steps, each with its details: `sources.rs` to look up, `load.rs` to download and build, and
     `counting.rs` for all others. `lanes.rs` has the packages in progress, `seats.rs` says who gets a row, `latest.rs` is
@@ -104,6 +108,8 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
 - No terminal and no log while a job runs. Progress is a drawing with words. An error is a title, a reason and one advice,
   and behind it are the last lines and a report to copy.
 - "Nothing was changed" is only said by `changed.rs`, never by a text of an error. If it is not certain, say that.
+- What a server sends is foreign: names, sizes and pixels are checked before anything is made of them, and its words are
+  never markup. No key or password stands in the arguments of a command, `curl` reads it.
 - What was found before a job is a question (`Ask`). A check that does not work finds nothing and stops nobody.
 - No answer is not "up to date". Say who did not answer, and keep what was known.
 - No error is lost: `background` gives a `Result`, also after a panic, and whoever calls it says what went wrong.
@@ -130,8 +136,8 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
   opens says so with `Row::opens`, and what is below it are rows of the list as well. No row ever gets taller. Its
   search is a `Seek`, flat in the first row of the pane, so that Ctrl+F, "/" and Esc work.
 - A new job needs its words in `Name::of` (`spot.rs`), short enough for the sidebar.
-- One `primary` button per page. The window stays usable at half and a third of a monitor, and at the 460 px of the side
-  panel.
+- One `primary` button per page, and one for the program that is chosen. The window stays usable at half and a third of
+  a monitor, and at the 460 px of the side panel.
 - Check a page in both styles, Console first.
 - Everything in the repository is short, plain English: interface, code, documents and commit messages. No personal data,
   and nothing about any private configuration.

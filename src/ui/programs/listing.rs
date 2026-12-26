@@ -17,11 +17,12 @@ use super::{
         widgets::{button, column, empty, label, line, set_text, spinner, strip},
         words,
     },
+    acts::Acts,
+    album::Album,
     choose,
-    foot::Foot,
-    item::{self, Filter, Item, Key, Sources},
+    item::{self, Filter, Item, Key, Row, Sources},
     known::Knowledge,
-    rows::{Line, Turn},
+    rows::{Line, Start},
 };
 use crate::engine::explain::Problem;
 
@@ -61,11 +62,11 @@ pub struct Listing {
 
 /// Shows this program beside the list.
 fn take(app: &Rc<App>, key: Key) {
-    choose(app, |choice| (choice.chosen, choice.shows_start) = (Some(key), false));
+    choose(app, |choice| choice.take(key));
 }
 
 impl Listing {
-    pub fn new(app: &Rc<App>, known: &Rc<Knowledge>, foot: &Rc<Foot>) -> Self {
+    pub fn new(app: &Rc<App>, known: &Rc<Knowledge>, album: &Rc<Album>, acts: &Rc<Acts>) -> Self {
         let pane = Pane::new("Programs");
         let (aside, chips, count) = (line(0.0), line(2.0), label("", &["dim"]));
         chips.add_css_class("filters");
@@ -94,9 +95,10 @@ impl Listing {
             }
         });
         pane.add_row(&seek.widget);
-        let turning = Rc::clone(foot);
-        let turn: Turn = Rc::new(move |key| turning.turn(key));
-        let list = Rc::new(List::new(0.0, 1, move || Line::new(&turn)));
+        let (starting, working, album) = (Rc::clone(acts), Rc::clone(app), Rc::clone(album));
+        let start: Start = Rc::new(move |key| starting.start(key));
+        let can_start: Rc<dyn Fn() -> bool> = Rc::new(move || !working.is_working());
+        let list = Rc::new(List::new(0.0, 1, move || Line::new(&album, &start, &can_start)));
         let (opening, app_of, soon) = (Rc::clone(&list), Rc::clone(app), Rc::clone(&first));
         let open = move || {
             // Whoever presses Enter does not wait until it is chosen.
@@ -111,10 +113,10 @@ impl Listing {
         seek.when_done(open, move || going.enter());
         pane.set_content(&list.widget);
         let choosing = Rc::clone(app);
-        list.when_chosen(move |item| {
+        list.when_chosen(move |row| {
             // What is not in the list any more stays chosen, because a search hides it only for a moment.
-            if let Some(key) = item.map(|item| item.key.clone()) {
-                take(&choosing, key);
+            if let Some(Row::Program(item)) = row {
+                take(&choosing, item.key.clone());
             }
         });
         Self {
@@ -159,8 +161,7 @@ impl Listing {
             // While the first answer is on its way, the list stays as it is.
             None if is_search => None,
             None => {
-                let mut items: Vec<Item> = all.into_iter().filter(|item| filter.takes(item)).collect();
-                item::group(&mut items);
+                let items: Vec<Item> = all.into_iter().filter(|item| filter.takes(item)).collect();
                 self.choose_first(&items, filter);
                 Some(items)
             }
@@ -178,7 +179,7 @@ impl Listing {
             if is_other {
                 self.list.start();
             }
-            self.list.set(items);
+            self.list.set(item::rows(items));
             if is_other && !is_search {
                 self.list.reveal();
             }
@@ -200,6 +201,7 @@ impl Listing {
             news: &data.program_news,
             known: &known.known,
             installed: slow.installed.as_deref(),
+            pictures: known.pictures.as_deref(),
         };
         let found = known.found.as_ref().filter(|_| is_search);
         (sources.chosen(), found.map(|(_, found)| (sources.found(found, RESULTS), found.len())))

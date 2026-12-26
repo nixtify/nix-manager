@@ -1,20 +1,31 @@
 //! The programs that somebody has chosen, and every other one that there is. What is changed here goes into the lists of
 //! the configuration, and is built once for all of it.
 
+mod acts;
+mod album;
+mod face;
 mod facts;
 mod file;
-mod foot;
+mod fold;
+mod gallery;
 mod item;
 mod known;
 mod listing;
+mod picture;
+mod pixels;
+mod places;
 mod rows;
 mod selected;
 mod start;
 mod subject;
+mod top;
 
-use std::{collections::HashSet, rc::Rc};
+use std::{
+    collections::{BTreeSet, HashSet},
+    rc::Rc,
+};
 
-use gtk::{glib, prelude::*};
+use gtk::{gdk, glib, prelude::*};
 
 use super::{
     App,
@@ -31,21 +42,27 @@ use super::{
 use crate::engine::{
     listfile::plain_name,
     lists::{Home, State},
+    pictures,
 };
+use acts::Acts;
+use album::Album;
 use facts::{Asking, Facts};
 use file::File;
-use foot::Foot;
 use item::{Filter, Key};
 use known::Knowledge;
 use listing::Listing;
+use places::Places;
 use selected::Selected;
 use start::Start;
 use subject::{Standing, Subject};
+use top::Top;
 
 /// The programs, and the one that is chosen.
 const PLANS: [Plan; 2] = [Plan { from: 760.0, map: &["PPPPDDD"] }, Plan { from: 0.0, map: &["=", "*"] }];
 const LIST: char = 'p';
 const DETAILS: char = 'd';
+/// Room for the names in front of what somebody can open or choose in the details.
+const NAMES: f32 = 92.0;
 
 /// What somebody has chosen on this page. It stays while the window is closed.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -59,6 +76,20 @@ pub struct Choice {
     /// Where the next program goes.
     category: Option<String>,
     list: Option<String>,
+    /// Which screenshot of the chosen program. It goes on after the last one.
+    picture: isize,
+    /// What is open in the details, by its name. It stays so for the next program.
+    opened: BTreeSet<&'static str>,
+}
+
+impl Choice {
+    /// Shows this program beside the list.
+    fn take(&mut self, key: Key) {
+        if self.chosen.as_ref() != Some(&key) {
+            self.picture = 0;
+        }
+        (self.chosen, self.shows_start) = (Some(key), false);
+    }
 }
 
 pub struct Programs {
@@ -68,10 +99,12 @@ pub struct Programs {
     listing: Listing,
     side: Pane,
     file_button: gtk::ToggleButton,
+    top: Top,
     selected: Selected,
     file: Rc<File>,
     start: Start,
-    foot: Rc<Foot>,
+    acts: Rc<Acts>,
+    album: Rc<Album>,
     /// What stands in the middle of the details while there is nothing else.
     hint: Slot<&'static str>,
     known: Rc<Knowledge>,
@@ -84,8 +117,9 @@ impl Programs {
         let checking = Rc::clone(app);
         let hint = "Look for updates (Ctrl+R)";
         let head = Head::new().action("refresh", "Check", hint, move || checking.check());
-        let foot = Foot::new(app, &known);
-        let listing = Listing::new(app, &known, &foot);
+        let (album, places) = (Rc::<Album>::default(), Places::new(app));
+        let acts = Acts::new(app, &known, &places);
+        let listing = Listing::new(app, &known, &album, &acts);
 
         let side = Pane::new("Details");
         let file_button = gtk::ToggleButton::builder()
@@ -103,15 +137,16 @@ impl Programs {
         aside.append(&file_button);
         side.set_aside(&aside);
         let again = Rc::clone(&asking);
-        let selected = Selected::new(app, move || again.retry());
+        let top = Top::new(&album, &acts);
+        let selected = Selected::new(app, &album, &places, move || again.retry());
         let (file, start, hint) = (File::new(app), Start::new(app), Slot::new());
         let content = column(0.0);
         for part in [&selected.widget, &start.widget, &hint.place] {
             content.append(part);
         }
         content.append(&file.widget);
+        side.add_row(&top.widget);
         side.set_content(&content);
-        side.add_row(&foot.widget);
 
         let panes = Arrangement::new(app, Page::Programs, &PLANS);
         panes.set_head(&head.widget);
@@ -124,10 +159,12 @@ impl Programs {
             listing,
             side,
             file_button,
+            top,
             selected,
             file,
             start,
-            foot,
+            acts,
+            album,
             hint,
             known,
             asking,
@@ -142,13 +179,18 @@ impl Programs {
         self.listing.list.when_opened(move |_| {
             if let Some(own) = own.upgrade() {
                 own.panes.open(DETAILS);
-                own.foot.focus();
+                own.acts.focus();
             }
         });
         // Without room for both, a click leads there as well. The keyboard only does that with Enter.
         let click = gtk::GestureClick::new();
         let own = Rc::downgrade(self);
-        click.connect_released(move |_, _, _, _| {
+        click.connect_released(move |click, _, x, y| {
+            let shelf = click.widget();
+            let below = shelf.and_then(|shelf| shelf.pick(x, y, gtk::PickFlags::DEFAULT));
+            if !std::iter::successors(below, |part| part.parent()).any(|part| rows::is_program(&part)) {
+                return;
+            }
             // The list has not chosen the row yet, and could not without being seen.
             let own = own.clone();
             glib::idle_add_local_once(move || {
@@ -181,7 +223,16 @@ impl Programs {
             0 => "not checked yet".to_string(),
             time => format!("checked {}", words::ago(time)),
         };
-        self.head.show("Programs", &format!("{}, {checked}", self.app.channel()));
+        let channel = self.app.channel();
+        let known = self.known.now();
+        let pictures = match (&known.no_pictures, &known.pictures) {
+            (Some(problem), _) => format!(". {}", problem.title),
+            (None, Some(pictures)) if pictures.channel != pictures::home(&channel) => {
+                format!(". Pictures are those of {}", pictures.channel)
+            }
+            _ => String::new(),
+        };
+        self.head.show("Programs", &format!("{channel}, {checked}{pictures}"));
         self.head.set_busy(self.app.busy.checking.get());
     }
 
@@ -206,7 +257,7 @@ impl Programs {
         self.start.widget.set_visible(shows_start);
         self.file.widget.set_visible(shows_file);
         self.selected.widget.set_visible(subject.is_some() && !shows_file);
-        self.foot.widget.set_visible(subject.is_some());
+        self.top.widget.set_visible(subject.is_some());
         if shows_start {
             self.start.show(&home);
         }
@@ -222,7 +273,8 @@ impl Programs {
     }
 
     fn show_subject(&self, subject: &Subject, facts: &Facts, shows_file: bool, is_new: bool) {
-        self.foot.show(subject, facts);
+        self.top.show(subject, facts, self.known.now().pictures.is_some());
+        self.acts.show(subject, facts);
         if !shows_file {
             self.side.set_title("Details");
             self.selected.show(subject, facts);
@@ -255,6 +307,8 @@ impl Living for Programs {
         }
         if what.has(What::DATA) {
             self.asking.look_again();
+            self.known.try_again();
+            self.album.try_again();
         }
         if what.has(What::DATA | What::CHOICE) {
             self.known.refresh(self.names());
@@ -321,12 +375,16 @@ impl Living for Programs {
         }
     }
 
+    fn press(&self, key: gdk::Key) -> bool {
+        self.selected.gallery.press(key)
+    }
+
     fn back(&self) -> bool {
         let shows_file = self.app.choices.borrow().programs.shows_file;
         if shows_file {
             choose(&self.app, |choice| choice.shows_file = false);
         }
-        let is_back = !shows_file && self.foot.leave();
+        let is_back = !shows_file && self.acts.leave();
         let was_folded = !shows_file && self.panes.is_folded() && self.panes.open(LIST);
         if is_back {
             self.listing.list.widget.grab_focus();

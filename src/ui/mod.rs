@@ -513,7 +513,7 @@ impl App {
             self.preview.replace(None);
             self.load(false);
         }
-        if before.programs != after.programs {
+        if before.programs.source != after.programs.source {
             // Nobody knows yet what there is.
             self.preview.replace(None);
             self.check();

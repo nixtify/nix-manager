@@ -1,6 +1,6 @@
 //! The program that is chosen: what it is and where it stands, as far as that is known without asking anybody.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, rc::Rc};
 
 use super::{
     super::App,
@@ -16,8 +16,10 @@ use crate::engine::{
     index::Found,
     listfile::plain_name,
     lists::{self, Home, Line, Lists, State},
+    pictures::Look,
     profiles::Entry,
     store::split_name,
+    weight::Weight,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -46,6 +48,8 @@ pub struct Subject {
     pub is_allowed: bool,
     /// The other place that has it as well.
     pub is_twice: bool,
+    /// Its icon and screenshots, if there are any.
+    pub look: Option<Look>,
 }
 
 impl Subject {
@@ -106,6 +110,7 @@ impl Subject {
                 _ => in_system,
             },
             is_unknown: found.is_none() && known.now().index.is_some(),
+            look: found.as_ref().and_then(|found| known.now().look(found).cloned()),
             name,
             found: found.clone(),
             standing,
@@ -126,6 +131,82 @@ fn standing(lists: Option<&Lists>, name: &str, wish: Option<&Wish>) -> Standing 
             Standing::Listed { line: program.line.clone(), state: program.state.clone() }
         }
         (None, None) => Standing::Free,
+    }
+}
+
+impl Subject {
+    /// Nix does not build it, or nobody knows what it is.
+    pub fn is_blocked(&self) -> bool {
+        self.found.as_ref().is_none_or(|found| found.entry().is_blocked)
+    }
+
+    fn newest(&self) -> &str {
+        self.found.as_ref().map(|found| found.entry().version).unwrap_or_default()
+    }
+
+    /// The version that is here or would come, and the next one if there is one.
+    pub fn version(&self, weight: Option<&Weight>) -> String {
+        let now = self.version.as_deref().or(weight.map(|weight| weight.version.as_str()));
+        let now = now.filter(|now| !now.is_empty()).unwrap_or(self.newest());
+        match &self.standing {
+            Standing::Mine { news: Some(Some(next)), .. } => format!("{now} → {next}"),
+            _ => now.into(),
+        }
+    }
+
+    /// Where it stands, in a few words.
+    pub fn state(&self) -> String {
+        let later = match &self.version {
+            Some(now) if now != self.newest() && !self.newest().is_empty() => {
+                format!(", {} after an update", self.newest())
+            }
+            _ => String::new(),
+        };
+        match &self.standing {
+            Standing::Listed { state: State::LeftOut(_), .. } => "left out of your system".into(),
+            Standing::Listed { line: Line { is_on: false, .. }, state } => match state {
+                State::NotBuilt => "off after the next rebuild".into(),
+                _ => "switched off".into(),
+            },
+            Standing::Listed { state: State::NotBuilt, .. } => "comes with the next rebuild".into(),
+            Standing::Listed { .. } => format!("in your system{later}"),
+            Standing::Leaving(_) => "goes away with the next rebuild".into(),
+            Standing::Mine { news, source, .. } => {
+                let words = match (news, source) {
+                    // Its version says that already.
+                    (Some(Some(_)), _) => return "only for you".into(),
+                    (Some(None), _) => "its source has something newer",
+                    (None, check::State::Current | check::State::New(_)) => "up to date",
+                    (None, check::State::Fixed) => "from one fixed revision",
+                    (None, check::State::Failed(_)) => "its source did not answer",
+                    (None, check::State::Unknown) => "not checked yet",
+                };
+                format!("only for you, {words}")
+            }
+            Standing::Free if self.version.is_some() => format!("in your system{later}"),
+            Standing::Free => String::new(),
+        }
+    }
+
+    /// Writes its line in another way, and says whether it has one.
+    pub fn change(&self, app: &Rc<App>, change: impl FnOnce(&mut Line)) -> bool {
+        let Standing::Listed { mut line, .. } = self.standing.clone() else { return false };
+        change(&mut line);
+        let allow = self.found.as_ref().filter(|_| !self.is_allowed && line.is_on);
+        app.wish(&self.name, Some(line), allow.map(|found| found.entry().name.to_string()));
+        true
+    }
+}
+
+impl App {
+    /// Remembers what somebody wants to have in a list until it is built. Without a line, the program goes.
+    pub(super) fn wish(self: &Rc<Self>, name: &str, line: Option<Line>, allow: Option<String>) {
+        self.want(|wanted| {
+            // A licence that was agreed to before stays so.
+            let before = wanted.programs.get(name).and_then(|wish| wish.allow.clone());
+            let allow = allow.or(before).filter(|_| line.is_some());
+            wanted.programs.insert(name.into(), Wish { line, allow });
+        });
     }
 }
 
@@ -181,28 +262,32 @@ impl Subject {
             warnings.push(Warning::new("It is not free software. Adding it allows that for this program."));
         }
         let cautions = details.map(|details| details.cautions(&entry)).unwrap_or_default();
-        warnings.extend(
-            cautions.iter().map(|caution| Warning {
-                line: caution.line(entry.attribute),
-                ..Warning::new(advice(caution))
-            }),
-        );
+        warnings.extend(cautions.iter().filter_map(|caution| {
+            let warning = Warning::new(advice(caution)?);
+            Some(Warning { line: caution.line(entry.attribute), ..warning })
+        }));
         warnings
+    }
+
+    /// The line that lets NixOS set it up, if it can do that.
+    pub fn module(&self, facts: &Facts) -> Option<String> {
+        let (entry, details) = self.found.as_ref().map(Found::entry).zip(facts.details.known())?;
+        let cautions = details.cautions(&entry);
+        cautions.iter().find(|one| matches!(one, Caution::Module(_)))?.line(entry.attribute)
     }
 
     /// Whether adding it does what somebody hopes for.
     pub fn is_sensible(&self, facts: &Facts) -> bool {
-        let entry = self.found.as_ref().map(Found::entry);
-        let details = facts.details.known();
-        !entry.zip(details).is_some_and(|(entry, details)| !details.cautions(&entry).is_empty())
+        let known = self.found.as_ref().map(Found::entry).zip(facts.details.known());
+        let is_useless = |caution: &Caution| matches!(caution, Caution::NoEffect(_));
+        !known.is_some_and(|(entry, details)| details.cautions(&entry).iter().any(is_useless))
     }
 }
 
-fn advice(caution: &Caution) -> &'static str {
-    match caution {
-        Caution::Module(_) => {
-            "NixOS can set it up, which does more than adding the package. Write this instead:"
-        }
+/// Why it does nothing in a list. A module is no reason, but another way.
+fn advice(caution: &Caution) -> Option<&'static str> {
+    Some(match caution {
+        Caution::Module(_) => return None,
         Caution::NoEffect(Part::Library) => {
             "It is a library. Other packages bring their own, so it does nothing in a list."
         }
@@ -211,7 +296,7 @@ fn advice(caution: &Caution) -> &'static str {
         }
         Caution::NoEffect(Part::Kernel) => "It belongs to the kernel, so a list does nothing for it.",
         Caution::NoEffect(Part::Font) => "Programs do not find a font in a list. Write this instead:",
-    }
+    })
 }
 
 /// All categories that there are, and how many programs each of them has.
@@ -227,4 +312,74 @@ pub fn categories(app: &App) -> BTreeMap<String, usize> {
     }
     categories.remove("");
     categories
+}
+
+#[cfg(test)]
+pub mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::engine::index::Index;
+
+    /// A package of the index with this mark, such as `u` for one that is not free.
+    pub fn subject(mark: &str, standing: Standing) -> Subject {
+        let index = Index::parse(format!("nix-manager packages 1\tabc\nmpv\tmpv\t2.0\t{mark}\t\tA player\n"));
+        let found = Arc::new(index.unwrap()).find("mpv").remove(0);
+        Subject {
+            name: "mpv".into(),
+            found: Some(found),
+            standing,
+            version: None,
+            question: Question { package: None, here: None },
+            is_unknown: false,
+            is_allowed: mark.is_empty(),
+            is_twice: false,
+            look: None,
+        }
+    }
+
+    pub fn listed(is_on: bool, state: State) -> Standing {
+        Standing::Listed {
+            line: Line { list: "packages.toml".into(), category: "Media".into(), is_on },
+            state,
+        }
+    }
+
+    pub fn mine(news: Option<Option<&str>>) -> Standing {
+        let news = news.map(|next| next.map(str::to_string));
+        Standing::Mine { entry: Box::default(), news, source: check::State::Current }
+    }
+
+    #[test]
+    fn where_it_stands() {
+        let says = |standing: Standing, version: Option<&str>| {
+            let subject = Subject { version: version.map(str::to_string), ..subject("", standing) };
+            [subject.version(None), subject.state()].join(", ")
+        };
+        let is = [
+            says(listed(true, State::Built), Some("1.0")),
+            says(listed(true, State::Built), Some("2.0")),
+            says(listed(true, State::NotBuilt), None),
+            says(listed(false, State::Built), None),
+            says(listed(false, State::NotBuilt), Some("1.0")),
+            says(mine(Some(Some("2.0"))), Some("1.0")),
+            says(mine(Some(None)), Some("1.0")),
+            says(mine(None), Some("1.0")),
+            says(Standing::Free, Some("1.0")),
+            says(Standing::Free, None),
+        ];
+        let should_be = [
+            "1.0, in your system, 2.0 after an update",
+            "2.0, in your system",
+            "2.0, comes with the next rebuild",
+            "2.0, switched off",
+            "1.0, off after the next rebuild",
+            "1.0 → 2.0, only for you",
+            "1.0, only for you, its source has something newer",
+            "1.0, only for you, up to date",
+            "1.0, in your system, 2.0 after an update",
+            "2.0, ",
+        ];
+        assert_eq!(is, should_be);
+    }
 }

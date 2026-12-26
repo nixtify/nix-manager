@@ -164,6 +164,8 @@ impl Default for Generations {
 pub struct Programs {
     /// Where new programs come from: the name of a channel such as "nixos-unstable", or any address that Nix knows.
     pub source: String,
+    /// Icons and screenshots, which come from the search page of NixOS.
+    pub pictures: bool,
 }
 
 impl Programs {
@@ -181,7 +183,7 @@ impl Programs {
 
 impl Default for Programs {
     fn default() -> Self {
-        Self { source: "nixos-unstable".into() }
+        Self { source: "nixos-unstable".into(), pictures: true }
     }
 }
 

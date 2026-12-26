@@ -9,15 +9,48 @@ use crate::engine::{
     listfile::plain_name,
     lists::{Lists, Program, State},
     lock::Origin,
+    pictures::{self, Pictures},
     profiles::Entry,
     store::Packages,
 };
 
-/// The group of the programs that are in no list.
-const MINE: &str = "Yours";
-const LEAVING: &str = "Taken out";
-/// Where everything is that nobody here has.
-const NIXPKGS: &str = "In Nixpkgs";
+/// Programs that stand together, in this order.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Group {
+    /// Programs of this user with something new, before everything else.
+    Updates,
+    /// A category of the lists. Empty for programs above all of them.
+    Category(String),
+    Leaving,
+    /// Not in the configuration.
+    Mine,
+    /// What a search has found, on this computer and everywhere else.
+    Here,
+    #[default]
+    Nixpkgs,
+}
+
+impl Group {
+    fn name(&self) -> &str {
+        match self {
+            Self::Updates => "Updates",
+            Self::Category(name) if name.is_empty() => "No category",
+            Self::Category(name) => name,
+            Self::Leaving => "Taken out",
+            Self::Mine => "Only for you",
+            Self::Here => "On this computer",
+            Self::Nixpkgs => "In Nixpkgs",
+        }
+    }
+
+    /// Large and small letters are the same for people.
+    fn order(&self) -> Self {
+        match self {
+            Self::Category(name) => Self::Category(name.to_lowercase()),
+            other => other.clone(),
+        }
+    }
+}
 
 /// Which program somebody means. The same package can be in the configuration and once more in the profile.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,6 +92,20 @@ pub enum Sign {
     News(Option<String>),
     /// It stays at one revision for ever.
     Locked,
+    /// A search has found something that is here already, and where that is.
+    Here(&'static str),
+    NotFree,
+    Broken,
+}
+
+/// What the button of a row does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Offer {
+    Install,
+    Update,
+    On,
+    Off,
+    Keep,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -66,12 +113,10 @@ pub struct Item {
     pub key: Key,
     pub id: String,
     pub name: String,
+    pub icon: Option<pictures::File>,
     pub version: String,
     pub about: String,
-    /// Its category, or where it is if it is in no list.
-    pub place: String,
-    /// The first one of its place, so that this is written only once.
-    pub is_first: bool,
+    pub group: Group,
     pub switch: Switch,
     pub sign: Sign,
 }
@@ -82,25 +127,51 @@ impl Item {
             id: key.text(),
             key,
             name: name.into(),
+            icon: None,
             version: String::new(),
             about: String::new(),
-            place: String::new(),
-            is_first: false,
+            group: Group::default(),
             switch: Switch::None,
             sign: Sign::None,
         }
     }
 
-    /// What the index knows. The version that is in the system says more than the newest one.
-    fn with(mut self, found: Option<&Found>, installed: Option<&Packages>) -> Self {
-        let Some(entry) = found.map(Found::entry) else { return self };
-        self.about = entry.description.into();
-        if self.version.is_empty() {
-            let version = installed.and_then(|installed| version(installed, entry.name));
-            self.version = version.unwrap_or_else(|| entry.version.into());
+    pub fn offer(&self) -> Option<Offer> {
+        match (&self.sign, self.switch) {
+            (Sign::News(_), _) => Some(Offer::Update),
+            (Sign::Leaves, _) => Some(Offer::Keep),
+            (_, Switch::On) => Some(Offer::Off),
+            (_, Switch::Off) => Some(Offer::On),
+            (Sign::None, Switch::None) if self.group == Group::Nixpkgs => Some(Offer::Install),
+            _ => None,
         }
-        self
     }
+}
+
+/// A row of the list.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Row {
+    /// The name of a group, with the number of programs below it.
+    Title {
+        id: String,
+        name: String,
+        count: usize,
+    },
+    Program(Item),
+}
+
+/// Puts the name of each group above it.
+pub fn rows(items: Vec<Item>) -> Vec<Row> {
+    let mut rows = Vec::new();
+    let mut items = items.into_iter().peekable();
+    while let Some(group) = items.peek().map(|item| item.group.clone()) {
+        let own: Vec<_> = std::iter::from_fn(|| items.next_if(|item| item.group == group)).collect();
+        // No program has a slash in its key.
+        let title = Row::Title { id: format!("/{group:?}"), name: group.name().into(), count: own.len() };
+        rows.push(title);
+        rows.extend(own.into_iter().map(Row::Program));
+    }
+    rows
 }
 
 /// The version that is in the system.
@@ -123,7 +194,7 @@ impl Filter {
     pub fn name(self) -> &'static str {
         match self {
             Self::All => "All",
-            Self::Mine => MINE,
+            Self::Mine => "Only for you",
             Self::News => "Updates",
             Self::LeftOut => "Left out",
         }
@@ -157,6 +228,7 @@ pub struct Sources<'a> {
     /// What the index knows about the programs, by their name in a list.
     pub known: &'a HashMap<String, Found>,
     pub installed: Option<&'a Packages>,
+    pub pictures: Option<&'a Pictures>,
 }
 
 impl Sources<'_> {
@@ -169,45 +241,51 @@ impl Sources<'_> {
             .chain(self.wanted.programs.keys().map(String::as_str))
             .collect();
         let mut items: Vec<Item> = names.into_iter().map(|name| self.package(name)).collect();
-        items.sort_by_cached_key(|item| (item.place.to_lowercase(), item.name.to_lowercase()));
         let leaving = self.lists.map(|lists| lists.leaving.as_slice()).unwrap_or_default();
         let is_back = |name: &&String| self.wanted.programs.contains_key(*name);
         items.extend(leaving.iter().filter(|name| !is_back(name)).map(|name| {
-            let item = Item::new(Key::Package(name.clone()), name).with(self.known.get(name), self.installed);
-            Item { place: LEAVING.into(), sign: Sign::Leaves, ..item }
+            let item = self.known(Item::new(Key::Package(name.clone()), name), self.known.get(name), true);
+            Item { group: Group::Leaving, sign: Sign::Leaves, ..item }
         }));
         items.extend(self.mine.iter().map(|entry| self.mine(entry)));
-        group(&mut items);
+        items.sort_by_cached_key(|item| (item.group.order(), item.name.to_lowercase()));
         items
     }
 
     /// What a search has found. What is there already comes first.
     pub fn found(&self, found: &[Found], most: usize) -> Vec<Item> {
         let mut items: Vec<Item> = found.iter().take(most).map(|one| self.result(one)).collect();
-        items.sort_by_key(|item| item.place == NIXPKGS);
-        group(&mut items);
+        items.sort_by_key(|item| item.group == Group::Nixpkgs);
         items
     }
 
     fn result(&self, found: &Found) -> Item {
         let entry = found.entry();
         let name = plain_name(entry.attribute).unwrap_or_else(|| entry.attribute.into());
-        let is_listed = self.program(&name).is_some() || self.wanted.programs.contains_key(&name);
-        if is_listed {
-            return self.package(&name).with(Some(found), self.installed);
+        let here = |item: Item, place: &'static str| {
+            let sign = if item.sign == Sign::None { Sign::Here(place) } else { item.sign };
+            Item { group: Group::Here, sign, ..item }
+        };
+        if self.program(&name).is_some() || self.wanted.programs.contains_key(&name) {
+            let item = self.known(self.package(&name), Some(found), true);
+            let place = if item.switch == Switch::On { "installed" } else { "off" };
+            return here(item, place);
         }
         if let Some(mine) = self.mine.iter().find(|one| is_nixpkgs(one) && one.short() == entry.attribute) {
-            return self.mine(mine).with(Some(found), None);
+            return here(self.known(self.mine(mine), Some(found), false), "only for you");
         }
-        let mut item = Item::new(Key::Package(name.clone()), &name);
-        if self.installed.is_some_and(|installed| installed.1.contains(entry.name))
-            && is_main(&name, entry.name)
-        {
-            item.place = "In your system".into();
-            return item.with(Some(found), self.installed);
+        let item = Item::new(Key::Package(name.clone()), &name);
+        let is_brought = self.installed.is_some_and(|installed| installed.1.contains(entry.name))
+            && is_main(&name, entry.name);
+        if is_brought {
+            return here(self.known(item, Some(found), true), "in your system");
         }
-        item.place = NIXPKGS.into();
-        item.with(Some(found), None)
+        let sign = match () {
+            () if entry.is_blocked => Sign::Broken,
+            () if !entry.is_free => Sign::NotFree,
+            () => Sign::None,
+        };
+        Item { sign, ..self.known(item, Some(found), false) }
     }
 
     fn program(&self, name: &str) -> Option<&Program> {
@@ -216,7 +294,7 @@ impl Sources<'_> {
 
     fn package(&self, name: &str) -> Item {
         let (known, wish) = (self.program(name), self.wanted.programs.get(name));
-        let item = Item::new(Key::Package(name.into()), name).with(self.known.get(name), self.installed);
+        let item = self.known(Item::new(Key::Package(name.into()), name), self.known.get(name), true);
         let line = wish.and_then(|wish| wish.line.as_ref()).or(known.map(|program| &program.line));
         let Some(line) = line else { return item };
         let switch = if line.is_on { Switch::On } else { Switch::Off };
@@ -226,8 +304,7 @@ impl Sources<'_> {
             (None, Some(State::LeftOut(reason))) => Sign::LeftOut(reason.clone()),
             _ => Sign::None,
         };
-        let place = if line.category.is_empty() { "No category".into() } else { line.category.clone() };
-        Item { place, switch, sign, ..item }
+        Item { group: Group::Category(line.category.clone()), switch, sign, ..item }
     }
 
     fn mine(&self, entry: &Entry) -> Item {
@@ -237,12 +314,25 @@ impl Sources<'_> {
             about: entry.source.clone(),
             ..Item::new(Key::Mine(entry.name.clone()), &entry.name)
         };
-        let sign = match (self.news.get(&entry.name), &entry.origin) {
-            (Some(version), _) => Sign::News(version.clone()),
-            (None, Origin::Fixed) => Sign::Locked,
-            _ => Sign::None,
+        let (group, sign) = match (self.news.get(&entry.name), &entry.origin) {
+            (Some(version), _) => (Group::Updates, Sign::News(version.clone())),
+            (None, Origin::Fixed) => (Group::Mine, Sign::Locked),
+            _ => (Group::Mine, Sign::None),
         };
-        Item { place: MINE.into(), sign, ..item.with(known, None) }
+        Item { group, sign, ..self.known(item, known, false) }
+    }
+
+    /// Adds what the index knows. The version that is in the system says more than the newest one.
+    fn known(&self, mut item: Item, found: Option<&Found>, is_in_system: bool) -> Item {
+        let Some(entry) = found.map(Found::entry) else { return item };
+        item.about = entry.description.into();
+        item.icon = self.pictures.and_then(|pictures| pictures.of(entry.attribute)?.icon.clone());
+        if item.version.is_empty() {
+            let installed = self.installed.filter(|_| is_in_system);
+            let version = installed.and_then(|installed| version(installed, entry.name));
+            item.version = version.unwrap_or_else(|| entry.version.into());
+        }
+        item
     }
 }
 
@@ -266,14 +356,6 @@ pub fn is_nixpkgs(entry: &Entry) -> bool {
 /// them would be in the system.
 fn is_main(attribute: &str, name: &str) -> bool {
     attribute.eq_ignore_ascii_case(name)
-}
-
-pub fn group(items: &mut [Item]) {
-    let mut last: Option<String> = None;
-    for item in items {
-        item.is_first = last.as_ref() != Some(&item.place);
-        last = Some(item.place.clone());
-    }
 }
 
 #[cfg(test)]
@@ -328,21 +410,25 @@ mod tests {
     fn index() -> Arc<Index> {
         let row = |name: &str| format!("{name}\t{name}\t2.0\t\t\tAbout {name} app\n");
         let names = ["fd", "gimp", "hello", "jq", "mpv", "ripgrep"].map(row).concat();
-        let text = format!("nix-manager packages 1\tabc\n{names}");
+        let others = "steam\tsteam\t1\tu\t\tapp\nxapp\txapp\t1\tb\t\tapp\n";
+        let text = format!("nix-manager packages 1\tabc\n{names}{others}");
         Arc::new(Index::parse(text).unwrap())
     }
 
-    /// Everything that a row says, in short.
-    fn rows(items: &[Item]) -> Vec<String> {
-        let row = |item: &Item| {
-            let place = if item.is_first { item.place.as_str() } else { "" };
-            let sign = match &item.sign {
-                Sign::None => String::new(),
-                sign => format!(" {sign:?}"),
-            };
-            format!("{place}|{:?} {} {}{sign}", item.switch, item.name, item.version)
+    /// Everything that the rows say, in short.
+    fn told(items: &[Item]) -> Vec<String> {
+        let row = |row: &Row| match row {
+            Row::Title { name, count, .. } => format!("{name} {count}"),
+            Row::Program(item) => {
+                let sign = match &item.sign {
+                    Sign::None => String::new(),
+                    sign => format!(" {sign:?}"),
+                };
+                let offer = item.offer().map(|offer| format!(" [{offer:?}]")).unwrap_or_default();
+                format!("- {} {}{sign}{offer}", item.name, item.version)
+            }
         };
-        items.iter().map(row).collect()
+        rows(items.to_vec()).iter().map(row).collect()
     }
 
     #[test]
@@ -364,29 +450,33 @@ mod tests {
             news: &news,
             known,
             installed: Some(&installed),
+            pictures: None,
         };
         let wanted_rows = [
-            "Art|On krita  NotBuilt",
-            "Media|On mpv ",
-            "|Off vlc  Leaves",
-            "Tools|On fd  NotBuilt",
-            "|On gone  LeftOut(\"is not in Nixpkgs\")",
-            "Taken out|None gimp  Leaves",
-            "Yours|None mpv 1.0 News(Some(\"2.0\"))",
-            "|None fd 1.0",
-            "|None hello 1.0 Locked",
+            "Updates 1",
+            "- mpv 1.0 News(Some(\"2.0\")) [Update]",
+            "Art 1",
+            "- krita  NotBuilt [Off]",
+            "Media 2",
+            "- mpv  [Off]",
+            "- vlc  Leaves [Keep]",
+            "Tools 2",
+            "- fd  NotBuilt [Off]",
+            "- gone  LeftOut(\"is not in Nixpkgs\") [Off]",
+            "Taken out 1",
+            "- gimp  Leaves [Keep]",
+            "Only for you 2",
+            "- fd 1.0",
+            "- hello 1.0 Locked",
         ];
         let items = sources(&known).chosen();
-        assert_eq!(rows(&items), wanted_rows);
+        assert_eq!(told(&items), wanted_rows);
         let count = |filter: Filter| items.iter().filter(|item| filter.takes(item)).count();
         assert_eq!(Filter::ALL.map(count), [9, 3, 1, 1]);
         // What the system has says more than the newest version.
         let known = HashMap::from([("mpv".to_string(), known_mpv)]);
         let items = sources(&known).chosen();
-        assert_eq!(
-            (rows(&items)[1].as_str(), items[1].about.as_str()),
-            ("Media|On mpv 0.9", "About mpv app")
-        );
+        assert_eq!((told(&items)[5].as_str(), items[2].about.as_str()), ("- mpv 0.9 [Off]", "About mpv app"));
     }
 
     #[test]
@@ -400,17 +490,22 @@ mod tests {
             news: &BTreeMap::new(),
             known: &HashMap::new(),
             installed: Some(&installed),
+            pictures: None,
         };
         let found = index().find("app");
         assert_eq!(
-            rows(&sources.found(&found, 500)),
+            told(&sources.found(&found, 500)),
             [
-                "Tools|On fd 2.0 NotBuilt",
-                "Media|On mpv 2.0",
-                "Yours|None hello 1.0 Locked",
-                "In your system|None ripgrep 2.0",
-                "In Nixpkgs|None jq 2.0",
-                "|None gimp 2.0",
+                "On this computer 4",
+                "- fd 2.0 NotBuilt [Off]",
+                "- mpv 2.0 Here(\"installed\") [Off]",
+                "- hello 1.0 Locked",
+                "- ripgrep 2.0 Here(\"in your system\")",
+                "In Nixpkgs 4",
+                "- jq 2.0 [Install]",
+                "- gimp 2.0 [Install]",
+                "- steam 1 NotFree",
+                "- xapp 1 Broken",
             ]
         );
         assert_eq!(sources.found(&found, 2).len(), 2);
