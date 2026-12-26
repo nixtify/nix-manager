@@ -11,14 +11,14 @@ use gtk::{Align, pango::EllipsizeMode, prelude::*};
 use super::{
     super::{
         App,
-        diff::{Line, usual},
         generations::{self, Difference},
         list::{List, Row},
         outlook::Outlook,
         page::{Page, What},
         pane::Pane,
         seek::Seek,
-        widgets::{Wrap, column, empty, paragraph, set_class, spinner, waiting},
+        versions::{self, Columns, Entry, Line},
+        widgets::{Wrap, column, empty, paragraph, spinner, waiting},
     },
     Act, last_time,
 };
@@ -38,6 +38,8 @@ const EXCERPT: i32 = 8;
 pub struct Choice {
     filter: Filter,
     sought: String,
+    /// Packages whose versions are shown.
+    open: BTreeSet<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -77,7 +79,9 @@ impl Filter {
     fn takes(self, change: &Change, built_here: &BTreeSet<String>) -> bool {
         match self {
             Self::All => true,
-            Self::Large => change.kind == Kind::Updated && first(&change.before) != first(&change.after),
+            Self::Large => versions::pairs(change).iter().any(|(before, after)| {
+                before.zip(*after).is_some_and(|(before, after)| first(before) != first(after))
+            }),
             Self::Built => built_here.contains(&change.name),
             Self::New => change.kind == Kind::Added,
             Self::Gone => change.kind == Kind::Removed,
@@ -109,14 +113,14 @@ impl Content {
         self.list.iter().filter(|change| filter.takes(change, &self.built_here)).count()
     }
 
-    fn found(&self, choice: &Choice) -> Vec<Change> {
+    fn found(&self, choice: &Choice) -> Vec<Entry> {
         // What was chosen for another list can have nothing in this one.
         let filter = if self.count(choice.filter) > 0 { choice.filter } else { Filter::All };
         let sought = choice.sought.trim().to_lowercase();
         let is_found = |change: &&Change| {
             filter.takes(change, &self.built_here) && change.name.to_lowercase().contains(&sought)
         };
-        self.list.iter().filter(is_found).cloned().collect()
+        self.list.iter().filter(is_found).flat_map(|change| versions::unfold(change, &choice.open)).collect()
     }
 }
 
@@ -148,8 +152,7 @@ pub struct Packages {
     filters: [(Filter, gtk::ToggleButton); 5],
     seek: Seek,
     list: List<Package>,
-    /// Letters of the old and the new version, so that all rows line up.
-    widths: Rc<Cell<(usize, usize)>>,
+    columns: Rc<Cell<Columns>>,
     content: RefCell<Content>,
     choice: RefCell<Choice>,
     reason: RefCell<Option<Reason>>,
@@ -177,9 +180,22 @@ impl Packages {
             typing.changed_on(&[Page::Updates], What::CHOICE);
         });
         pane.add_row(&seek.widget);
-        let widths = Rc::new(Cell::new(widths(&[])));
-        let own = Rc::clone(&widths);
+        let columns = Rc::new(Cell::default());
+        let own = Rc::clone(&columns);
         let list = List::new(WIDTH, 2, move || Package(Line::new(&own)));
+        let turning = Rc::clone(app);
+        list.when_opened(move |entry: &Entry| {
+            let Some(is_open) = entry.opens else { return };
+            let mut choices = turning.choices.borrow_mut();
+            let open = &mut choices.packages.open;
+            if is_open {
+                open.remove(&entry.key)
+            } else {
+                open.insert(entry.key.clone())
+            };
+            drop(choices);
+            turning.changed_on(&[Page::Updates], What::CHOICE);
+        });
         pane.set_content(&list.widget);
         Self {
             pane,
@@ -188,7 +204,7 @@ impl Packages {
             filters,
             seek,
             list,
-            widths,
+            columns,
             content: RefCell::default(),
             choice: RefCell::default(),
             reason: RefCell::default(),
@@ -206,7 +222,7 @@ impl Packages {
         self.seek.set(&choice.sought);
         let is_new = *self.content.borrow() != content;
         if is_new {
-            self.widths.set(widths(&content.list));
+            self.columns.set(versions::columns(&content.list, std::iter::empty()));
             for (filter, chip) in &self.filters {
                 let count = content.count(*filter);
                 chip.set_visible(count > 0);
@@ -222,8 +238,9 @@ impl Packages {
         for (filter, chip) in &self.filters {
             chip.set_active(*filter == chosen);
         }
-        let is_other = self.choice.replace(choice.clone()) != choice;
-        if is_new || is_other {
+        let before = self.choice.replace(choice.clone());
+        let is_other = (before.filter, &before.sought) != (choice.filter, &choice.sought);
+        if is_new || before != choice {
             let found = content.found(&choice);
             let is_empty = found.is_empty() && !content.list.is_empty();
             self.list.set(found);
@@ -352,29 +369,30 @@ fn latest(app: &Rc<App>) -> Option<Content> {
     }
 }
 
-fn widths(list: &[Change]) -> (usize, usize) {
-    (usual(list.iter().map(|change| &*change.before)), usual(list.iter().map(|change| &*change.after)))
-}
-
-/// The row of a package.
+/// The row of a package, or of one of its versions.
 struct Package(Line);
 
 impl Row for Package {
-    type Of = Change;
+    type Of = Entry;
 
-    fn key(change: &Change) -> &str {
-        &change.name
+    fn key(entry: &Entry) -> &str {
+        &entry.key
+    }
+
+    fn opens(entry: &Entry) -> Option<bool> {
+        entry.opens
+    }
+
+    fn is_below(entry: &Entry) -> bool {
+        entry.is_below
     }
 
     fn widget(&self) -> gtk::Widget {
         self.0.widget.clone().upcast()
     }
 
-    fn show(&self, change: &Change) {
-        let after = if change.kind == Kind::Removed { "gone" } else { &change.after };
-        self.0.show(Some(change.kind), &change.name, &change.before, after);
-        set_class(&self.0.name, "dim", !change.is_chosen);
-        self.0.name.set_tooltip_text((!change.is_chosen).then_some("A part of other packages"));
+    fn show(&self, entry: &Entry) {
+        self.0.show(entry);
     }
 }
 
@@ -398,8 +416,8 @@ mod tests {
     }
 
     fn found(filter: Filter, sought: &str) -> Vec<String> {
-        let found = content().found(&Choice { filter, sought: sought.into() });
-        found.into_iter().map(|change| change.name).collect()
+        let found = content().found(&Choice { filter, sought: sought.into(), ..Choice::default() });
+        found.into_iter().map(|entry| entry.key).collect()
     }
 
     #[test]
@@ -423,13 +441,8 @@ mod tests {
         assert_eq!((first("26.3.2"), first("2-rc1"), first("")), ("26", "2", ""));
         assert!(!Filter::Large.takes(&change("a", Kind::Updated, "1.9", "1.10"), &BTreeSet::new()));
         assert!(!Filter::Large.takes(&change("a", Kind::Added, "", "1.10"), &BTreeSet::new()));
-    }
-
-    #[test]
-    fn columns_fit_nearly_all_versions() {
-        let mut list: Vec<Change> =
-            (0..20).map(|at| change(&at.to_string(), Kind::Updated, "1.0", "1.12.3-rc4")).collect();
-        list.push(change("long", Kind::Updated, "0-unstable-2026-12-01", "0-unstable-2026-12-24"));
-        assert_eq!(widths(&list), (8, 10));
+        // One of several is enough, and one that is only gone is no jump.
+        assert!(Filter::Large.takes(&change("a", Kind::Updated, "1.9, 2.1", "1.9.1, 3.0"), &BTreeSet::new()));
+        assert!(!Filter::Large.takes(&change("a", Kind::Updated, "1.9, 2.1", "2.2"), &BTreeSet::new()));
     }
 }

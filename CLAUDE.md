@@ -71,15 +71,17 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
     drawings, `device.rs` is a pane that can grow, `plans.rs` its maps. `order.rs` sorts the list, `ending.rs` asks
     before something is ended, `halting.rs` lets it stand still for a while, `depends.rs` knows what the desktop needs,
     and `bar.rs` is what stands in the bar.
-  - `storage/`: `parts.rs` is the bar with its legend, `content.rs` what is in one part, `gains.rs` the ways to get more
-    room. `settings/`: `rows.rs` has rows that know their value in the file and say when it is wrong, `halves.rs` puts
-    panes into two columns. `system/`: `facts.rs` has what the switches are called and need, `rows.rs` shows them.
+  - `storage/`: `bar.rs` is the bar, `parts.rs` its legend, `content.rs` what is in one part, `why.rs` says who needs a
+    version, and `gains.rs` has the ways to get more room. `settings/`: `rows.rs` has rows that know their value in the
+    file and say when it is wrong, `halves.rs` puts panes into two columns. `system/`: `facts.rs` has what the switches
+    are called and need, `rows.rs` shows them.
   - `jobs.rs` runs a job from its start to its end. In `jobs/`, `orders.rs` has everything that somebody can ask for,
     `finding.rs` reads the system and looks for updates, `records.rs` shows jobs that are over. `outlook.rs` finds out
     what the chosen update would bring.
   - Drawing: `style.rs` writes the CSS, `widgets.rs` has the building blocks, `logo.rs` draws the logo of NixOS and
-    `logo/shape.rs` knows its shape, `drawings.rs` draws the rest, `diff.rs` lists what changes, `rail.rs` draws the
-    line of a timeline, `motion.rs` has the springs, and timers that rest while nobody can see what they move.
+    `logo/shape.rs` knows its shape, `drawings.rs` draws the rest, `diff.rs` lists what changes, and `versions.rs` has
+    the rows of long lists of it, in which a package opens into its versions. `rail.rs` draws the line of a timeline,
+    `motion.rs` has the springs, and timers that rest while nobody can see what they move.
   - Only in debug builds: `film.rs` films the start, `places.rs` writes down where everything is.
 - `src/theme.rs`: colors and shape from Noctalia.
 - `src/config.rs`: settings in `~/.config/nix-manager/config.toml`. Each value is read on its own, and the page
@@ -124,8 +126,9 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
 - What can be done with a page stands in the bar below it, the best action last: `Living::bar` returns it as a value.
   Something for the page as a whole, like "Check", stands at the right of its `Head`. That something has worked is said
   by the button itself (`App::answer`), everything else that is said in passing by a message (`App::tell`).
-- A list of many things is a `List`. Its rows have a key, and their order never changes under the mouse. Its search is a
-  `Seek`, flat in the first row of the pane, so that Ctrl+F, "/" and Esc work.
+- A list of many things is a `List`. Its rows have a key, and their order never changes under the mouse. A row that
+  opens says so with `Row::opens`, and what is below it are rows of the list as well. No row ever gets taller. Its
+  search is a `Seek`, flat in the first row of the pane, so that Ctrl+F, "/" and Esc work.
 - A new job needs its words in `Name::of` (`spot.rs`), short enough for the sidebar.
 - One `primary` button per page. The window stays usable at half and a third of a monitor, and at the 460 px of the side
   panel.

@@ -70,6 +70,16 @@ fn strip_output(name: &str) -> &str {
     }
 }
 
+/// The package that a path counts for, and the version of it.
+pub fn package_of(path: &str) -> (String, &str) {
+    let (name, version) = split_name(path);
+    // What something was built from is no other version of it.
+    match ARCHIVES.iter().find_map(|end| version.strip_suffix(end)) {
+        Some(version) => (format!("{name} source"), version),
+        None => (name.to_string(), version),
+    }
+}
+
 /// Whether a version ends like something that was downloaded to build from.
 pub fn is_archive(version: &str) -> bool {
     ARCHIVES.iter().any(|end| version.ends_with(end))
@@ -269,6 +279,11 @@ impl Graph {
         self.places.get(path).map_or(0, |&place| self.nodes[place as usize].size)
     }
 
+    /// Whether a path is in a set.
+    pub fn is_in(&self, set: &Set, path: &str) -> bool {
+        self.places.get(path).is_some_and(|&place| set.has(place))
+    }
+
     pub fn len(&self) -> usize {
         self.nodes.len()
     }
@@ -364,13 +379,7 @@ impl Graph {
         let mut packages = Packages::default();
         for node in set.nodes() {
             let node = &self.nodes[node as usize];
-            let (name, version) = split_name(&node.path);
-            // What something was built from is no other version of it.
-            let source = ARCHIVES.iter().find_map(|end| version.strip_suffix(end));
-            let (name, version) = match source {
-                Some(version) => (format!("{name} source"), version),
-                None => (name.to_string(), version),
-            };
+            let (name, version) = package_of(&node.path);
             let is_choice = is_choice(&name);
             let package = packages.0.entry(name).or_default();
             package.size += node.size;
@@ -386,6 +395,49 @@ impl Graph {
             }
         }
         packages
+    }
+}
+
+/// A part of the store seen from below: who needs what.
+pub struct Above<'a> {
+    graph: &'a Graph,
+    above: HashMap<u32, Vec<u32>>,
+    /// What somebody has chosen.
+    chosen: Set,
+}
+
+impl<'a> Above<'a> {
+    pub fn new(graph: &'a Graph, within: &Set) -> Self {
+        let (mut above, mut chosen) = (HashMap::<u32, Vec<u32>>::new(), graph.nothing());
+        for node in within.nodes() {
+            let is_choice = is_choice(graph.name(node));
+            for &other in &graph.nodes[node as usize].needs {
+                if is_choice {
+                    chosen.add(other);
+                } else {
+                    above.entry(other).or_default().push(node);
+                }
+            }
+        }
+        Self { graph, above, chosen }
+    }
+
+    /// The names of all that somebody has chosen and that needs one of these paths, the nearest first.
+    pub fn choices(&self, paths: &[String]) -> Vec<String> {
+        let mut seen = self.graph.nothing();
+        let mut order: Vec<u32> =
+            paths.iter().filter_map(|path| self.graph.places.get(path).copied()).collect();
+        order.retain(|&node| seen.add(node));
+        let (mut at, mut names) = (0, Vec::new());
+        while let Some(&node) = order.get(at) {
+            let name = self.graph.name(node);
+            if self.chosen.has(node) && !names.iter().any(|other| other == name) {
+                names.push(name.to_string());
+            }
+            order.extend(self.above.get(&node).into_iter().flatten().filter(|&&other| seen.add(other)));
+            at += 1;
+        }
+        names
     }
 }
 
@@ -632,6 +684,29 @@ mod tests {
         let list: Vec<_> = changes.list.iter().map(|c| (c.name.as_str(), c.kind, c.is_chosen)).collect();
         assert_eq!(list, [("fd", Kind::Updated, true), ("helix", Kind::Added, true)]);
         assert_eq!((changes.list[0].before.as_str(), changes.list[0].after.as_str()), ("1.0", "2.0"));
+    }
+
+    #[test]
+    fn choices_that_need_something() {
+        let graph = sample(&[
+            ("nixos-system-x-1", 1, &["system-path", "unit-x.service"]),
+            ("system-path", 1, &["mpv-1.0", "gimp-3.0", "gtk-4.1"]),
+            ("mpv-1.0", 1, &["ffmpeg-8.0", "gtk-4.1"]),
+            ("gimp-3.0", 1, &["gtk-4.0"]),
+            ("ffmpeg-8.0", 1, &["glibc-2.0"]),
+            ("gtk-4.0", 1, &["glibc-2.0"]),
+            ("gtk-4.1", 1, &["glibc-2.0"]),
+            ("glibc-2.0", 1, &[]),
+            ("unit-x.service", 1, &["tool-1.0"]),
+            ("tool-1.0", 1, &[]),
+        ]);
+        let above = Above::new(&graph, &graph.all());
+        let choices = |name: &str| above.choices(&[sample_path(name)]).join(" ");
+        assert_eq!((choices("gtk-4.0"), choices("gtk-4.1")), ("gimp".into(), "gtk mpv".into()));
+        assert_eq!(choices("ffmpeg-8.0"), "mpv");
+        // The nearest first, and everybody once.
+        assert_eq!(choices("glibc-2.0"), "gtk mpv gimp");
+        assert_eq!((choices("tool-1.0"), choices("none")), (String::new(), String::new()));
     }
 
     #[test]

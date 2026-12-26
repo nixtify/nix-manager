@@ -1,8 +1,10 @@
 //! What is in the store, and how to get some of the room back.
 
+mod bar;
 mod content;
 mod gains;
 mod parts;
+mod why;
 
 use std::{cell::RefCell, rc::Rc};
 
@@ -58,7 +60,7 @@ impl Storage {
         let measuring = Rc::clone(app);
         let hint = "Look into the store again";
         let head = Head::new().action("refresh", "Measure", hint, move || measuring.weigh_again());
-        let (parts, content, gains) = (Parts::new(app), Content::new(), Gains::new(app));
+        let (parts, content, gains) = (Parts::new(app), Content::new(app), Gains::new(app));
         let panes = Arrangement::new(app, Page::Storage, &PLANS);
         panes.set_head(&head.widget);
         panes.put('b', "In the store", &parts.pane);
@@ -142,20 +144,18 @@ fn note(usage: &Usage, disk: Option<Disk>, is_busy: bool, trouble: Option<String
 
 /// A link as people know it: "~/tool/result", or "~/tool" for the shell of a project.
 fn name(link: &Link) -> String {
-    if let Some(project) = link.shell() {
-        return paths::display(project);
-    }
-    let first = link.places.first().map(|place| paths::display(place)).unwrap_or_default();
+    let first = link.place().map(paths::display).unwrap_or_default();
     match link.places.len() {
+        _ if link.shell().is_some() => first,
         0 | 1 => first,
         count => format!("{first} and {} more", count - 1),
     }
 }
 
-/// "firefox, mesa, llvm and 12 more"
-fn listed(names: &[String]) -> String {
-    let first = names.iter().take(NAMES).cloned().collect::<Vec<_>>().join(", ");
-    match names.len().saturating_sub(NAMES) {
+/// "firefox, mesa, llvm and 12 more", with so many names.
+fn listed(names: &[String], most: usize) -> String {
+    let first = names.iter().take(most).cloned().collect::<Vec<_>>().join(", ");
+    match names.len().saturating_sub(most) {
         0 => first,
         more => format!("{first} and {} more", words::thousands(more)),
     }
@@ -300,7 +300,7 @@ mod tests {
     #[test]
     fn long_lists_are_short() {
         let names: Vec<String> = ["a", "b", "c", "d", "e"].map(String::from).into();
-        assert_eq!(listed(&names), "a, b, c and 2 more");
-        assert_eq!((listed(&names[..2]), listed(&[])), ("a, b".into(), String::new()));
+        assert_eq!(listed(&names, NAMES), "a, b, c and 2 more");
+        assert_eq!((listed(&names[..2], NAMES), listed(&[], NAMES)), ("a, b".into(), String::new()));
     }
 }

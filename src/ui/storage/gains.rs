@@ -17,7 +17,7 @@ use super::{
         widgets::{column, label, leave, line, paragraph, px, set_text, text_button},
         words,
     },
-    Quiet, Silence, listed, name,
+    NAMES, Quiet, Silence, listed, name,
 };
 use crate::engine::{
     generations::Generation,
@@ -105,7 +105,7 @@ impl Gain {
                 stay => format!("The newest {stay} of them stay"),
             },
             Way::Running(names) if names.is_empty() => "Close them, or restart the computer".into(),
-            Way::Running(names) => format!("Close {}", listed(names)),
+            Way::Running(names) => format!("Close {}", listed(names, NAMES)),
             Way::Twice => "One of each is enough. Takes some minutes".into(),
         }
     }
