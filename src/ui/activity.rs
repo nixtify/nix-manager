@@ -1,10 +1,13 @@
 //! The page of a job: what is being done right now, why it did not work, and the new system before it takes over.
 
+mod arrival;
 mod brings;
 mod countdown;
 mod counting;
 mod failure;
+mod flow;
 pub mod landing;
+mod lane;
 mod lanes;
 mod latest;
 mod load;
@@ -12,7 +15,10 @@ mod names;
 mod network;
 mod numbers;
 mod pen;
+mod phrase;
+mod ranking;
 mod review;
+mod row;
 mod seats;
 mod sources;
 mod stage;

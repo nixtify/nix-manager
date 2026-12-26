@@ -1,26 +1,30 @@
 //! What a job shows while it runs: its steps with everything about the one that runs, and beside them the logo that grows
 //! with the packages and how fast they arrive.
 
-use std::cell::{Cell, OnceCell, RefCell};
+use std::{
+    cell::{Cell, OnceCell, RefCell},
+    iter::successors,
+};
 
 use gtk::{Orientation, glib, prelude::*, subclass::prelude::*};
 
 use super::{
     super::{
         logo::{Logo, Mode},
-        look, motion,
-        motion::Spring,
+        motion,
+        motion::{Motor, Spring},
         narrow,
         pane::Pane,
         style::GAP,
-        widgets::{clear, label, px},
+        widgets::{clear, label, px, pxf},
         words,
     },
+    arrival::{DOWN, Entrance},
     counting::Counting,
     latest::Latest,
     load::Load,
     network::Network,
-    numbers::Beat,
+    pen::moved,
     sources::Sources,
     verses::Verses,
 };
@@ -39,6 +43,8 @@ const SIDE: f32 = 0.36;
 const SIDES: (f32, f32) = (290.0, 500.0);
 /// What the logo takes at most of a low window.
 const LOGO: f32 = 0.5;
+/// What is done comes in a little later than everything else of its step, in seconds.
+const LATER: f64 = 0.1;
 /// How many packages in progress can be read at once, and how many of them in the side panel.
 const ROWS: (usize, usize) = (6, 3);
 
@@ -53,7 +59,6 @@ pub struct Stage {
     network: Network,
     latest: Latest,
     live: Live,
-    beat: Beat,
     /// The step that was shown last.
     step: Cell<Option<usize>>,
     is_closed: Cell<bool>,
@@ -99,7 +104,6 @@ impl Stage {
             network,
             latest,
             live: live.clone(),
-            beat: Beat::default(),
             step: Cell::default(),
             is_closed: Cell::default(),
         };
@@ -155,10 +159,13 @@ impl Stage {
         self.picture.set_aside(&label(text, &["mono", "quiet"]));
     }
 
-    /// Runs many times in a second, so it only touches what is different.
+    /// Runs many times in a second. It only says where everything goes, and touches only what is different.
     pub fn show(&self, state: &State, detail: Detail) {
         let active = state.steps.iter().position(|step| step.state == StepState::Active);
-        let reads = self.beat.is_due(self.step.replace(active) != active);
+        let before = self.step.replace(active);
+        if let Some(body) = before.filter(|_| before != active).and_then(|at| self.bodies.get(at)) {
+            body.settle();
+        }
         for (at, step) in state.steps.iter().enumerate() {
             let part = (step.state == StepState::Active).then(|| state.step_fraction()).flatten();
             self.verses.tell(at, step.state, part, &note(step));
@@ -170,7 +177,7 @@ impl Stage {
             () => Some(ROWS.0),
         };
         if let Some((step, body)) = active.and_then(|at| Some((&state.steps[at], self.bodies.get(at)?))) {
-            body.show(state, step, (detail, most), reads);
+            body.show(state, step, (detail, most));
         }
         self.draw(state);
         let builds = |step: &Step| step.name == prepare::BUILD;
@@ -178,9 +185,10 @@ impl Stage {
         let has_built = || state.steps.iter().any(|step| builds(step) && step.is_begun());
         let is_done = |item: &Item| item.state == ItemState::Done;
         self.frame.fit(is_loading && is_detailed, state.items.iter().any(is_done) && has_built());
-        if reads {
-            self.latest.show(state);
-            self.network.show(state);
+        self.latest.show(state);
+        self.network.show(state);
+        if active.is_none() && !motion::may_play(&self.frame) {
+            self.latest.settle();
         }
     }
 
@@ -241,11 +249,20 @@ impl Body {
         }
     }
 
-    fn show(&self, state: &State, step: &Step, (detail, most): (Detail, Option<usize>), reads: bool) {
+    fn show(&self, state: &State, step: &Step, (detail, most): (Detail, Option<usize>)) {
         match self {
-            Self::Sources(sources) => sources.show(state, step, reads),
-            Self::Load(load) => load.show(state, detail, most, reads),
-            Self::Counting(counting) => counting.show(state, step, reads),
+            Self::Sources(sources) => sources.show(state, step),
+            Self::Load(load) => load.show(state, detail, most),
+            Self::Counting(counting) => counting.show(state, step),
+        }
+    }
+
+    /// Nobody will ask it again, so it says at once what it was going to say.
+    fn settle(&self) {
+        match self {
+            Self::Sources(sources) => sources.settle(),
+            Self::Load(load) => load.settle(),
+            Self::Counting(counting) => counting.settle(),
         }
     }
 }
@@ -280,9 +297,11 @@ mod imp {
         /// What there is to know at a glance at the end, and the step it belongs to without a side.
         pub(super) glance: RefCell<Option<(Pane, usize)>>,
         pub(super) has_network: Cell<bool>,
-        /// How far the network has come in.
+        /// How far the network has come in. It takes its room from what is above it.
         pub(super) network: Spring,
-        pub(super) moves: Cell<bool>,
+        /// The same for what is done, once there is something. That has its room from the start.
+        pub(super) latest: RefCell<Option<Entrance>>,
+        pub(super) motor: OnceCell<Motor<super::Frame>>,
         /// Whether there is a side. Nobody knows before the page has a width.
         pub(super) is_beside: Cell<Option<bool>>,
     }
@@ -327,9 +346,29 @@ mod imp {
                 self.arrange(parts, width, height);
             }
         }
+
+        fn snapshot(&self, snapshot: &gtk::Snapshot) {
+            let frame = self.obj();
+            let latest = self.parts.get().map(|parts| parts.latest.clone().upcast::<gtk::Widget>());
+            for child in successors(frame.first_child(), WidgetExt::next_sibling) {
+                match &*self.latest.borrow() {
+                    Some(way) if Some(&child) == latest.as_ref() => {
+                        let below = way.away() * DOWN * f64::from(pxf(1.0));
+                        moved(&*frame, snapshot, (0.0, below), way.light(), |snapshot| {
+                            frame.snapshot_child(&child, snapshot);
+                        });
+                    }
+                    _ => frame.snapshot_child(&child, snapshot),
+                }
+            }
+        }
     }
 
     impl Frame {
+        pub(super) fn network_goal(&self) -> f64 {
+            f64::from(u8::from(self.has_network.get()))
+        }
+
         fn arrange(&self, parts: &Parts, width: i32, height: i32) {
             let place = |widget: &gtk::Widget, x: i32, y: i32, width: i32, height: i32| {
                 // Asked first, as GTK wants it.
@@ -386,6 +425,7 @@ impl Frame {
         parts.verses.set_parent(&frame);
         parts.picture.set_parent(&frame);
         let _ = frame.imp().parts.set(parts);
+        let _ = frame.imp().motor.set(Motor::new(&frame, Self::move_on));
         frame
     }
 
@@ -422,30 +462,44 @@ impl Frame {
         self.queue_resize();
     }
 
-    /// Says which of the panes belong to what happens now.
+    /// Says which of the panes belong to what happens now. Without a side they are parts of a step, which brings them in.
     fn fit(&self, has_network: bool, has_latest: bool) {
         let own = self.imp();
         let Some(parts) = own.parts.get() else { return };
         parts.latest.set_visible(has_latest);
         // In the side it goes with its spring.
         parts.network.set_visible(has_network || self.is_beside() && own.network.at() > 0.0);
-        if own.has_network.replace(has_network) == has_network || own.moves.replace(true) {
+        let had_network = own.has_network.replace(has_network);
+        let had_latest = own.latest.borrow().is_some();
+        if had_latest != has_latest {
+            own.latest.replace(has_latest.then(|| Entrance::after(LATER)));
+        }
+        if had_network == has_network && had_latest == has_latest {
             return;
         }
-        let goal = |own: &imp::Frame| f64::from(u8::from(own.has_network.get()));
-        if !look().animations || !self.is_mapped() || !self.is_beside() {
-            own.moves.set(false);
-            own.network.jump(goal(own));
+        if motion::may_play(self) && self.is_beside() {
+            own.motor.get().inspect(|motor| motor.wake());
+        } else {
+            own.network.jump(own.network_goal());
+            own.latest.borrow().as_ref().inspect(|way| way.end());
             self.queue_allocate();
-            return;
         }
-        motion::run(self, move |frame, seconds| {
-            let own = frame.imp();
-            let moves = own.network.step(goal(own), seconds, 170.0, 0.28);
-            own.moves.set(moves);
-            frame.queue_allocate();
-            moves
-        });
+    }
+
+    fn move_on(&self, seconds: f64) -> bool {
+        let own = self.imp();
+        let (goal, before) = (own.network_goal(), own.network.at());
+        let slides = own.network.step(goal, seconds, 170.0, 0.28);
+        if own.network.at() != before {
+            self.queue_allocate();
+        }
+        let way = own.latest.borrow();
+        let way = way.as_ref().filter(|way| !way.is_over());
+        let comes = way.is_some_and(|way| way.step(seconds));
+        if way.is_some() {
+            self.queue_draw();
+        }
+        slides || comes
     }
 }
 

@@ -7,155 +7,67 @@ use std::{
     time::Instant,
 };
 
-use gtk::{Orientation, gdk, glib, graphene, gsk, prelude::*, subclass::prelude::*};
+use gtk::{Orientation, gdk, glib, prelude::*, subclass::prelude::*};
 
 use super::{
     super::{
-        logo::decoded,
-        look,
-        style::CAPTION,
-        widgets::{fixed, px, pxf},
-        words,
+        motion,
+        motion::Motor,
+        widgets::{px, pxf},
     },
-    names::DECODES,
-    pen::{self, APART, Pen, Size},
-    seats::{Seat, Seats},
+    arrival::DOWN,
+    lane::{Lane, TALL, WIDE, Words},
+    pen::{Ghost, moved},
+    phrase::Phrase,
+    seats::Seats,
 };
-use crate::engine::{
-    live::{Item, ItemKind, ItemState, State},
-    nixlog::duration,
-};
+use crate::engine::live::State;
 
-/// Height of a row with the space below it. What is left over goes between the rows, up to the second height.
-const PITCH: (f32, f32) = (52.0, 60.0);
-/// Space below a row, and between two columns.
-const SPACE: (f32, f32) = (12.0, 28.0);
-/// A column needs this much width before there is a second one.
-const COLUMN: f32 = 300.0;
+/// Space below a row. What is left over goes between the rows, up to the second one. The last one is between columns.
+const SPACE: (f32, f32, f32) = (12.0, 20.0, 28.0);
 /// Room for the words about packages without a row.
 const REST: f32 = 20.0;
 /// So many rows can still be read at once, and with fewer than these a pane would look empty.
 const FEW: usize = 6;
 const LEAST: usize = 3;
-const BAR: f32 = 4.0;
-/// Which part of its way a bar goes with every beat, so that it arrives before the words change again.
-const GLIDES: f64 = 0.35;
-/// How much light a package has that is done, and its bar.
-const PAST: (f32, f32) = (0.42, 0.3);
+/// A row that takes the place of another one waits until that is nearly gone, in seconds.
+const AFTER: f64 = 0.1;
+/// How soft the spring is that moves a row up, and what is less than half a pixel for it.
+const PULL: f64 = 170.0;
+const BOUNCE: f64 = 0.2;
+const NEAR: f64 = 0.007;
 
-/// What a row says about its package. Everything in it is ready to be drawn.
-#[derive(Clone, Debug, Default, PartialEq)]
-struct Words {
-    name: String,
-    version: String,
-    /// Where it stands, and what only somebody wants to know who looks closer.
-    detail: String,
-    more: String,
-    /// The last thing that a build said. A download has a bar instead.
-    said: Option<String>,
-    is_over: bool,
-    has_failed: bool,
-}
-
-impl Words {
-    fn of(item: &Item, is_over: bool, state: &State) -> Self {
-        let has_failed = item.state == ItemState::Failed;
-        let mut words = Self {
-            name: item.full_name(),
-            version: words::version(&item.version),
-            is_over,
-            has_failed,
-            ..Self::default()
-        };
-        let end = match () {
-            () if has_failed => Some("Failed"),
-            () if is_over => Some("Done"),
-            () => None,
-        };
-        (words.detail, words.more) = if item.kind == ItemKind::Build {
-            words.said = Some(item.said.clone());
-            let phase = if item.phase.is_empty() { "Building" } else { item.phase };
-            let spent = item.took.or_else(|| item.since.map(|since| since.elapsed())).unwrap_or_default();
-            match end {
-                Some(end) => (end.into(), duration(spent)),
-                None => {
-                    let usual = state.past.build(item).filter(|usual| usual.as_secs() > 0);
-                    let usual = usual.map(|usual| format!("Usually {}", duration(usual)));
-                    (format!("{phase}  {}", duration(spent)), usual.unwrap_or_default())
-                }
-            }
-        } else {
-            match (end, item.weight()) {
-                (Some(end), 0) => (end.into(), String::new()),
-                (Some(end), size) => (end.into(), words::size(size)),
-                (None, 0) => ("Starting".into(), String::new()),
-                (None, size) => {
-                    let arrived = if item.to_arrive > 0 { item.arrived } else { item.done };
-                    // The place for the percent is always as wide.
-                    let part = (item.fraction() * 100.0).floor();
-                    (format!("{part:>3} %"), words::share(arrived, size))
-                }
-            }
-        };
-        words
-    }
+/// Where the rows stand.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Grid {
+    columns: usize,
+    rows: usize,
+    /// Height of a row with its space, and width of a column.
+    pitch: i32,
+    wide: i32,
 }
 
 mod imp {
     use super::*;
 
-    /// One package.
-    #[derive(Default)]
-    pub struct Lane {
-        pub(super) words: RefCell<Words>,
-        /// How much of a download is here, as the words say it, and how far the bar is on its way there.
-        pub(super) part: Cell<f64>,
-        pub(super) bar: Cell<f64>,
-        pub(super) since: Cell<Option<Instant>>,
-        /// Whether it says everything.
-        pub(super) is_open: Cell<bool>,
-        pub(super) pen: OnceCell<Pen>,
-    }
-
-    #[glib::object_subclass]
-    impl ObjectSubclass for Lane {
-        const NAME: &'static str = "NixManagerLane";
-        type Type = super::Lane;
-        type ParentType = gtk::Widget;
-
-        fn class_init(class: &mut Self::Class) {
-            class.set_css_name("lane");
-            class.set_accessible_role(gtk::AccessibleRole::ListItem);
-        }
-    }
-
-    impl ObjectImpl for Lane {}
-
-    impl WidgetImpl for Lane {
-        fn measure(&self, orientation: Orientation, _: i32) -> (i32, i32, i32, i32) {
-            let wanted = if orientation == Orientation::Horizontal { COLUMN } else { PITCH.0 - SPACE.0 };
-            (0, px(wanted), -1, -1)
-        }
-
-        fn snapshot(&self, snapshot: &gtk::Snapshot) {
-            self.obj().draw(snapshot);
-        }
-    }
-
     #[derive(Default)]
     pub struct Lanes {
-        pub(super) lanes: RefCell<Vec<super::Lane>>,
+        /// In the order of their rows.
+        pub(super) lanes: RefCell<Vec<Lane>>,
         pub(super) seats: RefCell<Seats>,
-        /// How many of them there is room for.
-        pub(super) room: Cell<usize>,
+        pub(super) grid: Cell<Grid>,
+        pub(super) ghosts: RefCell<Vec<Ghost>>,
         /// More rows than this would be more than anybody wants to read.
         pub(super) most: Cell<usize>,
         /// The most packages at once so far. The pane grows with them, and never gets smaller again.
         pub(super) seen: Cell<usize>,
-        pub(super) rest: OnceCell<gtk::Inscription>,
+        pub(super) rest: OnceCell<Phrase>,
         pub(super) is_detailed: Cell<bool>,
         /// The row that the mouse or the keyboard is at.
         pub(super) pointed: Cell<Option<usize>>,
+        /// What the rows say that are about to come in.
+        pub(super) coming: RefCell<Vec<(usize, Instant, Words, f64)>>,
+        pub(super) motor: OnceCell<Motor<super::Lanes>>,
     }
 
     #[glib::object_subclass]
@@ -187,24 +99,22 @@ mod imp {
         fn measure(&self, orientation: Orientation, _: i32) -> (i32, i32, i32, i32) {
             // It takes the room there is, whatever goes on.
             if orientation == Orientation::Horizontal {
-                (0, px(COLUMN), -1, -1)
+                (0, px(WIDE), -1, -1)
             } else {
                 // A few rows ask for what they need, and all others take what they get.
                 let rows = self.seen.get().max(LEAST).min(self.most.get()).min(FEW) as i32;
-                (px(PITCH.0), px(PITCH.1) * rows.max(1) + px(REST), -1, -1)
+                (px(TALL + SPACE.0), px(TALL + SPACE.1) * rows.max(1) + px(REST), -1, -1)
             }
         }
 
         fn size_allocate(&self, width: i32, height: i32, _: i32) {
             self.obj().arrange(width, height);
         }
-    }
-}
 
-glib::wrapper! {
-    pub struct Lane(ObjectSubclass<imp::Lane>)
-        @extends gtk::Widget,
-        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+        fn snapshot(&self, snapshot: &gtk::Snapshot) {
+            self.obj().draw(snapshot);
+        }
+    }
 }
 
 glib::wrapper! {
@@ -230,9 +140,10 @@ impl Lanes {
     }
 
     fn set_up(&self) {
-        let rest = fixed(12, &["caption"]);
+        let rest = Phrase::new(12, &["caption"]);
         rest.set_parent(self);
         let _ = self.imp().rest.set(rest);
+        let _ = self.imp().motor.set(Motor::new(self, Self::move_on));
         let motion = gtk::EventControllerMotion::new();
         let lanes = self.downgrade();
         let point = move |place: Option<(f64, f64)>| {
@@ -309,17 +220,15 @@ impl Lanes {
 
     fn arrange(&self, width: i32, height: i32) {
         let own = self.imp();
-        let (columns, rows, pitch) = grid(width, height, own.most.get());
-        own.room.set(columns * rows);
-        let gap = px(SPACE.1);
-        let wide = (width - gap * (columns as i32 - 1)) / columns as i32;
+        let grid = Grid::of(width, height, own.most.get());
+        own.grid.set(grid);
         for (at, lane) in own.lanes.borrow().iter().enumerate() {
-            let is_visible = at < own.room.get();
+            let is_visible = at < grid.room();
             lane.set_child_visible(is_visible);
             if is_visible {
-                let (left, top) = ((at / rows) as i32 * (wide + gap), (at % rows) as i32 * pitch);
+                let (left, top) = grid.place(at);
                 let _ = lane.measure(Orientation::Horizontal, -1);
-                lane.size_allocate(&gtk::Allocation::new(left, top, wide, pitch - px(SPACE.0)), -1);
+                lane.size_allocate(&gtk::Allocation::new(left, top, grid.wide, px(TALL)), -1);
             }
         }
         if let Some(rest) = own.rest.get() {
@@ -337,16 +246,15 @@ impl Lanes {
         }
     }
 
-    /// Many times in a second bars grow and letters look for their place. Everything that somebody reads only changes
-    /// when `reads` is set, together with all the other numbers of the page.
-    pub fn show(&self, state: &State, is_detailed: bool, reads: bool) {
-        let own = self.imp();
-        let now = Instant::now();
-        if own.lanes.borrow().len() < own.room.get() {
-            own.lanes.borrow_mut().resize_with(own.room.get(), || {
+    /// Runs many times in a second. It says where everything goes, and the way there follows on its own.
+    pub fn show(&self, state: &State, is_detailed: bool) {
+        let (own, now, plays) = (self.imp(), Instant::now(), motion::may_play(self));
+        let room = own.grid.get().room();
+        if own.lanes.borrow().len() < room {
+            own.lanes.borrow_mut().resize_with(room, || {
                 let lane = Lane::default();
                 lane.set_open(is_detailed);
-                lane.set_parent(self);
+                lane.insert_before(self, own.rest.get());
                 lane
             });
         }
@@ -354,146 +262,171 @@ impl Lanes {
             self.open();
         }
         let mut seats = own.seats.borrow_mut();
-        seats.resize(own.room.get());
-        if reads {
-            seats.count(&state.items, now);
+        seats.resize(room);
+        if let Some(row) = seats.update(&state.items, now) {
+            self.leave(row, plays);
         }
-        seats.fill(&state.items, now);
+        let mut coming = own.coming.borrow_mut();
+        coming.clear();
         for (at, lane) in own.lanes.borrow().iter().enumerate() {
             let shown = seats.get(at).and_then(|seat| Some((seat, state.items.get(seat.item)?)));
-            if let Some((seat, item)) = shown {
-                lane.show(seat, item, seats.is_over(at), state, reads);
+            let Some((seat, item)) = shown else {
+                if !lane.is_empty() {
+                    lane.clear();
+                }
+                continue;
+            };
+            let (words, part) = (Words::of(item, seat.is_over(now), state), item.fraction());
+            if lane.is_for(Some(seat.since)) {
+                lane.tell(words, part, now, plays);
+            } else {
+                coming.push((at, seat.since, words, part));
             }
         }
-        if let Some(rest) = own.rest.get().filter(|_| reads) {
-            let left = seats.left_over(&state.items);
-            rest.set_text((left > 0).then(|| format!("and {left} more")).as_deref());
-        }
-    }
-}
-
-/// Columns, rows and the height of a row with its space.
-fn grid(width: i32, height: i32, most: usize) -> (usize, usize, i32) {
-    let is_free = most > FEW;
-    let columns = if is_free { ((width + px(SPACE.1)) / (px(COLUMN) + px(SPACE.1))).clamp(1, 2) } else { 1 };
-    let height = (height - px(REST)).max(px(PITCH.0));
-    let rows = ((height / px(PITCH.0)).max(1) as usize).min(most.max(1));
-    (columns as usize, rows, (height / rows as i32).min(px(PITCH.1)))
-}
-
-impl Default for Lane {
-    fn default() -> Self {
-        glib::Object::new()
-    }
-}
-
-impl Lane {
-    fn set_open(&self, is_open: bool) {
-        if self.imp().is_open.replace(is_open) != is_open {
+        drop(coming);
+        drop(seats);
+        if plays {
+            own.motor.get().inspect(|motor| motor.wake());
+        } else if self.take_in(now, false) {
             self.queue_draw();
         }
     }
 
-    fn show(&self, seat: Seat, item: &Item, is_over: bool, state: &State, reads: bool) {
+    /// Says how many have no row. Whoever asks knows when that can be read.
+    pub fn count(&self, state: &State) {
+        let left = self.imp().seats.borrow().left_over(&state.items);
+        if let Some(rest) = self.imp().rest.get() {
+            rest.hurry();
+            rest.say(if left > 0 { format!("and {left} more") } else { String::new() });
+        }
+    }
+
+    /// Gives their rows to all whose turn it is, and says whether there were any.
+    fn take_in(&self, now: Instant, plays: bool) -> bool {
         let own = self.imp();
-        let is_new = own.since.replace(Some(seat.since)) != Some(seat.since);
-        if is_new || reads {
-            let words = Words::of(item, is_over, state);
-            if is_new || words.is_over != own.words.borrow().is_over {
-                let about = if is_over { words.detail.as_str() } else { "in progress" };
-                let text = format!("{} {}, {about}", words.name, words.version);
-                self.update_property(&[gtk::accessible::Property::Label(&text)]);
+        let mut coming = own.coming.borrow_mut();
+        let count = coming.len();
+        coming.retain(|(row, since, words, part)| {
+            let lanes = own.lanes.borrow();
+            let Some(lane) = lanes.get(*row).filter(|_| *since <= now) else { return true };
+            let waits = if lane.is_empty() { 0.0 } else { AFTER };
+            if plays {
+                self.let_go(*row, lane);
             }
-            if *own.words.borrow() != words {
-                own.words.replace(words);
-                self.queue_draw();
+            lane.take(words.clone(), *part, *since, waits);
+            lane.place().jump(*row as f64);
+            if !plays {
+                lane.settle();
             }
-            own.part.set(if is_over { 1.0 } else { item.fraction() });
-        }
-        // What is done is full at once. Everything else would look like a mistake.
-        if is_new || is_over || !look().animations {
-            own.bar.set(own.part.get());
-        }
-        let away = own.part.get() - own.bar.get();
-        if away != 0.0 {
-            // Less than a pixel is nothing that anybody would see.
-            let is_there = away.abs() * f64::from(self.width()) < 1.0;
-            own.bar.set(if is_there { own.part.get() } else { own.bar.get() + away * GLIDES });
-            self.queue_draw();
-        }
-        if self.known() < 1.0 {
-            self.queue_draw();
+            false
+        });
+        coming.len() < count
+    }
+
+    /// Lets what is in a row fade away there.
+    fn let_go(&self, row: usize, lane: &Lane) {
+        let (own, grid) = (self.imp(), self.imp().grid.get());
+        if row < grid.room() && lane.entrance().light() > 0.0 {
+            let (left, top) = grid.place(row);
+            let ghost = lane.picture().map(|node| Ghost::new(node, (f64::from(left), f64::from(top))));
+            own.ghosts.borrow_mut().extend(ghost);
         }
     }
 
-    /// How much of its name is known.
-    fn known(&self) -> f64 {
-        match self.imp().since.get() {
-            Some(since) if look().animations => since.elapsed().as_secs_f64() / DECODES,
-            _ => 1.0,
+    /// The package in this row is done, and nobody waits for it. All rows below move up by one.
+    fn leave(&self, row: usize, plays: bool) {
+        let (own, grid) = (self.imp(), self.imp().grid.get());
+        {
+            let mut lanes = own.lanes.borrow_mut();
+            let lane = lanes.remove(row);
+            if plays {
+                self.let_go(row, &lane);
+            }
+            lane.clear();
+            lane.insert_before(self, own.rest.get());
+            lanes.insert(grid.room() - 1, lane);
+            for (at, lane) in lanes.iter().enumerate().skip(row) {
+                if !plays {
+                    lane.place().jump(at as f64);
+                } else if (at + 1) % grid.rows == 0 && !lane.is_empty() {
+                    // The way to the other column is too far to glide there.
+                    self.let_go(at + 1, lane);
+                    lane.enter(AFTER);
+                    lane.place().jump(at as f64);
+                }
+            }
         }
+        self.queue_allocate();
+        self.open();
+        self.mark(own.pointed.get().filter(|_| self.has_focus()));
+    }
+
+    fn move_on(&self, seconds: f64) -> bool {
+        let (own, now) = (self.imp(), Instant::now());
+        let mut changes = self.take_in(now, true);
+        let mut moves = !own.coming.borrow().is_empty();
+        for (at, lane) in own.lanes.borrow().iter().enumerate().filter(|(_, lane)| !lane.is_empty()) {
+            let (goal, place) = (at as f64, lane.place());
+            let is_on_way = !lane.entrance().is_over() || place.at() != goal;
+            lane.entrance().step(seconds);
+            place.step(goal, seconds, PULL, BOUNCE);
+            if place.is_near(goal, NEAR) {
+                place.jump(goal);
+            }
+            changes |= is_on_way;
+            moves |= lane.step(seconds, now) || is_on_way;
+        }
+        let mut ghosts = own.ghosts.borrow_mut();
+        changes |= !ghosts.is_empty();
+        ghosts.retain(|ghost| ghost.exit.step(seconds));
+        moves |= !ghosts.is_empty();
+        if changes {
+            self.queue_draw();
+        }
+        moves
     }
 
     fn draw(&self, snapshot: &gtk::Snapshot) {
         let own = self.imp();
-        let words = own.words.borrow();
-        if words.name.is_empty() {
-            return;
+        own.ghosts.borrow().iter().for_each(|ghost| ghost.show(self, snapshot));
+        for (at, lane) in own.lanes.borrow().iter().enumerate().filter(|(_, lane)| lane.is_child_visible()) {
+            // It has its place already, and is only drawn on the way there.
+            let far = (lane.place().at() - at as f64) * f64::from(own.grid.get().pitch);
+            let entrance = lane.entrance();
+            let below = far + entrance.away() * DOWN * f64::from(pxf(1.0));
+            moved(self, snapshot, (0.0, below), entrance.light(), |snapshot| {
+                self.snapshot_child(lane, snapshot)
+            });
         }
-        let (look, known) = (look(), self.known());
-        let palette = &look.palette;
-        let (light, filled) = if words.is_over && !words.has_failed { PAST } else { (1.0, 1.0) };
-        let pen = own.pen.get_or_init(|| Pen::new(self));
-        let write = |size: Size, text: &str, place: (f32, f32), room: f32, color: gdk::RGBA| {
-            pen.write(snapshot, size, text, place, room, color)
-        };
-        let apart = pxf(APART).round();
-        let (_, tall) = pen.measure(Size::Name, &words.name);
-        let quiet = palette.on_surface_variant.rgba(light);
+        if let Some(rest) = own.rest.get() {
+            self.snapshot_child(rest, snapshot);
+        }
+    }
+}
 
-        let (wide, _) = pen.measure(Size::Small, &words.detail);
-        let mut end = self.width() as f32 - wide;
-        let color = if words.has_failed { palette.error.rgba(1.0) } else { quiet };
-        write(Size::Small, &words.detail, (end, 0.0), wide + 1.0, color);
-        if words.is_over && !words.has_failed {
-            let side = pxf(CAPTION).round();
-            end -= side + apart / 2.0;
-            pen::check(snapshot, (end, ((tall - side) / 2.0).round()), side, &quiet);
+impl Grid {
+    fn of(width: i32, height: i32, most: usize) -> Self {
+        let (is_free, gap) = (most > FEW, px(SPACE.2));
+        let columns = if is_free { ((width + gap) / (px(WIDE) + gap)).clamp(1, 2) } else { 1 };
+        let least = px(TALL + SPACE.0);
+        let height = (height - px(REST)).max(least);
+        let rows = ((height / least).max(1) as usize).min(most.max(1));
+        Self {
+            columns: columns as usize,
+            rows,
+            pitch: (height / rows as i32).min(px(TALL + SPACE.1)),
+            wide: (width - gap * (columns - 1)) / columns,
         }
-        if own.is_open.get() && !words.more.is_empty() {
-            let (wide, _) = pen.measure(Size::Small, &words.more);
-            end -= wide + 1.5 * apart;
-            write(Size::Small, &words.more, (end, 0.0), wide + 1.0, quiet);
-        }
+    }
 
-        let spell = |text: &str| if known < 1.0 { decoded(text, known) } else { text.to_string() };
-        let room = end - apart;
-        let taken =
-            write(Size::Name, &spell(&words.name), (0.0, 0.0), room, palette.on_surface.rgba(light)) + apart;
-        if !words.version.is_empty() && room - taken > pxf(24.0) {
-            write(Size::Small, &spell(&words.version), (taken, 0.0), room - taken, quiet);
-        }
+    /// How many packages there is room for.
+    fn room(self) -> usize {
+        self.columns * self.rows
+    }
 
-        let (top, room) = ((tall + pxf(2.0)).round(), self.width() as f32);
-        if let Some(said) = &words.said {
-            write(Size::Small, said, (0.0, top), room, palette.on_surface_variant.rgba(light * 0.8));
-        } else {
-            // Both kinds of rows end at the same height, so that the space between them is the same.
-            let bar = pxf(BAR).round();
-            let top = top + (pen.base(Size::Name) - bar).round();
-            let radius = bar / 2.0 * look.corners.min(1.0);
-            let fill = |wide: f32, color: gdk::RGBA| {
-                let area = graphene::Rect::new(0.0, top, wide, bar);
-                snapshot.push_rounded_clip(&gsk::RoundedRect::from_rect(area, radius));
-                snapshot.append_color(&color, &area);
-                snapshot.pop();
-            };
-            fill(room, palette.surface_highest.rgba(1.0));
-            let part = (own.bar.get() as f32 * room).round();
-            if part > 0.0 {
-                fill(part.max(bar), palette.surface_highest.mix(palette.primary, filled).rgba(1.0));
-            }
-        }
+    fn place(self, row: usize) -> (i32, i32) {
+        let (column, row) = (row / self.rows.max(1), row % self.rows.max(1));
+        (column as i32 * (self.wide + px(SPACE.2)), row as i32 * self.pitch)
     }
 }
 
@@ -503,6 +436,10 @@ mod tests {
 
     #[test]
     fn rows_fill_the_pane() {
+        let grid = |width: i32, height: i32, most: usize| {
+            let grid = Grid::of(width, height, most);
+            (grid.columns, grid.rows, grid.pitch)
+        };
         let free = |width: i32, height: i32| grid(width, height, usize::MAX);
         assert_eq!(free(330, 100), (1, 1, 60));
         assert_eq!(free(330, 340), (1, 6, 53));
@@ -513,19 +450,9 @@ mod tests {
     }
 
     #[test]
-    fn rows_say_less_than_they_know() {
-        let state = State::default();
-        let mut item = Item { name: "mpv".into(), state: ItemState::Active, size: 900, ..Item::default() };
-        (item.arrived, item.to_arrive) = (1_100_000, 2_000_000);
-        let words = |item: &Item, is_over| {
-            let words = Words::of(item, is_over, &state);
-            (words.detail, words.more)
-        };
-        assert_eq!(words(&item, false), (" 55 %".into(), "1.1 of 2.0 MB".into()));
-        assert_eq!(words(&item, true), ("Done".into(), "2.0 MB".into()));
-        (item.kind, item.phase) = (ItemKind::Build, "Compiling");
-        assert_eq!(words(&item, false), ("Compiling  0 s".into(), String::new()));
-        (item.version, item.state) = ("0.42".into(), ItemState::Failed);
-        assert_eq!(words(&item, true).0, "Failed");
+    fn the_second_column_begins_at_the_top() {
+        let grid = Grid::of(628, 340, usize::MAX);
+        assert_eq!((grid.room(), grid.place(0), grid.place(5)), (12, (0, 0), (0, 265)));
+        assert_eq!(grid.place(6), (328, 0));
     }
 }
