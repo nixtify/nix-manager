@@ -162,8 +162,57 @@ fn meaning(text: &str) -> Result<Meaning, toml::de::Error> {
     Ok(meaning)
 }
 
+/// Reads a text like Nix does.
+fn parse(list: &str, text: &str) -> Result<Table, Problem> {
+    let table = DeTable::parse(text).map_err(|error| {
+        let start = error.span().map_or(0, |span| span.start);
+        mistake(list, text, start, error.message().trim_end_matches('.'))
+    })?;
+    let allowance = table.get_ref().get(ALLOWANCE).filter(|value| !value.get_ref().is_table());
+    let mistaken =
+        allowance.map(|value| (value.span().start, "“allow-unfree” has to be a table with packages"));
+    let place = table.span();
+    match refused(text, &DeValue::Table(table.into_inner()), place).or(mistaken) {
+        Some((start, why)) => Err(mistake(list, text, start, why)),
+        None => toml::from_str(text).map_err(|error| mistake(list, text, 0, error.message())),
+    }
+}
+
+/// The first thing in a value that newer versions of TOML allow, but not the one that Nix knows: where, and why.
+fn refused(text: &str, value: &DeValue, place: Range<usize>) -> Option<(usize, &'static str)> {
+    let raw = text.get(place.clone()).unwrap_or_default();
+    let here = |why| Some((place.start, why));
+    let letters = |place: Range<usize>, value: &str| {
+        let raw = text.get(place.clone()).unwrap_or_default().replace(r"\\", "");
+        let is_strange = raw.starts_with('"') && (raw.contains(r"\e") || raw.contains(r"\x"));
+        let why = "Nix does not know “\\e”, “\\x” and “\\u0000”";
+        (is_strange || value.contains('\0')).then_some((place.start, why))
+    };
+    match value {
+        DeValue::Datetime(_) => here("Nix does not know dates and times"),
+        DeValue::String(value) => letters(place, value),
+        DeValue::Array(items) => {
+            items.iter().filter_map(|item| refused(text, item.get_ref(), item.span())).min()
+        }
+        DeValue::Table(table) => {
+            // Only a value can go over several lines.
+            let is_long =
+                raw.contains('\n') && !["[", "\"\"\"", "'''"].iter().any(|start| raw.contains(start));
+            let has_comma = raw.trim_end_matches('}').trim_end().ends_with(',');
+            if raw.starts_with('{') && (is_long || has_comma) {
+                return here("everything between { and } has to be in one line, without a comma at the end");
+            }
+            let all = table.iter().flat_map(|(name, value)| {
+                [letters(name.span(), name.get_ref()), refused(text, value.get_ref(), value.span())]
+            });
+            all.flatten().min()
+        }
+        _ => None,
+    }
+}
+
 pub fn read(list: &str, text: &str) -> Result<Content, Problem> {
-    let table: Table = toml::from_str(text).map_err(|error| mistake(list, text, &error))?;
+    let table = parse(list, text)?;
     let is_category = |(name, value): &(&String, &Value)| value.is_table() && *name != ALLOWANCE;
     let mut content = Content {
         categories: table.iter().filter(is_category).map(|(name, _)| name.clone()).collect(),
@@ -183,18 +232,18 @@ pub fn read(list: &str, text: &str) -> Result<Content, Problem> {
     Ok(content)
 }
 
-fn mistake(list: &str, text: &str, error: &toml::de::Error) -> Problem {
-    let start = error.span().map_or(0, |span| span.start);
+fn mistake(list: &str, text: &str, start: usize, why: &str) -> Problem {
     let number = text.bytes().take(start).filter(|byte| *byte == b'\n').count();
     Problem::new(format!("{list} has a mistake"), "Correct the file, then try again.")
-        .because(format!("Line {} cannot be read: {}.", number + 1, error.message().trim_end_matches('.')))
+        .because(format!("Line {} cannot be read: {why}.", number + 1))
         .showing(text.lines().nth(number).unwrap_or_default().trim())
         .after_change()
 }
 
 /// The text with one change. Everything that has nothing to do with it stays letter by letter.
 pub fn change(text: &str, change: &Change) -> Result<String, Problem> {
-    let wanted = meaning(text).map_err(|error| mistake(&change.list, text, &error))?;
+    let mut wanted = Meaning::new();
+    collect(parse(&change.list, text)?, &[], &mut wanted);
     let mut draft = Draft { text: text.to_string(), wanted };
     match &change.action {
         Action::Add { category, is_on } => {
@@ -548,7 +597,7 @@ obsidian = true
         let several = "Media = { mpv = true, vlc = true }\n";
         assert_eq!(change(several, &off).unwrap(), "Media = { mpv = false, vlc = true }\n");
         assert_eq!(title(several, &gone), "mpv cannot be changed here");
-        let shared = "Media = { \"mpv.x\" = true, mpv.x = true,\n sox = true }\n[Work]\n";
+        let shared = "Media = { \"mpv.x\" = true, mpv.x = true, sox = true }\n[Work]\n";
         assert_eq!(title(shared, &action("mpv.x", Action::Remove)), "mpv.x cannot be changed here");
         assert_eq!(title(shared, &to("mpv.x", "Work")), "mpv.x cannot be changed here");
         assert_eq!(title(several, &add("sox", "Media")), "sox cannot be changed here");
@@ -595,6 +644,39 @@ obsidian = true
         assert_eq!(problem.excerpt, "vlc = tru");
         assert_eq!(change(text, &add("sox", "Media")).unwrap_err(), problem);
         assert!(read("", "[Media]\nmpv = true\nmpv = false\n").is_err());
+    }
+
+    /// Nix 2.34 reads TOML 1.0, and this program 1.1.
+    #[test]
+    fn what_nix_refuses_is_a_mistake() {
+        let dates = "Line 2 cannot be read: Nix does not know dates and times.";
+        let line = "Line 1 cannot be read: everything between { and } has to be in one line, without a comma at the end.";
+        let letters = "Line 1 cannot be read: Nix does not know “\\e”, “\\x” and “\\u0000”.";
+        for (text, reason) in [
+            ("[Media]\nmpv = 2026-12-26\nvlc = 10:30:00\n", dates),
+            ("[Media]\nmpv = [true, 10:30:00]\n", dates),
+            ("Media = { \"mpv\" = true,\n vlc = true }\n", line),
+            ("Media = { mpv = true, }\n", line),
+            ("\"mpv\\e\" = true\n", letters),
+            ("[\"Media\\x41\"]\nmpv = true\n", letters),
+            ("mpv = \"\\u0000\"\n", letters),
+            (
+                "allow-unfree = true\n[Media]\nmpv = true\n",
+                "Line 1 cannot be read: “allow-unfree” has to be a table with packages.",
+            ),
+        ] {
+            let problem = read("packages.toml", text).unwrap_err();
+            assert_eq!(problem.reason, reason, "{text}");
+            assert_eq!(change(text, &add("sox", "Media")).unwrap_err().reason, reason, "{text}");
+        }
+        for text in [
+            "Media = { mpv = true, vlc = [\n1,\n] }\n",
+            "Media = { mpv = \"\"\"\n\"\"\" }\n",
+            "\"mpv\\\\e\" = '\\x'\n",
+            "\u{feff}[Media]\r\nmpv = 1.5\r\n",
+        ] {
+            assert!(read("", text).is_ok(), "{text}");
+        }
     }
 
     #[test]
