@@ -16,7 +16,7 @@ use super::{
     blame,
     known::{self, Known},
     lock::Input,
-    reasons,
+    reasons, redact,
     rules::{self, Facts, Rule, find, fits, value},
     run,
 };
@@ -202,9 +202,9 @@ pub struct Build {
 }
 
 impl Failure {
-    /// An error.
+    /// An error. It can show a part of the configuration, and with it a password.
     pub fn say(&mut self, text: &str) {
-        keep(&mut self.messages, plain(text));
+        keep(&mut self.messages, redact::secrets(&plain(text)));
     }
 
     /// Something that did not stop the work, but can be the reason for what stops it later.

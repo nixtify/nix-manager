@@ -342,7 +342,7 @@ fn jobs(rows: &Rc<Rows>, settings: &Settings) -> Group {
     let words = "The newest ten always stay";
     jobs.options("Keep the history", words, value!(jobs.keep), list);
     jobs.switch("Notify when a job ends", "Also when the window is closed", value!(jobs.notify));
-    let words = "And addresses. Passwords never get in";
+    let words = "And addresses, if they are recognized";
     jobs.switch("Take names out of reports", words, value!(jobs.nameless));
     jobs
 }
