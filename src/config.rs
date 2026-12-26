@@ -162,29 +162,35 @@ impl Default for Generations {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Programs {
-    /// Where new programs come from: the name of a channel such as "nixos-unstable", or any address that Nix knows.
+    /// Where programs only for this user come from: the name of a channel such as "nixos-unstable", or any address that
+    /// Nix knows. Empty for the channel of the configuration.
     pub source: String,
     /// Icons and screenshots, which come from the search page of NixOS.
     pub pictures: bool,
 }
 
 impl Programs {
-    /// Channels come from their own server. GitHub would only answer sixty questions in an hour, and a channel is
-    /// always at a state that is built already.
-    pub fn address(&self) -> String {
+    /// The address of what somebody has chosen, if that is something else than the channel of the configuration.
+    pub fn address(&self) -> Option<String> {
         let is_channel = !self.source.contains([':', '/', '.']) || self.source.starts_with("nixos-");
-        if is_channel {
-            format!("https://channels.nixos.org/{}/nixexprs.tar.xz", self.source)
-        } else {
-            self.source.clone()
+        match &*self.source {
+            "" => None,
+            source if is_channel => Some(channel_address(source)),
+            source => Some(source.into()),
         }
     }
 }
 
 impl Default for Programs {
     fn default() -> Self {
-        Self { source: "nixos-unstable".into(), pictures: true }
+        Self { source: String::new(), pictures: true }
     }
+}
+
+/// Channels come from their own server. GitHub would only answer sixty questions in an hour, and a channel is always at
+/// a state that is built already.
+pub fn channel_address(channel: &str) -> String {
+    format!("https://channels.nixos.org/{channel}/nixexprs.tar.xz")
 }
 
 /// What is remembered of a job, and who hears of it.

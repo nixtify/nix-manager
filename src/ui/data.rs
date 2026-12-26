@@ -128,14 +128,16 @@ impl Data {
         self.inputs.iter().filter(|input| !self.ignored.contains(&input.name))
     }
 
-    /// The lists of packages that are worth having: one for the system and one for the programs.
-    pub fn channels(&self, source: &str) -> Vec<String> {
-        let programs = lock::Origin::from_url(source);
-        let origins = self.watched().map(|input| &input.origin).chain([&programs]);
+    /// The lists of packages that are worth having: those of the system, and one for the programs. `source` is where
+    /// somebody wants to have these from, if they have said that.
+    pub fn channels(&self, source: Option<&str>) -> Vec<String> {
+        let programs = source.map(lock::Origin::from_url);
+        let origins = self.watched().map(|input| &input.origin).chain(&programs);
         let mut channels: Vec<String> = origins
             .filter(|origin| origin.is_nixpkgs())
             .filter_map(|origin| origin.branch().filter(|branch| index::is_channel(branch)))
             .map(str::to_string)
+            .chain([self.channel(source)])
             .collect();
         channels.sort();
         channels.dedup();
@@ -143,11 +145,11 @@ impl Data {
     }
 
     /// The list of packages for the system. Without one, that of new programs.
-    pub fn channel(&self, source: &str) -> String {
-        let programs = lock::Origin::from_url(source);
+    pub fn channel(&self, source: Option<&str>) -> String {
+        let programs = source.map(lock::Origin::from_url);
         // There can be several releases of Nixpkgs, and nearly everybody calls the main one that.
         let main = self.inputs.iter().filter(|input| input.name == "nixpkgs");
-        let origins = main.chain(&self.inputs).map(|input| &input.origin).chain([&programs]);
+        let origins = main.chain(&self.inputs).map(|input| &input.origin).chain(&programs);
         let mut channels = origins.filter(|origin| origin.is_nixpkgs()).filter_map(|origin| origin.branch());
         channels.find(|branch| index::is_channel(branch)).unwrap_or("nixos-unstable").to_string()
     }
@@ -167,4 +169,30 @@ impl Data {
 pub struct Slow {
     pub installed: Option<Arc<Packages>>,
     pub store: Option<Arc<Store>>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Programs;
+
+    #[test]
+    fn programs_come_from_the_channel_of_the_configuration() {
+        let channel = |branch: &str, source: &str| {
+            let origin = lock::Origin::from_url(&format!("github:NixOS/nixpkgs/{branch}"));
+            let input = Input { name: "nixpkgs".into(), origin, ..Input::default() };
+            let data = Data { inputs: vec![input], ..Data::default() };
+            let chosen = Programs { source: source.into(), ..Programs::default() }.address();
+            (data.channel(chosen.as_deref()), data.channels(chosen.as_deref()))
+        };
+        for branch in ["nixos-unstable", "nixos-26.11"] {
+            assert_eq!(channel(branch, ""), (branch.into(), vec![branch.into()]));
+        }
+        // Somebody who wants another one for their own programs gets the list of it as well.
+        let both = vec!["nixos-26.11".into(), "nixos-unstable".into()];
+        assert_eq!(channel("nixos-26.11", "nixos-unstable"), ("nixos-26.11".into(), both));
+        // A configuration without a channel does not leave the page empty.
+        assert_eq!(channel("", ""), ("nixos-unstable".into(), vec!["nixos-unstable".into()]));
+        assert_eq!(channel("", "nixos-26.11"), ("nixos-26.11".into(), vec!["nixos-26.11".into()]));
+    }
 }

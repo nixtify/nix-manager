@@ -22,9 +22,7 @@ use super::{
 };
 use crate::{
     NAME, TITLE,
-    config::{
-        Appearance, Corners, Detail, Emblem, Mistakes, Programs, Settings, Side, Size, Style, WindowMode,
-    },
+    config::{Appearance, Corners, Detail, Emblem, Mistakes, Settings, Side, Size, Style, WindowMode},
     paths,
     theme::{self, Source},
 };
@@ -42,6 +40,7 @@ pub struct SettingsPage {
     connect: Option<gtk::Button>,
     folder: Rc<Field>,
     host: Rc<Field>,
+    source: Rc<Field>,
     samples: Samples,
 }
 
@@ -59,7 +58,7 @@ impl SettingsPage {
         let (rows, mut samples) = (Rows::new(app), Samples::default());
         let (look, colors, connect) = look(app, &rows, &mut samples);
         let window = window(app, &rows, &mut samples);
-        let (configuration, folder, host) = configuration(&rows);
+        let (configuration, [folder, host, source]) = configuration(&rows);
         let (updates, jobs) = (updates(&rows, &app.settings.borrow()), jobs(&rows, &app.settings.borrow()));
 
         let panes = Halves::new();
@@ -80,7 +79,7 @@ impl SettingsPage {
         widget.append(&Soft::around(&panes));
         widget.append(&foot());
         let app = Rc::clone(app);
-        Self { app, widget, head, trouble, rows, colors, connect, folder, host, samples }
+        Self { app, widget, head, trouble, rows, colors, connect, folder, host, source, samples }
     }
 }
 
@@ -154,6 +153,7 @@ impl SettingsPage {
         let folder = found.map(|place| paths::display(&place.folder)).unwrap_or_default();
         self.folder.entry.set_placeholder_text(Some(&folder));
         self.host.entry.set_placeholder_text(found.map(|place| place.host.as_str()));
+        self.source.entry.set_placeholder_text(Some(&data.channel(None)));
         let (text, tone) = if !data.is_loaded || found.is_some() {
             ("Where flake.nix is", Tone::Usual)
         } else if settings.configuration.folder.is_empty() {
@@ -290,21 +290,16 @@ fn window(app: &Rc<App>, rows: &Rc<Rows>, samples: &mut Samples) -> Group {
     window
 }
 
-fn configuration(rows: &Rc<Rows>) -> (Group, Rc<Field>, Rc<Field>) {
+fn configuration(rows: &Rc<Rows>) -> (Group, [Rc<Field>; 3]) {
     let configuration = Group::new(rows, "Configuration");
     let folder = configuration.field("Folder", "", value!(configuration.folder));
     let words = "Its name in nixosConfigurations";
     let host = configuration.field("Computer", words, value!(configuration.host));
-    let source = Value {
-        set: Rc::new(|settings: &mut Settings, text: String| {
-            settings.programs.source = if text.is_empty() { Programs::default().source } else { text };
-        }),
-        ..value!(programs.source)
-    };
-    configuration.field("New programs from", "The channel behind the page Programs", source);
+    let words = "Where they come from. Empty for the channel of your configuration";
+    let source = configuration.field("Programs only for you", words, value!(programs.source));
     let words = "Icons and screenshots, from search.nixos.org";
     configuration.switch("Pictures of programs", words, value!(programs.pictures));
-    (configuration, folder, host)
+    (configuration, [folder, host, source])
 }
 
 /// Pages that not everybody needs.

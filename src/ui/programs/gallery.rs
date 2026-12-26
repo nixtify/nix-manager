@@ -61,9 +61,20 @@ impl Frame {
         place.add_overlay(&reason);
         picture.set_cursor_from_name(Some("pointer"));
         picture.set_tooltip_text(Some(hint));
-        let click = gtk::GestureClick::new();
-        click.connect_released(move |_, _, _, _| press());
+        picture.set_focusable(true);
+        let press = Rc::new(press);
+        let (click, pressed) = (gtk::GestureClick::new(), Rc::clone(&press));
+        click.connect_released(move |_, _, _, _| pressed());
         picture.add_controller(click);
+        let keys = gtk::EventControllerKey::new();
+        keys.connect_key_pressed(move |_, key, _, _| {
+            let is_press = matches!(key, gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::space);
+            if is_press {
+                press();
+            }
+            if is_press { glib::Propagation::Stop } else { glib::Propagation::Proceed }
+        });
+        picture.add_controller(keys);
         let inside = card(0.0);
         inside.add_css_class("shot");
         inside.append(&place);

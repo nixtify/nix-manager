@@ -100,7 +100,7 @@ impl App {
         let (place, mut origins, channels) = {
             let data = self.data.borrow();
             let origins: Vec<Origin> = data.watched().map(|input| input.origin.clone()).collect();
-            let channels = data.channels(&self.settings.borrow().programs.address());
+            let channels = data.channels(self.settings.borrow().programs.address().as_deref());
             (data.place.clone(), origins, channels)
         };
         origins.extend(self.data.borrow().programs.iter().map(|one| one.origin.clone()));

@@ -395,8 +395,8 @@ impl Living for Programs {
 
 impl App {
     /// The list of packages that the system comes from.
-    fn channel(&self) -> String {
-        self.data.borrow().channel(&self.settings.borrow().programs.address())
+    pub(super) fn channel(&self) -> String {
+        self.data.borrow().channel(self.settings.borrow().programs.address().as_deref())
     }
 
     /// Goes to the page and puts the cursor into the search.

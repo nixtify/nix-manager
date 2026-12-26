@@ -320,6 +320,7 @@ flowbox, flowboxchild {{ padding: 0; margin: 0; background: transparent; }}
 .acts {{ margin: {space_m} 0 0; }}
 .selected {{ padding: 0 0 {space_s}; }}
 .selected > .heading {{ margin-bottom: {space_xs}; }}
+picture:focus-visible {{ outline: 2px solid {secondary}; outline-offset: 1px; }}
 .gallery {{ margin: 0 0 {space_m}; }}
 .shot, .card.framed.shot {{ padding: {space_m}; }}
 /* What somebody wrote stays as it is. */

@@ -10,6 +10,7 @@ use super::super::{
     widgets::background,
     words,
 };
+use crate::config::channel_address;
 use crate::engine::{
     ahead::Doubt,
     check::now,
@@ -312,7 +313,8 @@ impl App {
     }
 
     pub(in crate::ui) fn add_program(self: &Rc<Self>, attribute: &str, allows_unfree: bool) {
-        let source = self.settings.borrow().programs.address();
+        let chosen = self.settings.borrow().programs.address();
+        let source = chosen.unwrap_or_else(|| channel_address(&self.channel()));
         let (name, wanted) = (attribute.to_string(), attribute.to_string());
         let task = Task::AddProgram { attribute: attribute.into(), allows_unfree };
         self.start(
