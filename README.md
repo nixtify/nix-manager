@@ -135,8 +135,8 @@ They are kept in `~/.config/nix-manager/config.toml` and apply at once.
 - **Window**: floating above the others, an ordinary window, or a panel at the left or right side of the screen.
 - **Colors, corners and size**: those of the desktop, or your own.
 - **Pages**: Programs, Dots, Performance and System can be left out of the navigation.
-- **Jobs**: how long their history stays, whether a notification says how they ended, and whether names are taken out of
-  reports.
+- **Jobs**: how much is shown while one runs, how long their history stays, whether a notification says how they ended,
+  and whether names are taken out of reports.
 
 A value that means nothing is said at its setting, and all others still count.
 
@@ -166,9 +166,9 @@ once. `nix-manager check` looks for updates first. It fails if no source answers
 
 ### Noctalia
 
-There is a plugin for Noctalia 5 with a widget for the bar and a tile for the control center. The widget shows the number of
-updates, and an exclamation mark if a job did not work. A click opens the side panel, a right click opens it on the page Updates. It looks for updates every six hours,
-which can be changed in its settings.
+There is a plugin for Noctalia 5 with a widget for the bar and a tile for the control center. The widget shows the number
+of updates, and an exclamation mark if a job did not work. A click opens the side panel, a right click opens it on the
+page Updates. It looks for updates every six hours, which can be changed in its settings.
 
 The Home Manager module adds it:
 
