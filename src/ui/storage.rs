@@ -1,5 +1,6 @@
 //! What is in the store, and how to get some of the room back.
 
+mod bar;
 mod content;
 mod gains;
 mod parts;

@@ -70,8 +70,8 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
     last ones. `picture.rs` is what all drawings have in common, `columns.rs`, `cores.rs` and `blocks.rs` are the
     drawings, `device.rs` is a pane that can grow, `plans.rs` its maps. `order.rs` sorts the list, `ending.rs` asks
     before something is ended, and `bar.rs` is what stands in the bar.
-  - `storage/`: `parts.rs` is the bar with its legend, `content.rs` what is in one part, `gains.rs` the ways to get more
-    room. `settings/`: `rows.rs` has rows that know their value in the file and say when it is wrong, `halves.rs` puts
+  - `storage/`: `bar.rs` is the bar, `parts.rs` its legend, `content.rs` what is in one part, `gains.rs` the ways to get
+    more room. `settings/`: `rows.rs` has rows that know their value in the file and say when it is wrong, `halves.rs` puts
     panes into two columns. `system/`: `facts.rs` has what the switches are called and need, `rows.rs` shows them.
   - `jobs.rs` runs a job from its start to its end. In `jobs/`, `orders.rs` has everything that somebody can ask for,
     `finding.rs` reads the system and looks for updates, `records.rs` shows jobs that are over. `outlook.rs` finds out
