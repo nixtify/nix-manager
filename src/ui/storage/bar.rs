@@ -27,7 +27,7 @@ const CORNER: f32 = 4.0;
 const SAMPLE: f32 = 12.0;
 const LEAST: f32 = 8.0;
 /// How far the parts step back behind the chosen one, and the light of the one under the mouse.
-const BACK: f32 = 0.4;
+const BACK: f32 = 0.25;
 const POINTED: f64 = 0.3;
 /// How fast a part takes its room, and its light.
 const PULL: (f64, f64) = (60.0, 160.0);
@@ -40,9 +40,9 @@ fn tone(palette: &Palette, part: Part, light: f64) -> Color {
     // it would not be the clearest.
     let (color, faded, lit) = match part {
         Part::System => (palette.primary, 0.0, palette.primary),
-        Part::Programs => (palette.primary, 0.3, palette.primary.mix(palette.surface, 0.06)),
-        Part::Other => (palette.primary, 0.7, palette.primary.mix(palette.surface, 0.14)),
-        Part::Older => (palette.on_surface_variant, 0.3, palette.on_surface),
+        Part::Programs => (palette.primary, 0.6, palette.primary.mix(palette.surface, 0.06)),
+        Part::Other => (palette.on_surface_variant, 0.0, palette.primary.mix(palette.surface, 0.14)),
+        Part::Older => (palette.primary, 0.6, palette.on_surface),
         Part::Free => (palette.error, 0.0, palette.error),
     };
     color.mix(palette.surface, faded).mix(palette.surface, BACK).mix(lit, light.clamp(0.0, 1.0) as f32)
