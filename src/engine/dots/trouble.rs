@@ -14,15 +14,26 @@ use crate::engine::{
 /// a configuration stands in `reasons.rs`.
 const RULES: &[Rule] = &[
     when(
-        &["would be overwritten by merge", "would lose untracked files"],
-        "Files that you have changed are in the way",
+        &["untracked working tree files would be overwritten", "would lose untracked files"],
+        "Files that Git does not know are in the way",
     )
-    .because("The other computer has changed them as well, and yours are in no commit yet.")
-    .advice("Commit them or take your changes back, then try again.")
+    .because("Something new has the same name, and yours would be lost.")
+    .advice("Move yours to another place, then try again.")
     .after_change(),
-    when(&[".lock': File exists", "cannot lock ref"], "Something else is working with the repository")
-        .because("That can be the automatic sync.")
-        .advice("Try again in a moment."),
+    when(&["would be overwritten by merge"], "Files that you have changed are in the way")
+        .because("The other computer has changed them as well, and yours are in no commit yet.")
+        .advice("Commit them or take your changes back, then try again.")
+        .after_change(),
+    when(
+        &[".lock': File exists", "cannot lock ref", "Not possible to fast-forward"],
+        "Something else is working with the repository",
+    )
+    .because("That can be the automatic sync.")
+    .advice("Try again in a moment."),
+    when(&["unable to write file"], "A file could not be written")
+        .because("Most likely the disk is full.")
+        .advice("Free some space, then try again.")
+        .after_change(),
     when(
         &["Please tell me who you are", "unable to auto-detect email address", "empty ident name"],
         "Git does not know who you are",
@@ -61,6 +72,7 @@ const RULES: &[Rule] = &[
 /// How many lines of Git are shown.
 const LINES: usize = 12;
 
+/// What Git means with everything that it has said.
 pub fn explain(said: &str) -> Problem {
     let known = rules::first(RULES, said, said, &Facts::default(), &Known::default());
     let problem = known.map(|(_, problem)| problem).or_else(|| Problem::known(said, None));
@@ -125,6 +137,11 @@ mod tests {
                 "error: Your local changes to the following files would be overwritten by merge:\n\tother.nix\n",
                 "Files that you have changed are in the way",
             ),
+            (
+                "error: The following untracked working tree files would be overwritten by merge:\n\tnotes\n",
+                "Files that Git does not know are in the way",
+            ),
+            ("error: unable to write file config/a/x", "A file could not be written"),
             (
                 "fatal: Unable to create '/x/.git/index.lock': File exists.\n\nAnother git process seems to be running",
                 "Something else is working with the repository",

@@ -3,6 +3,7 @@
 //! rest of that repository: changes that have nothing to do with the dots are never touched, and never sent without a
 //! yes.
 
+mod advance;
 mod caution;
 mod changes;
 mod copies;
@@ -36,11 +37,12 @@ pub use caution::Caution;
 pub use changes::{Change, Kind};
 pub use files::{File, Files};
 pub use folders::{Folder, Standing};
-pub use git::Repo;
+pub use git::{Entry, Repo};
 pub use lines::{Piece, Side};
 pub use sync::{Direction, Exchange, Traffic, Winner};
+pub use trouble::explain;
 #[cfg(test)]
-pub use {changes::Source, folders::Size, git::Entry};
+pub use {changes::Source, folders::Size};
 
 use super::{explain::Problem, live::Live, place, run};
 use crate::{paths, util::Cancel};

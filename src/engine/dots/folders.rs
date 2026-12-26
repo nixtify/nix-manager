@@ -56,6 +56,8 @@ pub struct Folder {
     pub standing: Standing,
     /// Whether it is in the list of `dots`, so that every computer links it.
     pub is_managed: bool,
+    /// Whether this computer uses the one in the folder of the repository, but Git leaves out everything in it.
+    pub is_ignored: bool,
     pub size: Size,
     /// When a file in it was changed for the last time.
     pub changed: Option<i64>,
@@ -79,13 +81,20 @@ pub fn read(dots: &Dots) -> Vec<Folder> {
         }
     }
     let names: Vec<(OsString, Standing)> = standings.into_iter().collect();
+    // If Git does not answer, the page says that in another place.
+    let known = dots.repo.known_folders().ok();
+    let is_ignored = |folder: &Folder| {
+        let is_known = known.as_ref().is_none_or(|known| known.contains(&folder.name));
+        folder.standing == Standing::Linked && folder.size.files > 0 && !is_known
+    };
     let (next, found) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
     let until = Instant::now() + PATIENCE;
     thread::scope(|scope| {
         for _ in 0..THREADS.min(names.len()) {
             scope.spawn(|| {
                 while let Some((name, standing)) = names.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    let folder = Folder::new(dots, name, standing.clone()).measure(dots, until);
+                    let mut folder = Folder::new(dots, name, standing.clone()).measure(dots, until);
+                    folder.is_ignored = is_ignored(&folder);
                     found.lock().unwrap_or_else(|broken| broken.into_inner()).push(folder);
                 }
             });
@@ -133,6 +142,7 @@ impl Folder {
             name: name.into(),
             standing,
             is_managed: false,
+            is_ignored: false,
             size: Size { is_all: true, ..Size::default() },
             changed: None,
             cautions: Vec::new(),

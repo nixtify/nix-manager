@@ -272,7 +272,8 @@ impl Row for FileRow {
         let known = self.app.dots.borrow();
         let own = known.place.as_ref().map_or("", |dots| &dots.computer);
         set_text(&self.name, &of.path.display().to_string());
-        set_text(&self.who, &of.by.as_ref().map_or(String::new(), |commit| who(commit, own)));
+        let who = of.by.as_ref().map_or(String::new(), |commit| who(commit, own));
+        set_text(&self.who, if of.is_ignored { "ignored by Git" } else { &who });
         set_text(&self.when, &words::moment(of.time));
         set_text(&self.size, &words::size(of.bytes));
     }

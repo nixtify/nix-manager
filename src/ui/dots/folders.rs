@@ -34,6 +34,7 @@ impl Group {
 
     fn of(folder: &Folder) -> Self {
         match folder.standing {
+            Standing::Linked if folder.is_ignored => Self::Own,
             Standing::Linked | Standing::Gone => Self::Shared,
             Standing::Unused | Standing::Double | Standing::Coming => Self::Elsewhere,
             Standing::Elsewhere { is_in_repository: true, .. } => Self::Elsewhere,
@@ -113,6 +114,7 @@ fn fact(folder: &Folder, state: &State) -> String {
         (Standing::Elsewhere { is_broken: true, .. }, ..) => "broken link".into(),
         (Standing::Elsewhere { .. }, ..) => "link".into(),
         (Standing::Here, ..) => folder.cautions.first().map_or("", caution).into(),
+        (Standing::Linked, ..) if folder.is_ignored => "ignored by Git".into(),
         _ => String::new(),
     }
 }
@@ -336,5 +338,15 @@ mod tests {
         assert_eq!(fact(&state, "foot"), ("on both sides".into(), true));
         state.folders[0].cautions = vec![Caution::KeepsLogins];
         assert_eq!(fact(&state, "btop").0, "logins");
+    }
+
+    #[test]
+    fn what_git_ignores_is_only_on_this_computer() {
+        let mut state = state();
+        state.folders.truncate(2);
+        state.folders[1].is_ignored = true;
+        let names = ["Only on this computer", "btop", "foot"];
+        assert_eq!(entries(&state, "").iter().map(shown).collect::<Vec<_>>(), names);
+        assert_eq!(fact(&state.folders[1], &state), "ignored by Git");
     }
 }

@@ -131,6 +131,10 @@ fn standing(look: &Look) -> Offer {
     let cautions = look.cautions.clone().unwrap_or_default();
     let take_in = |replaces| Deed::TakeIn { name: folder.name.clone(), cautions: cautions.clone(), replaces };
     let (title, text, deeds) = match &folder.standing {
+        Standing::Linked if folder.is_ignored => {
+            let text = "Git ignores everything in this folder, so your other computers do not get it";
+            ("Only on this computer", text.into(), vec![Deed::LeaveOut { name }])
+        }
         Standing::Linked => {
             let text = if folder.is_managed {
                 "Every computer with your configuration has it"
@@ -274,6 +278,9 @@ mod tests {
         assert!(offered(&look).text.starts_with("Add it to the list"));
         look.folder.is_managed = true;
         assert!(offered(&look).text.starts_with("Every computer"));
+        // The list alone sends nothing.
+        look.folder.is_ignored = true;
+        assert!(offered(&look).text.starts_with("Git ignores everything"));
     }
 
     #[test]
@@ -281,7 +288,7 @@ mod tests {
         let mut look = look(Standing::Unused, None);
         assert!(!offered(&look).text.contains("shown"));
         look.folder.size = Size { files: 900, bytes: 2_000_000, is_all: false };
-        let file = File { path: "x".into(), bytes: 1, time: 0, by: None };
+        let file = File { path: "x".into(), bytes: 1, time: 0, by: None, is_ignored: false };
         look.files = Files { list: vec![file; 500], is_all: false };
         assert!(offered(&look).text.starts_with("more than 900 files, 2.0 MB. The first 500 are shown"));
     }

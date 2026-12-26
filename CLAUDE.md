@@ -34,8 +34,9 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
   - `dots/`: folders of `~/.config` that the command `dots` keeps in the repository of the configuration. `mod.rs` has the
     state and the orders. `git.rs` is the only one that knows Git, `folders.rs` says where each folder stands and
     `caution.rs` why it is better left out, `files.rs` what is in it, `changes.rs` and `lines.rs` what is different,
-    `sync.rs` brings both sides together, `moves.rs` takes folders in and out, `versions.rs` takes back earlier ones,
-    `copies.rs` keeps what is replaced, `trouble.rs` explains what Git says.
+    `sync.rs` brings both sides together, `advance.rs` writes what is new and goes back if that stops half way,
+    `moves.rs` takes folders in and out, `versions.rs` takes back earlier ones, `copies.rs` keeps what is replaced,
+    `trouble.rs` explains what Git says.
   - `login.rs`: whether the server of a repository lets somebody in, and signing in to GitHub.
   - `status.rs`: what `nix-manager status` and `check` print for bars and scripts.
   - `facts.rs` says what computer this is and what is wrong with it, `vitals.rs` how busy it is right now, and
@@ -109,7 +110,8 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
   nxctl knows, and the lists of programs that the running system names, one line at a time. No other `.nix` file is.
   Everything that is written goes through `Edit`. A new list is made known with `git add`, never with `-N`.
 - The repository of the dots also has other things in it: what lies outside of `config/` is never touched, and never sent
-  without a yes. No commit is ever rewritten, and what is replaced goes into the copies.
+  without a yes. No commit is ever rewritten, and what is replaced goes into the copies. Git replaces what it ignores
+  without a word, so every merge says `--no-overwrite-ignore`.
 - The helper trusts nothing it is given, and does as little as possible. Think twice before you add a command.
 - Things put into a `FlowBox` go through `insert`, or the keyboard gets stuck on them.
 - Nothing moves that is not the thing itself. A page is built once and then only updated: scroll position, focus and

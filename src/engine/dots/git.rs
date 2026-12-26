@@ -2,7 +2,7 @@
 //! parts, and paths are never read as text or as a pattern.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashSet},
     ffi::{OsStr, OsString},
     fs,
     ops::Deref,
@@ -32,8 +32,12 @@ use crate::{
 
 /// Text files are never larger. Git does not look into other ones.
 pub const LARGE: u64 = 1 << 20;
-const STAGE: [&str; 6] = ["update-index", "--add", "--remove", "--replace", "-z", "--stdin"];
+/// Writes files into the list of Git as they are now. The other one takes them out of it, also if they are still here.
+pub const STAGE: [&str; 6] = ["update-index", "--add", "--remove", "--replace", "-z", "--stdin"];
+const LET_GO: [&str; 4] = ["update-index", "--force-remove", "-z", "--stdin"];
 const FETCH: [&str; 4] = ["fetch", "--quiet", "--no-tags", "origin"];
+/// The settings of somebody can say that tags and repositories inside of this one go along, but nobody is asked then.
+const PUSH: [&str; 5] = ["push", "--quiet", "--no-follow-tags", "--recurse-submodules=no", "origin"];
 /// How a server says that it has something newer. Older ones only say that a branch is at one commit "but expected" another.
 const TOO_LATE: [&str; 4] =
     ["(fetch first)", "(non-fast-forward)", "(incorrect old value provided)", "but expected"];
@@ -76,11 +80,14 @@ pub struct Loose {
     pub dots: BTreeSet<PathBuf>,
     /// Those among them that Git has never heard of.
     pub new: Vec<PathBuf>,
+    /// Those among them that Git was told to forget. If they are still here, it ignores them, and nobody else gets them.
+    pub out: BTreeSet<PathBuf>,
     /// How many others there are. Nothing in here ever touches them.
     pub others: usize,
 }
 
-/// A commit and the files in it. A merge has none, because they are in the commits that it brings together.
+/// A commit and the files in it. A merge has none, because they are in the commits that it brings together. Only
+/// `Repo::outgoing` names what somebody has changed in the merge itself.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Entry {
     pub commit: Commit,
@@ -90,7 +97,11 @@ pub struct Entry {
 impl Entry {
     /// Whether something in it has nothing to do with the dots.
     pub fn is_foreign(&self) -> bool {
-        self.files.iter().any(|file| !file.starts_with(CONFIG))
+        self.foreign_files().next().is_some()
+    }
+
+    pub fn foreign_files(&self) -> impl Iterator<Item = &PathBuf> {
+        self.files.iter().filter(|file| !file.starts_with(CONFIG))
     }
 }
 
@@ -262,10 +273,29 @@ impl Repo {
             // One that Git does not know yet.
             if !file.ends_with(b"/") {
                 loose.new.extend(state.starts_with(b"??").then(|| path(file)));
+                loose.out.extend(state.starts_with(b"D").then(|| path(file)));
                 loose.dots.insert(path(file));
             }
         }
+        // One that is not ignored is new again, so it stays with the others.
+        let Loose { new, out, .. } = &mut loose;
+        out.retain(|file| !new.contains(file));
         Ok(loose)
+    }
+
+    /// The folders of the dots in which there is something that Git does not ignore.
+    pub fn known_folders(&self) -> Result<HashSet<OsString>> {
+        let ask = ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", CONFIG];
+        let text = self.read(&ask, b"")?;
+        Ok(parts(&text).filter_map(|file| path(file).iter().nth(1).map(OsStr::to_os_string)).collect())
+    }
+
+    /// What Git leaves out below a folder of the dots, seen from there. A folder stands for everything in it.
+    pub fn ignored(&self, below: &Path) -> Result<HashSet<PathBuf>> {
+        let ask = ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"];
+        let text = self.read_below(&ask, below, &[])?;
+        let place = Path::new(CONFIG).join(below);
+        Ok(parts(&text).filter_map(|file| Some(path(file).strip_prefix(&place).ok()?.into())).collect())
     }
 
     pub fn base(&self, one: &str, other: &str) -> Option<String> {
@@ -274,10 +304,24 @@ impl Repo {
 
     /// The newest commits first. `what` is a range or a commit, and `below` a file or a folder of the dots.
     pub fn log(&self, what: &str, below: Option<&Path>, most: usize) -> Result<Vec<Entry>> {
-        let most = format!("--max-count={most}");
+        self.list(&[&format!("--max-count={most}"), what], below)
+    }
+
+    /// Every commit that goes along if the one here is sent, the newest first. Somebody can also have changed something
+    /// in a merge itself, and that is in no other commit.
+    pub fn outgoing(&self, there: &str, here: &str) -> Result<Vec<Entry>> {
+        let range = format!("{there}..{here}");
+        // This does the merge once more and names what is not the same. With more than two sides Git cannot do that, so
+        // there it is everything that is on none of them.
+        let mut entries = self.list(&["--max-parents=2", "--remerge-diff", &range], None)?;
+        entries.extend(self.list(&["--min-parents=3", "--cc", &range], None)?);
+        Ok(entries)
+    }
+
+    fn list(&self, what: &[&str], below: Option<&Path>) -> Result<Vec<Entry>> {
         // Otherwise Git leaves out the side of a merge that has lost.
-        let start = ["log", "-z", "--name-only", "--full-history", "--no-renames", &most];
-        let arguments = [&start[..], &["--format=%x1e%h%x1f%s%x1f%an%x1f%ct", what]].concat();
+        let start = ["log", "-z", "--name-only", "--full-history", "--no-renames"];
+        let arguments = [&start[..], &["--format=%x1e%h%x1f%s%x1f%an%x1f%ct"], what].concat();
         let text = match below {
             Some(below) => self.read_below(&arguments, below, &[])?,
             None => self.read(&[&arguments[..], &["--"]].concat(), b"")?,
@@ -317,22 +361,39 @@ impl Repo {
     /// Sends one commit and all before it.
     pub fn push(&self, commit: &str, branch: &str, live: &Live, cancel: &Cancel) -> Result<Pushed> {
         let from_to = format!("{commit}:refs/heads/{branch}");
-        match self.talk(live, cancel, &["push", "--quiet", "origin", &from_to])? {
+        match self.talk(live, cancel, &[&PUSH[..], &[&from_to]].concat())? {
             Ok(()) => Ok(Pushed::Sent),
             Err(said) if TOO_LATE.iter().any(|why| said.contains(why)) => Ok(Pushed::TooLate),
             Err(said) => Err(trouble::with_server(self, branch, &said)),
         }
     }
 
-    /// Writes files into a commit as they are now. Everything else stays as it is, also what is staged.
-    pub fn commit(&self, files: &[PathBuf], message: &str, live: &Live) -> Result<()> {
+    /// Writes files into a commit as they are now, and lets those go that are `out`. Everything else stays as it is, also
+    /// what is staged. If nothing is different from the last commit, there is no new one.
+    pub fn commit(
+        &self,
+        files: &[PathBuf],
+        out: &BTreeSet<PathBuf>,
+        message: &str,
+        live: &Live,
+    ) -> Result<()> {
         // `git commit --only` would be the same, but it stops where a folder has the name of a file that is gone.
-        let (aside, list) = (self.aside(true)?, joined(files));
+        let aside = self.aside(true)?;
         aside.read(&["read-tree", "HEAD"], b"")?;
-        aside.read(&STAGE, &list)?;
-        aside.act(live, &["commit", "--quiet", "-m", message], b"")?;
-        live.has_changed(Changed::Dots);
-        self.read(&STAGE, &list).map(drop)
+        aside.stage(files, out)?;
+        // Something can be staged and changed back, or a try before this one has stopped after its commit.
+        if aside.line(&["write-tree"])? != self.line(&["rev-parse", "HEAD^{tree}"])? {
+            aside.act(live, &["commit", "--quiet", "-m", message], b"")?;
+            live.has_changed(Changed::Dots);
+        }
+        self.stage(files, out)
+    }
+
+    fn stage(&self, files: &[PathBuf], out: &BTreeSet<PathBuf>) -> Result<()> {
+        let (gone, here): (Vec<PathBuf>, Vec<PathBuf>) =
+            files.iter().cloned().partition(|file| out.contains(file));
+        self.read(&STAGE, &joined(&here))?;
+        self.read(&LET_GO, &joined(&gone)).map(drop)
     }
 
     /// The same repository, but Git knows about new files, so that it compares them as well.
@@ -363,13 +424,6 @@ impl Repo {
             }
         }
         Ok(Merged { tree, conflicts })
-    }
-
-    /// Moves the branch on to a later commit. Files that nobody has written into a commit stay, or nothing happens.
-    pub fn advance(&self, to: &str, live: &Live) -> Result<()> {
-        self.act(live, &["merge", "--quiet", "--ff-only", "--no-autostash", to], b"")?;
-        live.has_changed(Changed::Dots);
-        Ok(())
     }
 
     /// Works on the side. Without `keeps`, the new objects are gone after it as well.
@@ -420,10 +474,10 @@ impl Aside {
         Ok(String::from_utf8_lossy(&self.read(&["hash-object", "-w", "--stdin"], bytes)?).trim().into())
     }
 
-    /// A commit with some files as they are now, on top of another one. Neither the branch nor the files notice.
-    pub fn snapshot(&self, on: &str, files: &[PathBuf]) -> Result<String> {
+    /// The commit that `commit` would make, on top of another one. Neither the branch nor the files notice.
+    pub fn snapshot(&self, on: &str, files: &[PathBuf], out: &BTreeSet<PathBuf>) -> Result<String> {
         self.read(&["read-tree", on], b"")?;
-        self.read(&STAGE, &joined(files))?;
+        self.stage(files, out)?;
         let tree = self.line(&["write-tree"])?;
         self.line(&[
             "-c",
@@ -522,7 +576,7 @@ pub fn joined(files: &[PathBuf]) -> Vec<u8> {
     files.iter().flat_map(|file| [file.as_os_str().as_bytes(), b"\0"].concat()).collect()
 }
 
-fn answer(output: Output) -> Result<Vec<u8>> {
+pub fn answer(output: Output) -> Result<Vec<u8>> {
     if output.status.success() {
         return Ok(output.stdout);
     }

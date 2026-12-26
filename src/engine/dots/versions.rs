@@ -2,6 +2,7 @@
 //! stays as it is.
 
 use std::{
+    collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
 };
@@ -9,8 +10,8 @@ use std::{
 use anyhow::{Context, Result};
 
 use super::{
-    CONFIG, Done, Dots,
-    changes::{self, Change},
+    CONFIG, Done, Dots, advance,
+    changes::{self, Change, in_place},
     copies::Copies,
     git::{Entry, joined},
 };
@@ -56,9 +57,10 @@ impl Dots {
         if changes.is_empty() {
             return Ok(Done { text: "It looks like that already".into(), ..Done::default() });
         }
+        advance::has_room(&self.shared(), changes.iter().map(|change| change.sizes.0 + change.sizes.1))?;
         let copies = Copies::new(&self.copies, "taken back")?;
-        for change in changes.iter().filter(|change| change.before.is_some()) {
-            copies.keep(&self.shared().join(&change.path), &change.path)?;
+        for file in self.replaced(&changes) {
+            copies.keep(&self.shared().join(&file), &file)?;
         }
         let (back, gone): (Vec<&Change>, Vec<&Change>) =
             changes.iter().partition(|change| change.after.is_some());
@@ -84,5 +86,20 @@ impl Dots {
             is_bad: false,
             copies: copies.folder(),
         })
+    }
+
+    /// What is in the place of files that come back or go away. Git does not name what it ignores, and also replaces it.
+    fn replaced(&self, changes: &[Change]) -> Vec<PathBuf> {
+        let shared = self.shared();
+        let places: BTreeSet<&Path> =
+            changes.iter().filter_map(|change| in_place(&shared, &change.path)).collect();
+        // A folder comes before everything in it, and is kept as a whole.
+        let mut replaced: Vec<PathBuf> = Vec::new();
+        for place in places {
+            if !replaced.last().is_some_and(|last| place.starts_with(last)) {
+                replaced.push(place.into());
+            }
+        }
+        replaced
     }
 }

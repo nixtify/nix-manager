@@ -141,6 +141,7 @@ pub fn sample(path: &str, by: Option<&str>) -> Change {
         by,
         time: None,
         is_too_large: false,
+        is_kept: false,
     }
 }
 

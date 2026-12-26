@@ -18,7 +18,7 @@ use super::{
 use crate::{
     engine::{
         check::now,
-        dots::{Caution, Direction, Done, Exchange, Need, Order, State, Traffic},
+        dots::{Caution, Direction, Done, Entry, Exchange, Need, Order, State, Traffic},
         explain::Problem,
         history::{Subject, Task},
         login::{self, GitHub},
@@ -28,6 +28,8 @@ use crate::{
 
 /// How many titles of commits a question shows.
 const TITLES: usize = 8;
+/// How many of the files of each.
+const FILES: usize = 3;
 
 impl App {
     /// Runs an order in place: the page stays, and shows how everything stands after it.
@@ -117,33 +119,34 @@ impl App {
         let winners = winners.iter().map(|(file, winner)| (file.clone().into_os_string(), *winner)).collect();
         let direction = useful(direction, &state.traffic);
         let exchange = Exchange { direction, winners, agreed: Vec::new() };
-        let foreign: Vec<_> = state.traffic.foreign().map(|entry| entry.commit.clone()).collect();
+        let foreign: Vec<&Entry> = state.traffic.foreign().collect();
         if direction == Direction::Get || foreign.is_empty() {
             self.obey(Order::Sync(exchange));
             return;
         }
-        let titles: Vec<String> = foreign.iter().map(|commit| commit.title.clone()).collect();
-        let agreed = foreign.into_iter().map(|commit| commit.id).collect();
-        self.ask_for_foreign(&titles, Exchange { agreed, ..exchange });
+        let agreed = foreign.iter().map(|entry| entry.commit.id.clone()).collect();
+        self.ask_for_foreign(&foreign, Exchange { agreed, ..exchange });
     }
 
-    fn ask_for_foreign(self: &Rc<Self>, titles: &[String], exchange: Exchange) {
-        let title = match titles.len() {
-            1 => "One commit has nothing to do with the dots".to_string(),
-            count => format!("{count} commits have nothing to do with the dots"),
+    fn ask_for_foreign(self: &Rc<Self>, foreign: &[&Entry], exchange: Exchange) {
+        let title = match foreign.len() {
+            1 => "One commit has files that do not belong to the dots".to_string(),
+            count => format!("{count} commits have files that do not belong to the dots"),
         };
         let sheet = sheet(&title);
         let text =
             "They are in the same repository and were never sent, so they go along or everything waits.";
         sheet.append(&paragraph(text, &["dim"]));
         let list = column(4.0);
-        for title in titles.iter().take(TITLES) {
-            let row = label(title, &["mono"]);
-            row.set_tooltip_text(Some(title));
-            list.append(&row);
+        for entry in foreign.iter().take(TITLES) {
+            for (text, class) in [(entry.commit.title.clone(), "mono"), (files(entry), "caption")] {
+                let row = label(&text, &[class]);
+                row.set_tooltip_text(Some(&text));
+                list.append(&row);
+            }
         }
-        if titles.len() > TITLES {
-            list.append(&label(&format!("and {} more", titles.len() - TITLES), &["caption"]));
+        if foreign.len() > TITLES {
+            list.append(&label(&format!("and {} more", foreign.len() - TITLES), &["caption"]));
         }
         sheet.append(&list);
         let app = Rc::clone(self);
@@ -230,6 +233,16 @@ enum End {
     Missing(Need, Problem),
 }
 
+/// The files of a commit that do not belong to the dots, as many as somebody can read in a line.
+fn files(entry: &Entry) -> String {
+    let mut names = entry.foreign_files().map(|file| file.display().to_string());
+    let shown: Vec<String> = names.by_ref().take(FILES).collect();
+    match names.count() {
+        0 => shown.join(", "),
+        more => format!("{} and {more} more", shown.join(", ")),
+    }
+}
+
 /// Whether an answer that is missing is the yes to commits that somebody can see now. Without any of them there is nothing
 /// to ask, and the same sync would only start again and again.
 fn is_for_foreign(traffic: &Traffic) -> bool {
@@ -248,7 +261,6 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::engine::dots::Entry;
 
     fn entry(file: &str) -> Entry {
         Entry { files: vec![PathBuf::from(file)], ..Entry::default() }
@@ -262,6 +274,15 @@ mod tests {
         assert!(is_for_foreign(&traffic));
         traffic.conflicts.push("a/x".into());
         assert!(!is_for_foreign(&traffic));
+    }
+
+    #[test]
+    fn a_question_names_what_goes_along() {
+        let mut one = entry("config/a/x");
+        one.files.extend(["flake.nix", "one.nix"].map(PathBuf::from));
+        assert_eq!(files(&one), "flake.nix, one.nix");
+        one.files.extend(["two.nix", "three.nix"].map(PathBuf::from));
+        assert_eq!(files(&one), "flake.nix, one.nix, two.nix and 1 more");
     }
 
     #[test]

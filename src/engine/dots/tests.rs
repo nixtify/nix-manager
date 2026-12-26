@@ -88,6 +88,13 @@ fn git(folder: &Path, arguments: &[&str]) -> String {
     run::read(command).unwrap_or_else(|error| panic!("{arguments:?}: {error}"))
 }
 
+/// A script that does something in the middle of what Git does.
+fn script(path: &Path, text: &str) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, format!("#!/bin/sh\n{text}")).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
 fn exchange(direction: Direction) -> Exchange {
     Exchange { direction, ..Exchange::default() }
 }
@@ -136,6 +143,19 @@ impl Dots {
         let done = order.run(self, &live, &Cancel::default());
         let changed = live.lock().changed;
         (done, changed)
+    }
+
+    /// Takes something out of Git and keeps it here, as somebody does at a terminal.
+    fn let_go(&self, path: &str) {
+        git(&self.repo.folder, &["rm", "-r", "--quiet", "--cached", path]);
+        self.ignore(path);
+    }
+
+    /// Only on this computer, as with the list of Git for everything.
+    fn ignore(&self, path: &str) {
+        let list = self.repo.folder.join(".git/info/exclude");
+        let known = fs::read_to_string(&list).unwrap_or_default();
+        fs::write(list, format!("{known}/{path}\n")).unwrap();
     }
 
     fn folder(&self, name: &str) -> Folder {
@@ -453,7 +473,7 @@ fn commits_of_others_are_only_sent_after_a_yes() {
     let before = git(&lab.desk.repo.folder, &["log", "--format=%H"]);
     for direction in [Direction::Send, Direction::Both] {
         let problem = lab.desk.refusal(direction);
-        assert!(problem.title.contains("nothing to do with the dots") && problem.excerpt == "Not finished");
+        assert!(problem.title.contains("do not belong to the dots") && problem.excerpt == "Not finished");
     }
     assert_eq!(
         (lab.sent(), git(&lab.desk.repo.folder, &["log", "--format=%H"])),
@@ -463,6 +483,189 @@ fn commits_of_others_are_only_sent_after_a_yes() {
     assert_eq!(lab.desk.sync(Direction::Get).text, "There is nothing new");
     lab.desk.exchange(Exchange { agreed: foreign, ..exchange(Direction::Both) }).unwrap();
     assert_eq!(lab.sent(), ["dots: desk", "Not finished", "Start"]);
+}
+
+#[test]
+fn what_somebody_has_changed_in_a_merge_needs_a_yes_too() {
+    let lab = Lab::new("merges");
+    let (desk, repo) = (&lab.desk, &lab.desk.repo.folder);
+    lab.laptop.put("config/b/y", "new\n");
+    lab.laptop.sync(Direction::Send);
+    desk.put("config/a/x", "mine\n");
+    desk.commit("dots: desk now");
+    desk.ask().unwrap();
+    let foreign = || {
+        let state = desk.state();
+        let about =
+            |entry: &Entry| (entry.commit.title.clone(), entry.foreign_files().cloned().collect::<Vec<_>>());
+        state.traffic.foreign().map(about).collect::<Vec<_>>()
+    };
+    let other = || vec![PathBuf::from("other.nix")];
+    // Nothing is new in a merge that Git could do alone.
+    git(repo, &["merge", "--quiet", "--no-edit", "origin/main"]);
+    assert_eq!(foreign(), []);
+    git(repo, &["reset", "--quiet", "--hard", "HEAD^"]);
+    git(repo, &["merge", "--quiet", "--no-commit", "origin/main"]);
+    desk.put("other.nix", "a private line\n");
+    desk.commit("With two sides");
+    assert_eq!(foreign(), [("With two sides".into(), other())]);
+    // With more sides, Git does not say what it would have done.
+    for name in ["one", "two"] {
+        git(repo, &["switch", "--quiet", "--create", name, "origin/main"]);
+        desk.put(&format!("config/a/{name}"), "x");
+        git(repo, &["add", "config"]);
+        desk.commit(name);
+    }
+    git(repo, &["switch", "--quiet", "main"]);
+    git(repo, &["reset", "--quiet", "--hard", "origin/main"]);
+    desk.put("config/a/x", "mine\n");
+    desk.commit("dots: desk now");
+    git(repo, &["merge", "--quiet", "--no-commit", "one", "two"]);
+    desk.put("other.nix", "a private line\n");
+    desk.commit("With three sides");
+    assert_eq!(foreign(), [("With three sides".into(), other())]);
+    assert_eq!(desk.refusal(Direction::Send).excerpt, "With three sides");
+    assert_eq!(lab.sent(), ["dots: laptop", "Start"]);
+}
+
+#[test]
+fn a_commit_that_comes_after_the_question_has_to_wait() {
+    let lab = Lab::new("late");
+    let desk = &lab.desk;
+    // Somebody makes it while the dots are on their way.
+    let late =
+        "rm \"$0\"\nunset GIT_DIR GIT_INDEX_FILE\necho late >other.nix\ngit commit --quiet --all -m Late\n";
+    script(&desk.repo.folder.join(".git/hooks/post-commit"), late);
+    desk.put("config/a/x", "mine\n");
+    let error = desk.exchange(exchange(Direction::Both)).unwrap_err();
+    assert_eq!((Need::of(&error), &*Problem::of(&error).excerpt), (Some(Need::Answer), "Late"));
+    assert_eq!(lab.sent(), ["Start"]);
+    let agreed = desk.state().traffic.foreign().map(|entry| entry.commit.id.clone()).collect();
+    desk.exchange(Exchange { agreed, ..exchange(Direction::Both) }).unwrap();
+    assert_eq!(lab.sent(), ["Late", "dots: desk", "Start"]);
+}
+
+#[test]
+fn one_yes_is_enough_whoever_is_faster() {
+    let lab = Lab::new("one-yes");
+    let (desk, laptop) = (&lab.desk, &lab.laptop);
+    let lines = |first: &str, last: &str| format!("{first}\n2\n3\n4\n5\n6\n{last}\n");
+    laptop.put("other.nix", &lines("1", "7"));
+    laptop.commit("Lines");
+    git(&laptop.repo.folder, &["push", "--quiet", "origin", "main"]);
+    desk.sync(Direction::Get);
+    desk.put("other.nix", &lines("mine", "7"));
+    desk.commit("Mine");
+    let agreed: Vec<String> = desk.state().traffic.foreign().map(|entry| entry.commit.id.clone()).collect();
+    desk.put("config/a/x", "mine\n");
+    // The other computer is faster twice, and has changed another line of the same file. What Git makes of both is in a
+    // commit that nobody was asked about, but there is nothing new in it.
+    let once = lab.server.with_file_name("once");
+    let faster = format!(
+        "test -e '{0}' && rm \"$0\"\ntouch '{0}'\ncd '{1}' && unset GIT_DIR && sed -i '$s/$/7/' other.nix\n\
+         git commit --quiet --all -m Theirs && git push --quiet origin main\n",
+        once.display(),
+        laptop.repo.folder.display()
+    );
+    script(&desk.repo.folder.join(".git/hooks/pre-push"), &faster);
+    desk.exchange(Exchange { agreed, ..exchange(Direction::Both) }).unwrap();
+    assert_eq!(lab.on_server("other.nix"), lines("mine", "777"));
+    assert_eq!(lab.on_server("config/a/x"), "mine\n");
+}
+
+#[test]
+fn tags_stay_here() {
+    let lab = Lab::new("tags");
+    let repo = &lab.desk.repo.folder;
+    git(repo, &["config", "push.followTags", "true"]);
+    git(repo, &["tag", "--annotate", "private", "-m", "A private note"]);
+    lab.desk.put("config/a/x", "mine\n");
+    assert_eq!(lab.desk.sync(Direction::Send).text, "Sent 1 change");
+    assert_eq!(git(&lab.server, &["tag"]), "");
+}
+
+#[test]
+fn there_is_no_commit_without_a_change() {
+    let lab = Lab::new("empty");
+    let (desk, repo) = (&lab.desk, &lab.desk.repo.folder);
+    let same = |lab: &Lab| {
+        assert_eq!(lab.desk.sync(Direction::Both).text, "Everything is the same already");
+        assert_eq!((lab.desk.status().as_str(), lab.desk.state().traffic.unsent.len()), ("", 0));
+    };
+    // Staged and changed back.
+    desk.put("config/a/x", "try\n");
+    git(repo, &["add", "config/a/x"]);
+    desk.put("config/a/x", START[0].1);
+    same(&lab);
+    // Out of Git, but not ignored, so it is still shared.
+    git(repo, &["rm", "--quiet", "--cached", "config/a/x"]);
+    assert!(desk.state().traffic.unsent.is_empty());
+    same(&lab);
+    assert_eq!(lab.sent(), ["Start"]);
+    // Another program has locked the list of Git right after the commit.
+    script(
+        &repo.join(".git/hooks/post-commit"),
+        "rm \"$0\"\ntouch \"$(git rev-parse --git-common-dir)/index.lock\"\n",
+    );
+    desk.put("config/a/x", "mine\n");
+    assert_eq!(desk.refusal(Direction::Both).title, "Something else is working with the repository");
+    fs::remove_file(repo.join(".git/index.lock")).unwrap();
+    assert_eq!(desk.sync(Direction::Both).text, "Sent 1 change");
+    same(&lab);
+    assert_eq!(lab.sent(), ["dots: desk", "Start"]);
+}
+
+#[test]
+fn what_is_taken_out_of_git_is_not_sent_again() {
+    let lab = Lab::new("let-go");
+    let (desk, laptop) = (&lab.desk, &lab.laptop);
+    desk.put("config/a/token", "first\n");
+    desk.sync(Direction::Both);
+    laptop.sync(Direction::Get);
+    desk.let_go("config/a/token");
+    // Its size does not matter, because nothing of it is sent.
+    fs::File::create(desk.shared().join("a/token")).unwrap().set_len(MOST_BYTES + 1).unwrap();
+    let unsent = desk.state().traffic.unsent;
+    assert_eq!((paths(&unsent), unsent[0].kind(), unsent[0].is_kept), (vec!["a/token"], Kind::Removed, true));
+    assert_eq!(desk.sync(Direction::Both).text, "Sent 1 change");
+    let files = |place: &Path| git(place, &["ls-tree", "-r", "--name-only", "main"]);
+    assert_eq!(files(&lab.server), "config/a/x\nconfig/b/y\nother.nix\n");
+    assert_eq!(fs::metadata(desk.shared().join("a/token")).unwrap().len(), MOST_BYTES + 1);
+    assert_eq!((desk.status(), desk.state().traffic.unsent.len()), (String::new(), 0));
+    desk.obey(Order::Link { name: "a".into() }).unwrap();
+    let list = desk.files(&desk.folder("a")).list;
+    let about = |file: &File| (file.path.display().to_string(), file.is_ignored, file.by.is_some());
+    assert_eq!(
+        list.iter().map(about).collect::<Vec<_>>(),
+        [("token".into(), true, false), ("x".into(), false, true)]
+    );
+    assert_eq!(desk.sync(Direction::Both).text, "Everything is the same already");
+    assert_eq!(laptop.sync(Direction::Get).text, "Got 1 change");
+    assert!(!laptop.shared().join("a/token").exists());
+}
+
+#[test]
+fn a_folder_that_git_ignores_belongs_to_one_computer() {
+    let lab = Lab::new("let-go-folder");
+    let (desk, laptop) = (&lab.desk, &lab.laptop);
+    for dots in [desk, laptop] {
+        dots.obey(Order::Link { name: "a".into() }).unwrap();
+    }
+    assert!(!desk.folder("a").is_ignored);
+    desk.let_go("config/a");
+    desk.put("config/a/new", "nobody gets it\n");
+    let folder = desk.folder("a");
+    assert_eq!((folder.standing, folder.is_ignored, folder.unsent), (Standing::Linked, true, 1));
+    assert_eq!(desk.sync(Direction::Both).text, "Sent 1 change");
+    assert_eq!(git(&lab.server, &["ls-tree", "-r", "--name-only", "main"]), "config/b/y\nother.nix\n");
+    assert_eq!((desk.get("config/a/x"), desk.folder("a").unsent), (START[0].1.into(), 0));
+    assert!(desk.files(&desk.folder("a")).list.iter().all(|file| file.is_ignored));
+    laptop.sync(Direction::Get);
+    assert_eq!(laptop.folder("a").standing, Standing::Gone);
+    // Nobody else has it, so it can leave the repository, and everything in it stays.
+    desk.obey(Order::Release { name: "a".into() }).unwrap();
+    assert!(!desk.shared().join("a").exists());
+    assert_eq!(fs::read_to_string(desk.config.join("a/new")).unwrap(), "nobody gets it\n");
 }
 
 #[test]
@@ -588,6 +791,129 @@ fn files_of_others_in_the_way_stay() {
         (state.problem.unwrap().title, lab.desk.refusal(Direction::Get).title),
         (title.into(), title.into())
     );
+}
+
+#[test]
+fn files_that_git_ignores_stay_whatever_comes() {
+    // What is here, and what the other computer sends in its place.
+    for (number, (mine, theirs)) in [
+        ("config/a/local", "config/a/local"),
+        ("local.nix", "local.nix"),
+        ("config/a/local", "config/a/local/inside"),
+        ("config/a/local/inside", "config/a/local"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        // Once with a branch that only has to move on, and once with a merge.
+        for is_split in [false, true] {
+            let lab = Lab::new(&format!("ignored-{number}-{is_split}"));
+            let (desk, laptop) = (&lab.desk, &lab.laptop);
+            desk.ignore(mine);
+            desk.put(mine, "mine\n");
+            laptop.put(theirs, "theirs\n");
+            laptop.put("config/b/y", "new\n");
+            git(&laptop.repo.folder, &["add", "."]);
+            laptop.commit("Both");
+            git(&laptop.repo.folder, &["push", "--quiet", "origin", "main"]);
+            if is_split {
+                desk.put("config/a/x", "mine\n");
+                desk.commit("dots: desk now");
+            }
+            for direction in [Direction::Get, Direction::Both] {
+                let (done, changed) = desk.watch(Order::Sync(exchange(direction)));
+                let problem = Problem::of(&done.unwrap_err());
+                assert_eq!(problem.title, "Files that Git does not know are in the way");
+                assert!(problem.excerpt.contains("local"), "{}", problem.excerpt);
+                assert_eq!((desk.get(mine), desk.get("config/b/y")), ("mine\n".into(), "old\n".into()));
+                assert_eq!((desk.status().as_str(), changed), ("", Changed::Nothing));
+            }
+            // What is here can still be sent, and once the way is free, everything comes.
+            let here = desk.repo.folder.join(mine);
+            fs::rename(&here, here.with_file_name("away")).unwrap();
+            if mine.contains("inside") {
+                fs::rename(here.with_file_name("away"), desk.shared().join("away")).unwrap();
+                fs::remove_dir(here.parent().unwrap()).unwrap();
+            }
+            desk.sync(Direction::Get);
+            assert_eq!((desk.get(theirs), desk.get("config/b/y")), ("theirs\n".into(), "new\n".into()));
+        }
+    }
+}
+
+#[test]
+fn a_file_that_was_let_go_here_and_changed_there() {
+    let lab = Lab::new("let-go-there");
+    let (desk, laptop) = (&lab.desk, &lab.laptop);
+    laptop.put("config/b/y", "theirs\n");
+    laptop.sync(Direction::Send);
+    desk.let_go("config/b/y");
+    desk.put("config/b/y", "a secret\n");
+    desk.ask().unwrap();
+    assert_eq!(desk.state().traffic.conflicts, [Path::new("b/y")]);
+    let choose = |winner| Exchange { winners: vec![("b/y".into(), winner)], ..exchange(Direction::Both) };
+    // Even then, nothing takes the place of a file that is in no commit.
+    let problem = Problem::of(&desk.exchange(choose(Winner::Theirs)).unwrap_err());
+    assert_eq!(problem.title, "Files that Git does not know are in the way");
+    assert_eq!(
+        (desk.get("config/b/y"), lab.on_server("config/b/y")),
+        ("a secret\n".into(), "theirs\n".into())
+    );
+    desk.exchange(choose(Winner::Mine)).unwrap();
+    assert_eq!(desk.get("config/b/y"), "a secret\n");
+    assert_eq!(git(&lab.server, &["ls-tree", "-r", "--name-only", "main"]), "config/a/x\nother.nix\n");
+}
+
+/// Git stops in the middle of new files, and `meanwhile` happens right before that.
+fn stopped(lab: &Lab, meanwhile: &str) -> (Problem, Changed) {
+    let (desk, laptop) = (&lab.desk, &lab.laptop);
+    let repo = &desk.repo.folder;
+    let filter = repo.parent().unwrap().join("stop");
+    script(&filter, &format!("cd '{}'\n{meanwhile}\nexit 1\n", repo.display()));
+    git(repo, &["config", "filter.stop.smudge", filter.to_str().unwrap()]);
+    git(repo, &["config", "filter.stop.clean", "cat"]);
+    git(repo, &["config", "filter.stop.required", "true"]);
+    fs::write(repo.join(".git/info/attributes"), "config/z filter=stop\n").unwrap();
+    laptop.put("config/a/x", "1\n2\n3\n4\n5\n6\n7\n8\n9\n");
+    fs::remove_file(laptop.shared().join("b/y")).unwrap();
+    laptop.put("config/b/y/deep/file", "a folder now\n");
+    laptop.put("config/new/deep/file", "new\n");
+    symlink("deep/file", laptop.shared().join("new/link")).unwrap();
+    laptop.put("config/z", "z\n");
+    laptop.sync(Direction::Send);
+    let (done, changed) = desk.watch(Order::Sync(exchange(Direction::Get)));
+    (Problem::of(&done.unwrap_err()), changed)
+}
+
+#[test]
+fn if_git_stops_half_way_everything_goes_back() {
+    let lab = Lab::new("half");
+    // The last file was not written to its end.
+    let (problem, changed) = stopped(&lab, "grep -q 9 config/a/x && printf '1\\n2' >config/a/x");
+    assert!(problem.excerpt.contains("config/z"), "{problem:?}");
+    let desk = &lab.desk;
+    assert_eq!((desk.get("config/a/x"), desk.get("config/b/y")), (START[0].1.into(), START[1].1.into()));
+    assert!(!desk.shared().join("new").exists() && !desk.shared().join("z").exists());
+    assert_eq!((desk.status().as_str(), changed), ("", Changed::Nothing));
+    // So the next one sends nothing of it, and gets everything.
+    git(&desk.repo.folder, &["config", "filter.stop.smudge", "cat"]);
+    assert_eq!(desk.sync(Direction::Both).text, "Got 6 changes");
+    assert_eq!((desk.get("config/b/y/deep/file"), desk.status()), ("a folder now\n".into(), String::new()));
+}
+
+#[test]
+fn what_somebody_writes_in_the_meantime_stays() {
+    let lab = Lab::new("meantime");
+    let meanwhile = "echo own >config/a/x; echo own >config/new/deep/file; echo own >config/new/deep/more";
+    let (problem, changed) = stopped(&lab, meanwhile);
+    let desk = &lab.desk;
+    for path in ["config/a/x", "config/new/deep/file", "config/new/deep/more"] {
+        assert_eq!(desk.get(path), "own\n", "{path}");
+    }
+    assert!(problem.excerpt.starts_with("config/a/x\nconfig/new/deep/file\n\n"), "{}", problem.excerpt);
+    assert!(problem.reason.ends_with("Some files are not as they were before."));
+    assert!(desk.get("config/b/y") == START[1].1 && !desk.shared().join("new/link").is_symlink());
+    assert_eq!(changed, Changed::Dots);
 }
 
 // Reasons why nothing goes
@@ -756,6 +1082,13 @@ fn nobody_says_that_nothing_was_changed_if_something_was() {
     let both = || Order::Sync(exchange(Direction::Both));
     lab.laptop.put("config/b/y", "new\n");
     lab.laptop.sync(Direction::Both);
+    // As long as another program works with the repository, Git does not even begin.
+    let lock = lab.desk.repo.folder.join(".git/index.lock");
+    fs::write(&lock, "").unwrap();
+    let (done, changed) = lab.desk.watch(Order::Sync(exchange(Direction::Get)));
+    let title = Problem::of(&done.unwrap_err()).title;
+    assert_eq!((&*title, changed), ("Something else is working with the repository", Changed::Nothing));
+    fs::remove_file(lock).unwrap();
     let hook = lab.server.join("hooks/pre-receive");
     fs::create_dir_all(hook.parent().unwrap()).unwrap();
     fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
@@ -857,6 +1190,45 @@ fn an_earlier_version_comes_back_as_a_new_change() {
     desk.sync(Direction::Both);
     assert_eq!(lab.sent().len(), 3);
     assert_eq!(desk.versions(Path::new("a/added")).unwrap().len(), 2);
+}
+
+#[test]
+fn what_git_does_not_name_is_kept_before_an_earlier_version_comes_back() {
+    let lab = Lab::new("kept");
+    let desk = &lab.desk;
+    for path in ["config/a/state", "config/a/themes/one", "config/a/themes/two", "config/a/conf"] {
+        desk.put(path, "then\n");
+    }
+    desk.sync(Direction::Both);
+    // Now there is something else in the place of each of them, and Git ignores it all.
+    desk.let_go("config/a/state");
+    desk.let_go("config/a/themes");
+    desk.let_go("config/a/conf");
+    desk.sync(Direction::Both);
+    desk.put("config/a/state", "months of work\n");
+    let outside = desk.config.join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("one"), "outside\n").unwrap();
+    fs::remove_dir_all(desk.shared().join("a/themes")).unwrap();
+    symlink(&outside, desk.shared().join("a/themes")).unwrap();
+    fs::remove_file(desk.shared().join("a/conf")).unwrap();
+    desk.put("config/a/conf/inside", "a folder now\n");
+
+    let then = desk.versions(Path::new("a")).unwrap()[1].id.clone();
+    let changes = desk.since(&then, Path::new("a")).unwrap();
+    assert_eq!(paths(&changes), ["a/conf", "a/state", "a/themes/one", "a/themes/two"]);
+    assert_eq!(changes.iter().map(|one| one.is_kept).collect::<Vec<_>>(), [false, true, false, false]);
+    let copies = desk.obey(Order::TakeBack { path: "a".into(), commit: then }).unwrap().copies.unwrap();
+    for change in &changes {
+        assert_eq!(desk.get(&format!("config/{}", change.path.display())), "then\n");
+    }
+    let copy = |path: &str| fs::read_to_string(copies.join(path)).unwrap();
+    assert_eq!(
+        (copy("a/state"), copy("a/conf/inside")),
+        ("months of work\n".into(), "a folder now\n".into())
+    );
+    assert_eq!(fs::read_link(copies.join("a/themes")).unwrap(), outside);
+    assert_eq!(fs::read_to_string(outside.join("one")).unwrap(), "outside\n");
 }
 
 #[test]
