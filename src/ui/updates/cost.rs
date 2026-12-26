@@ -242,12 +242,13 @@ fn builds_in_full(exact: &Exact) -> String {
 
 /// "+3.4 GB, +212 MB after a clean up". What is replaced stays as long as an older system needs it.
 fn disk(exact: &Exact) -> String {
-    if exact.unpacked == 0 {
+    let growth = words::growth(exact.unpacked as i64);
+    if growth.is_empty() {
         return "about the same".into();
     }
     // What is only needed to build something comes as well.
     let word = if exact.built_here.is_empty() { "" } else { "up to " };
-    let now = format!("{word}{}", words::growth(exact.unpacked as i64));
+    let now = format!("{word}{growth}");
     let later = words::growth(exact.unpacked as i64 - exact.replaced as i64);
     match (exact.replaced, later.is_empty()) {
         (0, _) => now,
