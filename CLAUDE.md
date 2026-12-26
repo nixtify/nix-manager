@@ -59,7 +59,9 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
   - Each page has its own file, and a folder if it has parts. The Overview is made of modules: `mosaic.rs` lays them
     out, `pulse.rs` has those with live numbers, and in `overview/` each of the others has a file, with what they have in
     common in `module.rs`. In `programs/`, `known.rs` and `facts.rs` find out what the page says: the first from the
-    index and at once, the second in the background and for the chosen program only.
+    index and at once, the second in the background and for the chosen program only. `rows.rs` draws the list, `top.rs`
+    says what the chosen program is, `acts.rs` what can be done with it and `selected.rs` everything else. `album.rs`
+    has the pictures that somebody can see, `pixels.rs` reads them, and `gallery.rs` shows the screenshots.
   - `activity/` is the page of a job. `stage.rs` has everything while it runs, and stays when the job is over.
     `verses.rs` are its steps, each with its details: `sources.rs` to look up, `load.rs` to download and build, and
     `counting.rs` for all others. `lanes.rs` has the packages in progress, `seats.rs` says who gets a row, `latest.rs` is
@@ -130,8 +132,8 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
 - A list of many things is a `List`. Its rows have a key, and their order never changes under the mouse. Its search is a
   `Seek`, flat in the first row of the pane, so that Ctrl+F, "/" and Esc work.
 - A new job needs its words in `Name::of` (`spot.rs`), short enough for the sidebar.
-- One `primary` button per page. The window stays usable at half and a third of a monitor, and at the 460 px of the side
-  panel.
+- One `primary` button per page, and one for the program that is chosen. The window stays usable at half and a third of
+  a monitor, and at the 460 px of the side panel.
 - Check a page in both styles, Console first.
 - Everything in the repository is short, plain English: interface, code, documents and commit messages. No personal data,
   and nothing about any private configuration.

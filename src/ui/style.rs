@@ -294,25 +294,46 @@ flowbox, flowboxchild {{ padding: 0; margin: 0; background: transparent; }}
 .filters button:checked {{ background: {container}; border-color: {outline}; }}
 .filters button.all:checked {{ color: {on_surface}; }}
 /* Programs. */
-.wanted {{ padding: 0 {space_s}; min-height: {row}; border-top: 1px solid transparent; }}
-.wanted.first {{ border-top-color: {container}; }}
-.wanted .gone {{ color: {variant}; text-decoration: line-through; }}
-.wanted button.cell {{ background: transparent; border: 1px solid {outline}; border-radius: {r_sm}; min-width: {cell}; min-height: {cell}; padding: 0; }}
-.wanted button.cell.on {{ background: {variant}; border-color: {variant}; opacity: 0.6; }}
-.wanted button.cell.new {{ border-color: {primary}; opacity: 1; }}
-.wanted button.cell.new.on {{ background: {primary}; }}
-.wanted button.cell.none {{ border-color: transparent; }}
-.wanted button.cell:hover {{ border-color: {hover}; }}
-.selected {{ padding: {space_s} 0; }}
+.wanted {{ padding: 0 {space_s}; min-height: {row}; }}
+.wanted.off label {{ color: {variant}; }}
+.wanted.off button label {{ color: inherit; }}
+.wanted .gone {{ text-decoration: line-through; }}
+.wanted .face {{ color: {outline}; }}
+.wanted.chosen .face {{ color: {variant}; }}
+.wanted.off .face {{ opacity: 0.6; }}
+.wanted button {{ min-height: {mark_row}; padding: 0 {space_s}; }}
+.wanted button.badge {{ font-size: {caption}; }}
+.wanted button.badge.new:hover {{ background: {hover}; color: {on_hover}; }}
+.wanted button.act {{ background: {container}; color: {on_surface}; opacity: 0; }}
+.wanted:hover button.act, .wanted.new.chosen button.act {{ opacity: 1; }}
+.wanted button.act:hover {{ background: {hover}; color: {on_hover}; }}
+.wanted.offers:hover .sign {{ opacity: 0; }}
+.top {{ padding: {space_s} 0 {space_m}; }}
+.top .face {{ color: {outline}; }}
+.top .about {{ margin: {space_s} 0 0; }}
+.acts {{ margin: {space_m} 0 0; }}
+.selected {{ padding: 0 0 {space_s}; }}
 .selected > .heading {{ margin-bottom: {space_xs}; }}
-.links {{ padding: {space_s} 0; }}
-.fact-line {{ min-height: {row}; }}
+.gallery {{ margin: 0 0 {space_m}; }}
+.shot, .card.framed.shot {{ padding: {space_m}; }}
+/* What somebody wrote stays as it is. */
+framed > .head > .section.words {{ text-transform: none; }}
+.turns button {{ background: transparent; border-color: transparent; padding: 0; min-width: {row}; }}
+.turns button:hover {{ background: {hover}; color: {on_hover}; }}
+/* Most pictures are there before anybody has read that. */
+@keyframes late {{ from {{ opacity: 0; }} }}
+.late {{ animation: late 150ms 400ms backwards; }}
+/* The frame of the picture is the only line around it. */
+.sheet.large {{ border: none; padding: {space_m}; }}
+.facts {{ padding: {space_xs} 0; }}
 /* The line is as high with a button as without. */
-.fact-line > button {{ margin: calc(-1 * {space_xs}) 0; }}
-.warning {{ border-left: {edge} solid {on_surface}; padding: 0 0 0 {space_m}; margin: {space_m} 0 0 0; }}
+.facts button {{ margin: calc(-1 * {space_s}) 0; }}
+.links {{ padding: {space_s} 0 {space_m}; }}
+.fold {{ min-height: {row}; }}
+.folded {{ padding: {space_xs} 0 {space_m}; }}
+.fact-line {{ min-height: {row}; }}
+.warning {{ border-left: {edge} solid {on_surface}; padding: 0 0 0 {space_m}; margin: 0 0 {space_m}; }}
 .warning.wrong {{ border-color: {error}; }}
-.prose {{ margin-top: {space_m}; }}
-.choices {{ border-top: 1px solid {outline}; padding: {space_m} 0; }}
 .step {{ margin-top: {space_l}; }}
 /* Lists of changes, sources and generations. */
 .diff label {{ min-height: 0; }}
@@ -474,7 +495,6 @@ scrolledwindow undershoot, scrolledwindow overshoot {{ background: none; }}
         thin = px(3.0),
         tab = px(3.0),
         edge = px(2.0),
-        cell = px(9.0),
         mark = px(7.0),
         space_xs = px(4.0),
         space_s = px(8.0),
@@ -486,6 +506,7 @@ scrolledwindow undershoot, scrolledwindow overshoot {{ background: none; }}
         control = px(34.0),
         control_l = px(42.0),
         row = px(ROW),
+        mark_row = px(20.0),
         program = px(30.0),
         low_row = px(21.0),
         r_sm = radius(3.0),

@@ -11,6 +11,7 @@ use crate::config::Style;
 pub fn icon_path(name: &str) -> &'static str {
     match name {
         "alert" => "M12 4l9 16h-18z M12 10v4 M12 17h0.1",
+        "before" => "M15 5l-7 7l7 7",
         "box" => "M4 8l8 -4l8 4v8l-8 4l-8 -4z M4 8l8 4l8 -4 M12 12v8",
         "branch" => {
             "M7 7v10 M7 14c0 -3 10 -1 10 -5 M5 5a2 2 0 1 0 4 0a2 2 0 1 0 -4 0 \
@@ -246,11 +247,15 @@ pub fn set_narrow(widget: &gtk::Widget, narrow: bool) {
 
 /// A card with its title: above it, or in the line of its frame, as the style wants it.
 pub fn titled(title: &str, aside: Option<&gtk::Widget>, card: &gtk::Box) -> gtk::Widget {
+    named(&label(title, &["section"]), aside, card)
+}
+
+/// The same with a title that can become another one.
+pub fn named(name: &gtk::Label, aside: Option<&gtk::Widget>, card: &gtk::Box) -> gtk::Widget {
     let head = line(12.0);
     head.add_css_class("head");
-    let name = label(title, &["section"]);
     name.set_valign(Align::Center);
-    head.append(&name);
+    head.append(name);
     if let Some(aside) = aside {
         let space = gtk::Box::builder().hexpand(true).build();
         head.append(&space);
@@ -277,6 +282,8 @@ mod wrap {
     #[derive(Default)]
     pub struct Wrap {
         pub(super) spacing: Cell<i32>,
+        /// Between one line and the next.
+        pub(super) line_spacing: Cell<i32>,
     }
 
     #[glib::object_subclass]
@@ -304,9 +311,11 @@ mod wrap {
                 let tall = self.arrange(if size < 0 { i32::MAX } else { size }, |_, _| {});
                 return (tall, tall, -1, -1);
             }
-            let widths: Vec<i32> = self.children().map(|child| child.measure(orientation, -1).1).collect();
+            // One that is too long for a line of its own loses its end.
+            let widths: Vec<_> = self.children().map(|child| child.measure(orientation, -1)).collect();
             let gaps = self.spacing.get() * (widths.len() as i32 - 1).max(0);
-            (widths.iter().copied().max().unwrap_or(0), widths.iter().sum::<i32>() + gaps, -1, -1)
+            let least = widths.iter().map(|width| width.0).max().unwrap_or(0);
+            (least, widths.iter().map(|width| width.1).sum::<i32>() + gaps, -1, -1)
         }
 
         fn size_allocate(&self, width: i32, _: i32, _: i32) {
@@ -325,10 +334,11 @@ mod wrap {
             let gap = self.spacing.get();
             let (mut x, mut y, mut tall) = (0, 0, 0);
             for child in self.children() {
-                let wide = child.measure(Orientation::Horizontal, -1).1;
+                let (least, wanted, ..) = child.measure(Orientation::Horizontal, -1);
+                let wide = wanted.min(width).max(least);
                 let own = child.measure(Orientation::Vertical, wide).1;
                 if x > 0 && x + wide > width {
-                    (x, y, tall) = (0, y + tall + gap, 0);
+                    (x, y, tall) = (0, y + tall + self.line_spacing.get(), 0);
                 }
                 put(&child, gtk::Allocation::new(x, y, wide, own));
                 x += wide + gap;
@@ -347,8 +357,15 @@ gtk::glib::wrapper! {
 
 impl Wrap {
     pub fn new(spacing: f32) -> Self {
+        Self::with_lines(spacing, spacing)
+    }
+
+    /// The same with other room between the lines.
+    pub fn with_lines(spacing: f32, line_spacing: f32) -> Self {
         let wrap: Self = gtk::glib::Object::new();
-        gtk::subclass::prelude::ObjectSubclassIsExt::imp(&wrap).spacing.set(px(spacing));
+        let own = gtk::subclass::prelude::ObjectSubclassIsExt::imp(&wrap);
+        own.spacing.set(px(spacing));
+        own.line_spacing.set(px(line_spacing));
         wrap
     }
 
