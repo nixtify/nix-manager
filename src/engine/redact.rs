@@ -156,7 +156,9 @@ const HOSTS: [&str; 10] = [
 ];
 
 /// What stands before the name of a person.
-const PEOPLE: [&str; 5] = [
+const PEOPLE: [&str; 7] = [
+    "Logged in as ",
+    "Logged in to github.com account ",
     "/per-user/",
     "Home Manager environment for ",
     "home-manager-generation-",
@@ -635,28 +637,57 @@ fn value(low: &str, from: usize) -> Option<Range<usize>> {
     let is_nix = low[..from].ends_with(" =") && low[from..].starts_with(' ');
     let text = low[from..].trim_start_matches(['\\', ' ']);
     let text = if is_nix { text.trim_start_matches(['(', ' ']) } else { text };
-    let line = text.trim_end().len();
-    let until = |start: &str| {
-        let rest = &text[start.len()..];
-        start.len()..start.len() + rest.find(start).or(rest.find('\n')).unwrap_or(rest.len())
-    };
-    let is_any = |range: &Range<usize>| text[range.clone()].contains(is_of_name);
+    let start = low.len() - text.len();
+    let line = start + text.trim_end().len();
+    // Without an end, it is everything.
+    let quoted = |quotes: usize| inside(low, start).unwrap_or(start + quotes..line);
+    let is_any = |range: &Range<usize>| low[range.clone()].contains(is_of_name);
     let range = match text.chars().next()? {
-        '\'' if text.starts_with("''") => Some(until("''")).filter(is_any)?,
-        '"' => until("\""),
-        '\'' => until("'"),
-        '[' => Some(0..text.find(']').map_or(line, |end| end + 1)).filter(is_any)?,
+        '\'' if text.starts_with("''") => Some(quoted(2)).filter(is_any)?,
+        '"' | '\'' => quoted(1),
+        '[' => Some(start..outside(text, ']').map_or(line, |end| start + end + 1)).filter(is_any)?,
         _ => {
-            let word = length(text, |letter| !is_edge(letter) && letter != '&');
+            let word = start + length(text, |letter| !is_edge(letter) && letter != '&');
             // In the language of Nix, a function can stand before the value: `= lib.mkForce "value";`
-            let end = text.find(';').filter(|_| is_nix);
-            let is_call = is_nix && text[word..line.max(word)].contains(['"', '\'']);
-            0..end.or(is_call.then_some(line)).unwrap_or(word)
+            let end = outside(text, ';').filter(|_| is_nix).map(|end| start + end);
+            let is_call = is_nix && low[word..line.max(word)].contains(['"', '\'']);
+            start..end.or(is_call.then_some(line)).unwrap_or(word)
         }
     };
-    let start = low.len() - text.len();
-    let is_secret = !range.is_empty() && !HARMLESS.contains(&&text[range.clone()]);
-    is_secret.then(|| start + range.start..start + range.end)
+    let is_secret = !range.is_empty() && !HARMLESS.contains(&&low[range.clone()]);
+    is_secret.then_some(range)
+}
+
+/// What stands between the quotes of which the first one is here.
+fn inside(text: &str, at: usize) -> Option<Range<usize>> {
+    if text[at..].starts_with("''") {
+        // In the language of Nix, some letters after such quotes say that this is not the end.
+        let from = at + 2;
+        let mut ends = text[from..].match_indices("''").map(|(end, _)| from + end);
+        return ends.find(|end| !text[end + 2..].starts_with(['\'', '$', '\\'])).map(|end| from..end);
+    }
+    // A quote that is part of the text has a "\" before it. If all of this stands between quotes itself, the first and
+    // the last one have that as well, and those in between have more.
+    let signs = |at: usize| at - text[..at].trim_end_matches('\\').len();
+    let own = signs(at);
+    let is_end = |end: &usize| signs(*end).checked_sub(own).is_none_or(|more| more % (2 * (own + 1)) == 0);
+    let quote = text[at..].chars().next()?;
+    let end = text[at + 1..].match_indices(quote).map(|(end, _)| at + 1 + end).find(is_end)?;
+    Some(at + 1..end - signs(end).min(own))
+}
+
+/// Where a letter stands that is not between quotes. It stands nowhere if some of them have no end.
+fn outside(text: &str, letter: char) -> Option<usize> {
+    let mut from = 0;
+    loop {
+        let at = from + text[from..].find(['"', '\'', letter])?;
+        if text[at..].starts_with(letter) {
+            return Some(at);
+        }
+        from = inside(text, at)?.end;
+        from += length(&text[from..], |letter| letter == '\\');
+        from += if text[at..].starts_with("''") { 2 } else { 1 };
+    }
 }
 
 /// What only words lead to: "token abc123def", "the password is …", "Bearer …" and `login name password …`.
@@ -698,14 +729,25 @@ fn server(low: &str) -> Option<String> {
     (is_server && is_name).then(|| host.to_string())
 }
 
+/// Whether everybody has this address. The name of another server can begin like one of those, and an address can have
+/// another one in it.
+fn is_public(address: &str) -> bool {
+    let after = PUBLIC.iter().find_map(|known| address.strip_prefix(known).map(|after| (known, after)));
+    after.is_some_and(|(known, after)| {
+        let is_whole = known.ends_with('/')
+            || after.trim_start_matches('.').is_empty()
+            || after.starts_with(['/', ':', '?', '#']);
+        is_whole && !after.contains("://")
+    })
+}
+
 /// Where the part of an address begins that not everybody may know.
 fn address(low: &str) -> Option<usize> {
-    if PUBLIC.iter().any(|known| low.contains(known)) {
-        return None;
-    }
-    let ends = SCHEMES.iter().filter_map(|scheme| Some(low.find(scheme)? + scheme.len()));
-    if let Some(start) = ends.min() {
-        return (start < low.len() && !low[..start].ends_with("file://")).then_some(start);
+    let starts = SCHEMES.iter().filter_map(|scheme| Some((low.find(scheme)?, scheme.len())));
+    if let Some((at, length)) = starts.min() {
+        let start = at + length;
+        return (start < low.len() && !low[..start].ends_with("file://") && !is_public(&low[at..]))
+            .then_some(start);
     }
     // `git@example.org:folder`, or somebody's mail. Services are named in the same way, as in `user@1000.service`.
     let (name, host) = low.split_once('@')?;
@@ -872,7 +914,7 @@ mod tests {
             ("password = \"two words\";", "password = \"[removed]\";"),
             ("users.demo.hashedPassword = \"x\"; a = 1", "users.demo.hashedPassword = \"[removed]\"; a = 1"),
             ("API_KEY=abc run", "API_KEY=[removed] run"),
-            (r#"{\"token\":\"abc\",\"id\":1}"#, r#"{\"token\":\"[removed]",\"id\":1}"#),
+            (r#"{\"token\":\"abc\",\"id\":1}"#, r#"{\"token\":\"[removed]\",\"id\":1}"#),
             (
                 "https://example.org/x?private_token=abc&id=1",
                 "https://example.org/x?private_token=[removed]&id=1",
@@ -973,6 +1015,39 @@ mod tests {
         let start = std::time::Instant::now();
         assert!(secrets(&"a=token(b);".repeat(20_000)).starts_with("a=token(b);"));
         assert!(start.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn quotes_inside_of_a_value_are_not_its_end() {
+        let lines = [
+            (r#"password = "alpha\"omega"; x = 1;"#, r#"password = "[removed]"; x = 1;"#),
+            (r#"password = "alpha\\"; x = "1";"#, r#"password = "[removed]"; x = "1";"#),
+            (r#"{"password":"alpha\"omega","x":"1"}"#, r#"{"password":"[removed]","x":"1"}"#),
+            (r#"{\"password\":\"alpha\",\"x\":\"1\"}"#, r#"{\"password\":\"[removed]\",\"x\":\"1\"}"#),
+            (r#"{\"password\":\"alpha\\\"omega\",\"x\":1}"#, r#"{\"password\":\"[removed]\",\"x\":1}"#),
+            (r#"password = "alpha\"omega"#, r#"password = "[removed]"#),
+            (r"password='alpha\'omega' x", r"password='[removed]' x"),
+            ("password = ''alpha'''omega''; x = 1;", "password = ''[removed]''; x = 1;"),
+            (r#"password = lib.mkForce "alpha;omega"; x = 1;"#, "password = [removed]; x = 1;"),
+            (r#"password = lib.mkForce ''alpha;omega''; x = 1;"#, "password = [removed]; x = 1;"),
+            (r#"tokens = [ "alpha]omega" "b" ]; x = [ 1 ];"#, "tokens = [removed]; x = [ 1 ];"),
+        ];
+        check(&lines, secrets);
+    }
+
+    #[test]
+    fn only_the_whole_name_of_a_server_is_public() {
+        let person = Person::default();
+        let lines = [
+            ("get https://cache.nixos.org/nar/x", "get https://cache.nixos.org/nar/x"),
+            ("from https://cache.nixos.org.", "from https://cache.nixos.org."),
+            ("get https://cache.nixos.org.example.test/team", "get https://[address]"),
+            ("get https://cache.nixos.org-example.test/team", "get https://[address]"),
+            ("get https://example.test/?from=https://nixos.org/", "get https://[address]"),
+            ("get https://nixos.org/?from=https://example.test/", "get https://[address]"),
+            ("Logged in as demo-77\n- done, demo-77", "Logged in as [user]\n- done, [user]"),
+        ];
+        check(&lines, |text| private(text, &person));
     }
 
     #[test]

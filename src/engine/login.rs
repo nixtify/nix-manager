@@ -312,7 +312,8 @@ impl GitHub {
         let Some(account) = account.or_else(|| self.account()) else {
             bail!("GitHub did not say who is signed in now");
         };
-        live.result(account.clone());
+        // The record does not need the name.
+        live.result("Signed in");
         Ok(account)
     }
 
