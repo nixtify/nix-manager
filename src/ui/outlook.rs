@@ -129,8 +129,11 @@ impl App {
         );
     }
 
-    /// There are newer lists of packages, so it is worth to guess again.
+    /// There are newer lists of packages, so it is worth to guess again. What somebody has asked Nix is worth more.
     pub(super) fn forget_guess(&self) {
+        if !matches!(*self.busy.ahead.borrow(), Ahead::Quiet) {
+            return;
+        }
         let mut preview = self.preview.borrow_mut();
         if let Some(guess) = preview.as_mut().filter(|preview| preview.exact.is_none()) {
             guess.updates.clear();

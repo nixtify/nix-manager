@@ -264,7 +264,11 @@ pub fn updates<'a>(installed: &Packages, found: impl Fn(&str) -> Vec<(bool, &'a 
 /// Which of several versions most likely replaces the old one. Some packages exist several times, such as Python.
 fn successor<'a>(old: &str, found: &[(bool, &'a str)]) -> Option<&'a str> {
     let line = |version: &str| version.split('.').take(2).map(str::to_string).collect::<Vec<_>>();
-    let newer = || found.iter().filter(|(_, version)| compare(version, old) == Ordering::Greater);
+    // Nobody gets what is still being tested, such as the next kernel, who does not have something like that already.
+    let is_test = |version: &str| ["rc", "alpha", "beta", "pre"].iter().any(|word| version.contains(word));
+    let may_come = |&&(is_usual, version): &&(bool, &str)| is_usual || is_test(old) || !is_test(version);
+    let is_newer = |(_, version): &&(bool, &str)| compare(version, old) == Ordering::Greater;
+    let newer = || found.iter().filter(is_newer).filter(may_come);
     newer()
         .filter(|(_, version)| line(version) == line(old))
         .max_by(|(_, left), (_, right)| compare(left, right))
@@ -511,6 +515,15 @@ mod tests {
         let changes = index().estimate(&installed);
         let list: Vec<_> = changes.list.iter().map(|c| (c.name.as_str(), c.after.as_str())).collect();
         assert_eq!(list, [("firefox", "162.0.1"), ("linux", "7.3.9"), ("python3", "3.13.12")]);
+    }
+
+    #[test]
+    fn what_is_still_tested_is_no_guess() {
+        let kernels = [(false, "7.3.4"), (false, "7.4-rc2"), (true, "6.18.9")];
+        assert_eq!(successor("7.2.2", &kernels), Some("7.3.4"));
+        assert_eq!(successor("7.4-rc1", &kernels), Some("7.4-rc2"));
+        // The usual one is what everybody gets.
+        assert_eq!(successor("1.0", &[(true, "2.0-beta3")]), Some("2.0-beta3"));
     }
 
     #[test]

@@ -49,6 +49,16 @@ impl Cancel {
     }
 }
 
+/// Gives memory back to the system that was only needed for a moment. The library of C keeps it for the next time, and
+/// after the whole store was read that is most of what the program has.
+pub fn give_back() {
+    #[cfg(target_env = "gnu")]
+    // SAFETY: it only looks at memory that nobody uses, and may run in any thread.
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
 /// Takes the middle out of a long line. What matters stands at the beginning or at the end.
 pub fn shorten(line: &str, most: usize) -> Cow<'_, str> {
     if line.len() <= most {

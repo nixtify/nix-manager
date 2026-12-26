@@ -86,16 +86,16 @@ pub fn is_archive(version: &str) -> bool {
 }
 
 struct Node {
-    path: String,
+    path: Box<str>,
     size: u64,
-    needs: Vec<u32>,
+    needs: Box<[u32]>,
 }
 
 /// A part of the store, or all of it.
 #[derive(Default)]
 pub struct Graph {
+    /// In the order of their paths.
     nodes: Vec<Node>,
-    places: HashMap<String, u32>,
 }
 
 /// Which nodes of a graph are meant.
@@ -145,16 +145,17 @@ impl Set {
     }
 }
 
+/// What Nix says about a path. All names are pieces of the text that says it, because a large store has millions of them.
 #[derive(Deserialize)]
-struct Info {
+struct Info<'a> {
     #[serde(default, rename = "narSize")]
     size: u64,
-    #[serde(default)]
-    references: Vec<String>,
+    #[serde(default, borrow, rename = "references")]
+    needs: Vec<&'a str>,
 }
 
-/// `None` for what is in the folder but not finished.
-type Infos = BTreeMap<String, Option<Info>>;
+/// By the name in the folder. `None` for what is there but not finished.
+type Infos<'a> = BTreeMap<&'a str, Option<Info<'a>>>;
 
 impl Graph {
     /// Asks Nix once about all of these paths and everything below them. That takes milliseconds, while one question
@@ -162,47 +163,47 @@ impl Graph {
     pub fn of(roots: &[&str]) -> Result<Self> {
         let mut arguments = vec!["--recursive"];
         arguments.extend(roots);
-        Ok(Self::build(Self::ask(&arguments)?))
+        Ok(Self::build(&Self::parse(&Self::ask(&arguments, "")?)?))
     }
 
     /// The whole store. What a path needs never changes, so only paths that are new since the last time are asked for.
     /// That is the difference between many seconds and a moment.
     pub fn everything() -> Result<Self> {
         let file = place::cache("store.tsv");
-        let known = fs::read_to_string(&file).map(|text| Self::recall(&text)).unwrap_or_default();
+        let text = fs::read_to_string(&file).unwrap_or_default();
+        let known = Self::recall(&text);
         let names = fs::read_dir(STORE).context("Cannot look into the store")?.flatten();
         // Everything in there starts with 32 letters that are the same for the same content.
-        let here: Vec<String> = names
+        let here: HashSet<String> = names
             .filter_map(|entry| entry.file_name().into_string().ok())
             .filter(|name| name.as_bytes().get(32) == Some(&b'-'))
-            .map(|name| format!("{STORE}{name}"))
             .collect();
-        let new: Vec<&str> =
-            here.iter().map(String::as_str).filter(|path| !known.contains_key(*path)).collect();
-        let count = new.len();
-        let mut infos = if count * 3 > here.len() { Self::ask(&["--all"])? } else { known };
-        if count > 0 && count * 3 <= here.len() {
-            infos.extend(Self::ask_for(&new)?);
-        }
-        let is_here: HashSet<&str> = here.iter().map(String::as_str).collect();
-        infos.retain(|path, _| is_here.contains(path.as_str()));
-        if count > 0 {
+        let is_new = |name: &&String| !known.contains_key(name.as_str());
+        let new: Vec<String> = here.iter().filter(is_new).map(|name| format!("{STORE}{name}\n")).collect();
+        let (answer, mut infos) = match new.len() {
+            0 => ("{}".into(), known),
+            count if count * 3 > here.len() => (Self::ask(&["--all"], "")?, Infos::new()),
+            _ => (Self::ask(&["--stdin"], &new.concat())?, known),
+        };
+        infos.extend(Self::parse(&answer)?);
+        infos.retain(|name, _| here.contains(*name));
+        if !new.is_empty() {
             // Without this file the next time only takes longer.
             let _ = util::write_atomic(&file, Self::write_down(&infos).as_bytes(), 0o600);
         }
-        Ok(Self::build(infos))
+        Ok(Self::build(&infos))
     }
 
     fn write_down(infos: &Infos) -> String {
         let mut text = String::new();
-        for (path, info) in infos {
-            text.push_str(path.trim_start_matches(STORE));
+        for (name, info) in infos {
+            text.push_str(name);
             match info {
                 Some(info) => {
                     text.push_str(&format!("\t{}", info.size));
-                    for other in &info.references {
+                    for other in &info.needs {
                         text.push('\t');
-                        text.push_str(other.trim_start_matches(STORE));
+                        text.push_str(other);
                     }
                 }
                 None => text.push_str("\t-"),
@@ -212,32 +213,21 @@ impl Graph {
         text
     }
 
-    fn recall(text: &str) -> Infos {
-        let read = |line: &str| {
-            let mut parts = line.split('\t');
-            let path = format!("{STORE}{}", parts.next()?);
+    fn recall(text: &str) -> Infos<'_> {
+        let read = |line| {
+            let mut parts = str::split(line, '\t');
+            let name = parts.next()?;
             // What was not finished back then can be there by now, so it is asked for again.
             let size = parts.next()?.parse().ok()?;
-            Some((
-                path,
-                Some(Info { size, references: parts.map(|other| format!("{STORE}{other}")).collect() }),
-            ))
+            Some((name, Some(Info { size, needs: parts.collect() })))
         };
         text.lines().filter_map(read).collect()
     }
 
-    fn ask(arguments: &[&str]) -> Result<Infos> {
-        Self::questions(arguments, "")
-    }
-
-    fn ask_for(paths: &[&str]) -> Result<Infos> {
-        Self::questions(&["--stdin"], &(paths.join("\n") + "\n"))
-    }
-
-    fn questions(arguments: &[&str], input: &str) -> Result<Infos> {
+    fn ask(arguments: &[&str], input: &str) -> Result<String> {
         let start = ["path-info", "--offline", "--json"];
         let modern = [&start[..], &["--json-format", "1"], arguments].concat();
-        let text = run::read_with(run::nix(&modern), input).or_else(|error| {
+        run::read_with(run::nix(&modern), input).or_else(|error| {
             // Versions before 2.33 have only one format and do not know the option.
             let words = error.to_string();
             if words.contains("json-format") {
@@ -245,43 +235,51 @@ impl Graph {
             } else {
                 Err(error)
             }
-        })?;
-        Self::parse(&text)
+        })
     }
 
-    fn parse(text: &str) -> Result<Infos> {
+    fn parse(text: &str) -> Result<Infos<'_>> {
+        fn name(path: &str) -> &str {
+            path.strip_prefix(STORE).unwrap_or(path)
+        }
         // Paths that are not valid come as `null`.
-        serde_json::from_str(text).context("Nix described the store in a way that is not known yet")
+        let mut infos: Infos =
+            serde_json::from_str(text).context("Nix described the store in a way that is not known yet")?;
+        let needs = infos.values_mut().flatten().flat_map(|info| &mut info.needs);
+        needs.for_each(|other| *other = name(other));
+        Ok(infos.into_iter().map(|(path, info)| (name(path), info)).collect())
     }
 
-    fn build(infos: Infos) -> Self {
-        let mut graph = Self::default();
-        for (path, info) in &infos {
-            if let Some(info) = info {
-                graph.places.insert(path.clone(), graph.nodes.len() as u32);
-                graph.nodes.push(Node { path: path.clone(), size: info.size, needs: Vec::new() });
+    fn build(infos: &Infos) -> Self {
+        let whole = || infos.iter().filter_map(|(name, info)| Some((*name, info.as_ref()?))).zip(0..);
+        let places: HashMap<&str, u32> = whole().map(|((name, _), place)| (name, place)).collect();
+        let node = |((name, info), place): ((&str, &Info), u32)| {
+            let needs = info.needs.iter().filter_map(|other| places.get(other).copied());
+            Node {
+                path: [STORE, name].concat().into(),
+                size: info.size,
+                needs: needs.filter(|&other| other != place).collect(),
             }
-        }
-        for (path, info) in &infos {
-            let (Some(&place), Some(info)) = (graph.places.get(path), info) else { continue };
-            let needs = info.references.iter().filter_map(|other| graph.places.get(other).copied());
-            graph.nodes[place as usize].needs = needs.filter(|&other| other != place).collect();
-        }
-        graph
+        };
+        Self { nodes: whole().map(node).collect() }
+    }
+
+    fn place(&self, path: &str) -> Option<u32> {
+        self.nodes.binary_search_by(|node| (*node.path).cmp(path)).ok().map(|place| place as u32)
     }
 
     pub fn has(&self, path: &str) -> bool {
-        self.places.contains_key(path)
+        self.place(path).is_some()
     }
 
     /// What the path itself takes, without what it needs.
     pub fn size_of(&self, path: &str) -> u64 {
-        self.places.get(path).map_or(0, |&place| self.nodes[place as usize].size)
+        self.place(path).map_or(0, |place| self.nodes[place as usize].size)
     }
 
     /// Whether a path is in a set.
     pub fn is_in(&self, set: &Set, path: &str) -> bool {
-        self.places.get(path).is_some_and(|&place| set.has(place))
+        self.place(path).is_some_and(|place| set.has(place))
     }
 
     pub fn len(&self) -> usize {
@@ -310,8 +308,7 @@ impl Graph {
         is_cut: impl Fn(u32, u32) -> bool,
     ) -> Set {
         let mut found = self.nothing();
-        let mut open: Vec<u32> =
-            roots.into_iter().filter_map(|root| self.places.get(root).copied()).collect();
+        let mut open: Vec<u32> = roots.into_iter().filter_map(|root| self.place(root)).collect();
         while let Some(node) = open.pop() {
             if found.add(node) {
                 let needs = self.nodes[node as usize].needs.iter();
@@ -343,7 +340,7 @@ impl Graph {
 
     /// See `reason`.
     fn reason(&self, system: &str, package: &str) -> Option<Reason> {
-        let (order, from) = self.ways(*self.places.get(system)?);
+        let (order, from) = self.ways(self.place(system)?);
         let is_meant = |node: u32| self.name(node) == package;
         let is_chosen = |above: u32, node: u32| is_choice(self.name(above)) && is_meant(node);
         // Somebody's choice says more than a part of the system that happens to be as near.
@@ -360,7 +357,7 @@ impl Graph {
         way.pop();
         way.reverse();
         way.extend(choice.map(|_| package.to_string()));
-        let size = self.size(&self.below(parts.iter().map(|&node| self.nodes[node as usize].path.as_str())));
+        let size = self.size(&self.below(parts.iter().map(|&node| &*self.nodes[node as usize].path)));
         let all = || self.size(&self.below([system]));
         let freed = choice.map(|_| all() - self.size(&self.below_without([system], is_chosen)));
         Some(Reason { way, size, freed })
@@ -383,7 +380,7 @@ impl Graph {
             let is_choice = is_choice(&name);
             let package = packages.0.entry(name).or_default();
             package.size += node.size;
-            package.paths.insert(node.path.clone());
+            package.paths.insert(node.path.to_string());
             if !version.is_empty() {
                 package.versions.insert(version.to_string());
             }
@@ -425,8 +422,7 @@ impl<'a> Above<'a> {
     /// The names of all that somebody has chosen and that needs one of these paths, the nearest first.
     pub fn choices(&self, paths: &[String]) -> Vec<String> {
         let mut seen = self.graph.nothing();
-        let mut order: Vec<u32> =
-            paths.iter().filter_map(|path| self.graph.places.get(path).copied()).collect();
+        let mut order: Vec<u32> = paths.iter().filter_map(|path| self.graph.place(path)).collect();
         order.retain(|&node| seen.add(node));
         let (mut at, mut names) = (0, Vec::new());
         while let Some(&node) = order.get(at) {
@@ -592,11 +588,13 @@ pub fn target(link: impl AsRef<Path>) -> Option<String> {
 /// A small store for tests: each path with its size and what it needs.
 #[cfg(test)]
 pub fn sample(paths: &[(&str, u64, &[&str])]) -> Graph {
-    let info = |(name, size, needs): &(&str, u64, &[&str])| {
-        let references = needs.iter().map(|name| sample_path(name)).collect();
-        (sample_path(name), Some(Info { size: *size, references }))
+    let name = |name: &str| sample_path(name).replace(STORE, "");
+    let line = |(own, size, needs): &(&str, u64, &[&str])| {
+        let first = [name(own), size.to_string()].into_iter();
+        first.chain(needs.iter().map(|other| name(other))).collect::<Vec<_>>().join("\t")
     };
-    Graph::build(paths.iter().map(info).collect())
+    let lines: Vec<String> = paths.iter().map(line).collect();
+    Graph::build(&Graph::recall(&lines.join("\n")))
 }
 
 #[cfg(test)]
@@ -644,20 +642,17 @@ mod tests {
         let (glibc, old, new) = (path("a", "glibc-2.42"), path("b", "fd-1.0"), path("c", "fd-2.0"));
         let (sw1, sw2) = (path("d", "system-path"), path("e", "system-path"));
         let extra = path("f", "helix-25.07");
-        let infos = Graph::parse(
-            &serde_json::json!({
-                &glibc: info(100, &[]),
-                &old: info(10, &[glibc.clone(), old.clone()]),
-                &new: info(15, std::slice::from_ref(&glibc)),
-                &extra: info(40, std::slice::from_ref(&glibc)),
-                &sw1: info(1, std::slice::from_ref(&old)),
-                &sw2: info(1, &[new.clone(), extra.clone()]),
-                path("g", "gone-1.0"): null,
-            })
-            .to_string(),
-        );
+        let said = serde_json::json!({
+            &glibc: info(100, &[]),
+            &old: info(10, &[glibc.clone(), old.clone()]),
+            &new: info(15, std::slice::from_ref(&glibc)),
+            &extra: info(40, std::slice::from_ref(&glibc)),
+            &sw1: info(1, std::slice::from_ref(&old)),
+            &sw2: info(1, &[new.clone(), extra.clone()]),
+            path("g", "gone-1.0"): null,
+        });
         // By way of the file, which must not lose anything.
-        Graph::build(Graph::recall(&Graph::write_down(&infos.unwrap())))
+        Graph::build(&Graph::recall(&Graph::write_down(&Graph::parse(&said.to_string()).unwrap())))
     }
 
     #[test]
@@ -711,7 +706,6 @@ mod tests {
 
     #[test]
     fn why_something_is_there() {
-        let path = |name: &str| format!("{STORE}{}-{name}", "a".repeat(32));
         let needs = [
             ("nixos-system-x-1", 1, vec!["etc", "system-path"]),
             ("etc", 2, vec!["unit-x.service"]),
@@ -725,15 +719,11 @@ mod tests {
             ("own-1.0", 512, vec![]),
             ("glibc-1.0", 1024, vec![]),
         ];
-        let infos = |without: &str| {
-            let info = |(name, size, needs): &(&str, u64, Vec<&str>)| {
-                let references = needs.iter().filter(|_| *name != without).map(|name| path(name)).collect();
-                (path(name), Some(Info { size: *size, references }))
-            };
-            needs.iter().map(info).collect::<Infos>()
-        };
         let ask = |without: &str, package: &str| {
-            Graph::build(infos(without)).reason(&path("nixos-system-x-1"), package)
+            let needs = needs.each_ref().map(|(name, size, needs)| {
+                (*name, *size, if *name == without { &[][..] } else { needs.as_slice() })
+            });
+            sample(&needs).reason(&sample_path("nixos-system-x-1"), package)
         };
         let reason = |way: &[&str], size, freed| {
             Some(Reason { way: way.iter().map(|name| name.to_string()).collect(), size, freed })

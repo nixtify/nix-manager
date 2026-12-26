@@ -11,8 +11,12 @@ use super::super::{
     page::{Page, What},
     widgets::background,
 };
-use crate::engine::{
-    self, check::Check, draft::Draft, explain::Problem, index::Index, lock::Origin, place, pull, usage::Store,
+use crate::{
+    engine::{
+        self, check::Check, draft::Draft, explain::Problem, index::Index, lock::Origin, place, pull,
+        usage::Store,
+    },
+    util,
 };
 
 /// The pages that say how much room something takes.
@@ -203,6 +207,7 @@ impl App {
                 let mut usage = store.usage();
                 usage.follow(before);
                 let _ = place::remember(&place::cache("usage.json"), &usage);
+                util::give_back();
                 Ok((Arc::new(store), usage))
             },
             move |result| {

@@ -25,6 +25,7 @@ use super::{
     run, storage,
     store::{self, Above, Graph, Package, Packages, Set, package_of},
 };
+use crate::util;
 
 /// So many packages of a part are listed. The others are one number.
 const LISTED: usize = 200;
@@ -274,6 +275,8 @@ impl Store {
     /// Reads everything. With a big store that takes a few seconds.
     pub fn read(list: &[Generation]) -> Result<Self> {
         let graph = Graph::everything()?;
+        // Now, because what comes next would settle all over the room that has become free.
+        util::give_back();
         let mut roots = roots()?;
         // Nix has found itself as well while it was looking, and is gone by now.
         roots.retain(|(root, _)| {
