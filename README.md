@@ -15,7 +15,7 @@
 - **Dots**: the folders of `~/.config` that several computers share, for configurations that work with `dots`. See what
   has changed here and there, bring both sides together, and get an earlier version back.
 - **Performance**: processor, graphics card, memory, disks and network, and all programs with what they need. It shows
-  which programs still run an old version after an update, and can end them.
+  which programs still run an old version after an update, and can halt or end them.
 - **System**: the switches of configurations that work with `nxctl`.
 
 An update is built first. Then you see every change and decide whether to switch now, after a restart or not at all.

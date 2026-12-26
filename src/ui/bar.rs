@@ -109,6 +109,10 @@ impl Action {
         Self { is_ready, ..self }
     }
 
+    pub fn is_ready(&self) -> bool {
+        self.is_ready
+    }
+
     /// Whether it is at work right now. Its symbol turns, and nobody can press it again.
     pub fn busy(self, is_busy: bool) -> Self {
         Self { is_busy, is_ready: self.is_ready && !is_busy, ..self }

@@ -36,6 +36,8 @@ mod imp {
         pub(super) draw: OnceCell<Draw>,
         /// The least height in pixels.
         pub(super) least: Cell<i32>,
+        /// The width that it takes where there is room for it.
+        pub(super) wanted: Cell<i32>,
         pub(super) resized: OnceCell<Rc<dyn Fn(i32)>>,
         width: Cell<i32>,
     }
@@ -55,8 +57,11 @@ mod imp {
 
     impl WidgetImpl for Canvas {
         fn measure(&self, orientation: gtk::Orientation, _: i32) -> (i32, i32, i32, i32) {
-            let least = if orientation == gtk::Orientation::Vertical { self.least.get() } else { 0 };
-            (least, least, -1, -1)
+            if orientation == gtk::Orientation::Vertical {
+                (self.least.get(), self.least.get(), -1, -1)
+            } else {
+                (0, self.wanted.get(), -1, -1)
+            }
         }
 
         fn size_allocate(&self, width: i32, _: i32, _: i32) {
@@ -93,6 +98,21 @@ glib::wrapper! {
         @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
 }
 
+impl Default for Canvas {
+    fn default() -> Self {
+        glib::Object::new()
+    }
+}
+
+impl Canvas {
+    /// Asks for this width. It gets less while a pane becomes smaller, until everything in it fits again.
+    pub fn want(&self, width: i32) {
+        if self.imp().wanted.replace(width) != width {
+            self.queue_resize();
+        }
+    }
+}
+
 /// The widget of a drawing.
 pub struct Picture<D> {
     pub area: Canvas,
@@ -114,7 +134,7 @@ impl<D: Drawing> Picture<D> {
     /// The least height is at 100%. It takes more where there is more. `said` gets what the drawing says about the
     /// place under the mouse, and nothing when the mouse is gone.
     pub fn new(drawing: D, least: f32, said: impl Fn(Option<String>) + 'static) -> Rc<Self> {
-        let area: Canvas = glib::Object::new();
+        let area = Canvas::default();
         area.set_hexpand(true);
         area.imp().least.set(px(least));
         // The numbers beside it say the same in words.

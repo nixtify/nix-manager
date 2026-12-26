@@ -11,7 +11,7 @@ use super::{
     blocks::Meter,
     device::Grow,
     order::{Line, Sort, need},
-    picture::Picture,
+    picture::{Canvas, Picture},
     words::NONE,
 };
 use crate::ui::{
@@ -229,8 +229,14 @@ impl Row for Program {
         self.turn.set_opacity(if line.count > 1 { 1.0 } else { 0.0 });
         self.turn.set_can_target(line.count > 1);
         set_class(&self.turn, "down", line.is_open);
-        self.sign.set_visible(is_closing || line.is_old && !is_process);
-        set_text(&self.sign, if is_closing { "closing" } else { "old" });
+        let sign = match () {
+            () if is_closing => "closing",
+            () if line.is_halted => "suspended",
+            () if line.is_old && !is_process => "old",
+            () => "",
+        };
+        self.sign.set_visible(!sign.is_empty());
+        set_text(&self.sign, sign);
         let count = match line.number {
             Some(number) => number.to_string(),
             None if line.count > 1 => format!("×{}", line.count),
@@ -249,7 +255,7 @@ impl Row for Program {
             let (text, part) = need.unwrap_or_else(|| (NONE.into(), 0.0));
             set_text(&field.text, &text);
             field.meter.area.set_visible(shape.block > 0);
-            field.meter.area.set_width_request(shape.blocks());
+            field.meter.area.want(shape.blocks());
             if field.meter.set(part, if is_main { 0.95 } else { 0.55 }) {
                 field.meter.refresh();
             }
@@ -269,7 +275,7 @@ struct Title {
     button: gtk::Button,
     text: gtk::Label,
     /// As wide as the blocks below it.
-    space: gtk::Box,
+    space: Canvas,
 }
 
 impl Head {
@@ -294,7 +300,7 @@ impl Head {
             text.set_ellipsize(pango::EllipsizeMode::None);
             let button = button(&text, &format!("Sort by {}. {}", column.title, column.hint), column.sort);
             button.set_width_request(px(column.wide));
-            let space = line(0.0);
+            let space = Canvas::default();
             place.append(&button);
             place.append(&space);
             widget.append(&place);
@@ -309,7 +315,7 @@ impl Head {
         for (title, column) in self.columns.iter().zip(&COLUMNS) {
             title.place.set_visible(shape.has(column));
             title.space.set_visible(shape.block > 0);
-            title.space.set_width_request(shape.blocks());
+            title.space.want(shape.blocks());
             let is_sorted = column.sort == sort;
             set_class(&title.button, "sorted", is_sorted);
             let mark = if is_sorted { "▾ " } else { "" };

@@ -28,6 +28,8 @@ pub struct Feed {
     /// Made where it is used, because it takes a while to find all sensors. It stays when nobody looks.
     monitor: Arc<Mutex<Option<Monitor>>>,
     is_wanted: Arc<AtomicBool>,
+    /// Whether the next look has to leave out nothing.
+    is_thorough: Arc<AtomicBool>,
     is_running: Cell<bool>,
     /// What the page will show when it goes on, while its numbers stand still.
     ahead: RefCell<Option<Record>>,
@@ -52,9 +54,15 @@ impl Feed {
         self.tell.take();
     }
 
+    /// Something was done to a process, so the next look has to see it.
+    pub fn look_again(&self) {
+        self.is_thorough.store(true, Ordering::Relaxed);
+    }
+
     fn run(self: &Rc<Self>) {
         let (sender, receiver) = async_channel::bounded(1);
         let (monitor, is_wanted) = (Arc::clone(&self.monitor), Arc::clone(&self.is_wanted));
+        let is_thorough = Arc::clone(&self.is_thorough);
         std::thread::spawn(move || {
             let mut monitor = monitor.lock().unwrap_or_else(PoisonError::into_inner);
             let monitor = monitor.get_or_insert_with(Monitor::default);
@@ -62,6 +70,9 @@ impl Feed {
             while is_wanted.load(Ordering::Relaxed)
                 && let Some(time) = times.next()
             {
+                if is_thorough.swap(false, Ordering::Relaxed) {
+                    monitor.look_again();
+                }
                 if sender.send_blocking(monitor.look(time)).is_err() {
                     break;
                 }

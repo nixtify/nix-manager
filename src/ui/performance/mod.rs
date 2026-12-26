@@ -5,10 +5,13 @@ mod bar;
 mod blocks;
 mod columns;
 mod cores;
+mod depends;
 mod device;
 mod ending;
 mod feed;
 mod graphics;
+mod halting;
+mod hold;
 mod memory;
 mod order;
 mod picture;
@@ -35,10 +38,12 @@ use super::{
     page::{Living, Page, What},
 };
 use crate::engine::performance::Moment;
+use depends::obstacle;
 use device::Device;
-use ending::{Endings, obstacle};
+use ending::{Endings, How, Stage};
 pub use feed::Feed;
 use graphics::{Card, Video};
+use hold::Hold;
 use memory::Memory;
 use order::{Ranking, Sort, Wish, leader};
 pub use plans::{DISKS, GRAPHICS, MEMORY, PROCESSOR, VIDEO};
@@ -87,6 +92,7 @@ pub struct Performance {
     app: Rc<App>,
     me: Weak<Self>,
     head: Head,
+    hold: Hold,
     panes: Arrangement,
     processor: Processor,
     card: Card,
@@ -119,10 +125,17 @@ impl Performance {
                     page.act(act);
                 }
             };
+            let holding = me.clone();
+            let hold = Hold::new(move || {
+                if let Some(page) = holding.upgrade() {
+                    page.turn_hold();
+                }
+            });
             Self {
                 app: Rc::clone(app),
                 me: me.clone(),
-                head: Head::new(),
+                head: Head::new().with(&hold.widget),
+                hold,
                 panes: Arrangement::new(app, Page::Performance, plans::plans(None, true)),
                 processor: Processor::new(turn(PROCESSOR)),
                 card: Card::new(turn(GRAPHICS)),
@@ -223,14 +236,14 @@ impl Performance {
         }
     }
 
-    fn ask_to_end(&self) {
+    fn ask_to_end(&self, how: How) {
         let choice = self.choice();
         let asked = self.with_subject(&choice, |subject| {
             let key = choice.chosen.clone().unwrap_or_default();
             obstacle(&subject).is_none().then(|| {
                 let record = self.feed().record.borrow();
                 if let Some(moment) = &record.moment {
-                    self.endings().ask(moment, key, subject);
+                    self.endings().ask(moment, key, subject, how);
                 }
             })
         });
@@ -272,6 +285,7 @@ impl Performance {
         let (choice, record) = (self.choice(), self.feed().record.borrow());
         let has_graphics = record.moment.as_ref().is_none_or(|moment| !moment.about.cards.is_empty());
         self.arrange(&choice, has_graphics);
+        self.hold.show(self.feed().is_held());
         self.head.show("Performance", &record.moment.as_ref().map(computer).unwrap_or_default());
         let main = leader(&record, self.main.borrow().as_deref());
         self.main.replace(main.clone());
@@ -368,8 +382,10 @@ impl Living for Performance {
         }
         let number = key.to_unicode().and_then(|key| key.to_digit(10)).map(|number| number as usize);
         match key {
-            gdk::Key::t | gdk::Key::Delete => self.ask_to_end(),
-            gdk::Key::k => self.endings().force(),
+            gdk::Key::t | gdk::Key::Delete => self.ask_to_end(How::Gently),
+            gdk::Key::k if self.endings().stage() == Some(Stage::Stuck) => self.endings().force(),
+            gdk::Key::k => self.ask_to_end(How::AtOnce),
+            gdk::Key::s => self.turn_halt(),
             _ => {
                 let Some(letter) = number.and_then(|number| plans::LARGE.get(number.checked_sub(1)?)) else {
                     return false;

@@ -2,16 +2,14 @@
 
 use super::{
     Performance,
-    ending::{Stage, obstacle},
+    depends::obstacle,
+    ending::{How, Stage},
     order::{is_current, is_old},
     program::Subject,
 };
-use crate::{
-    engine::check::now,
-    ui::{
-        bar::{Action, Bar},
-        words::{count, moment},
-    },
+use crate::ui::{
+    bar::{Action, Bar},
+    words::{count, moment},
 };
 
 impl Performance {
@@ -21,13 +19,12 @@ impl Performance {
         if let Some(shown) = self.endings().shown() {
             return self.question(shown.title, shown.detail, shown.stage);
         }
-        let hold = self.hold();
         if let Some(bar) = self.with_subject(&choice, |subject| self.chosen(&subject)) {
             return bar;
         }
         if self.feed().is_held() {
             let detail = format!("Your programs go on. Stopped: {}", moment(choice.held));
-            return Bar::new("The numbers stand still", detail).action(hold.best());
+            return Bar::new("The numbers stand still", detail);
         }
         let record = self.feed().record.borrow();
         let Some(now) = &record.moment else { return Bar::default() };
@@ -50,7 +47,7 @@ impl Performance {
             all => Bar::new(format!("{all} old versions running"), detail),
         };
         if old.is_empty() && !is_only_old {
-            return bar.action(hold);
+            return bar;
         }
         let me = self.me.clone();
         let words = if is_only_old { ["Show all"; 2] } else { ["Show old ones", "Show old"] };
@@ -60,11 +57,11 @@ impl Performance {
                 page.processes.start();
             }
         });
-        bar.action(hold).action(show.short(words[1]))
+        bar.action(show.short(words[1]))
     }
 
     /// Runs something of this page, if it is still there.
-    fn run(&self, act: impl Fn(&Self) + 'static) -> impl Fn() + 'static {
+    pub(super) fn run(&self, act: impl Fn(&Self) + 'static) -> impl Fn() + 'static {
         let me = self.me.clone();
         move || {
             if let Some(page) = me.upgrade() {
@@ -73,39 +70,29 @@ impl Performance {
         }
     }
 
-    /// Lets the numbers stand still, or go on.
-    fn hold(&self) -> Action {
-        let is_held = self.feed().is_held();
-        let turn = self.run(move |page| {
-            page.feed().hold(!is_held);
-            page.choose(|choice| choice.held = now());
-        });
-        if is_held {
-            Action::new("play", "Go on", turn).hint("Show what happens right now")
-        } else {
-            let hint = "The numbers on this page stand still. Your programs go on";
-            Action::new("pause", "Pause view", turn).short("Pause").hint(hint).quiet()
-        }
-    }
-
     fn chosen(&self, subject: &Subject) -> Bar {
-        let end = Action::new("stop", "End", self.run(Self::ask_to_end)).hint("Ask it to close (T)");
         let obstacle = obstacle(subject);
-        let end = end.ready(obstacle.is_none());
+        let end = |symbol, text: &str, hint: &str, how| {
+            let action = Action::new(symbol, text, self.run(move |page| page.ask_to_end(how)));
+            action.hint(hint).ready(obstacle.is_none())
+        };
+        let kill = end("close", "Kill", "End it at once, without time to save its work (K)", How::AtOnce);
+        let end = end("stop", "End", "Ask it to close (T)", How::Gently);
         let detail =
-            obstacle.unwrap_or_else(|| match (subject.process, subject.group.processes.as_slice()) {
+            obstacle.clone().unwrap_or_else(|| match (subject.process, subject.group.processes.as_slice()) {
                 (Some(process), _) => format!("Process {} of {}", process.id.number, subject.group.name),
                 (None, [only]) => format!("One process of yours, number {}", only.id.number),
                 (None, all) => format!("{} of yours", count(all.len(), "process")),
             });
-        Bar::new(subject.name(), detail).action(self.hold()).action(end)
+        let bar = Bar::new(subject.name(), detail);
+        self.halting().into_iter().chain([kill, end]).fold(bar, Bar::action)
     }
 
     fn question(&self, title: String, detail: String, stage: Stage) -> Bar {
         let bar = Bar::new(title, detail);
         let back = |page: &Self| page.processes.take_keyboard();
         match stage {
-            Stage::Asked(_) => {
+            Stage::Asked(how, _) => {
                 let end = self.run(move |page| {
                     back(page);
                     page.endings().end();
@@ -114,12 +101,13 @@ impl Performance {
                     page.endings().keep();
                     back(page);
                 });
-                bar.action(Action::new("stop", "End", end))
+                let (symbol, text) = if how == How::Gently { ("stop", "End") } else { ("close", "Kill") };
+                bar.action(Action::new(symbol, text, end))
                     .action(Action::new("", "Keep", keep).hint("Leave it as it is (Esc)").best())
             }
             Stage::Closing => bar,
             Stage::Stuck => bar
-                .action(Action::new("stop", "Force", self.run(|page| page.endings().force())).hint("K"))
+                .action(Action::new("close", "Kill", self.run(|page| page.endings().force())).hint("K"))
                 .action(
                     Action::new("", "Wait", self.run(|page| page.endings().wait()))
                         .hint("Give it more time")

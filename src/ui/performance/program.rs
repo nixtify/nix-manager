@@ -46,6 +46,14 @@ impl<'a> Subject<'a> {
         self.process.map_or(&self.group.name, |process| &process.title)
     }
 
+    pub fn processes(&self) -> &'a [Process] {
+        self.process.map_or(&self.group.processes, std::slice::from_ref)
+    }
+
+    pub fn is_halted(&self) -> bool {
+        self.process.map_or_else(|| self.group.is_halted(), |process| process.is_halted)
+    }
+
     pub fn usage(&self) -> &'a Usage {
         self.process.map_or(&self.group.usage, |process| &process.usage)
     }

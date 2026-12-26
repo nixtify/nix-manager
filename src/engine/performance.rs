@@ -127,6 +127,11 @@ impl Monitor {
         }
     }
 
+    /// Leaves out nothing in the next look, because something has just been done to a process.
+    pub fn look_again(&mut self) {
+        self.table.wake();
+    }
+
     /// Watches the computer for this long, and says how it was. The first answer comes at once, and so does the one
     /// after a pause. This waits and reads, so it belongs into a thread of its own.
     pub fn look(&mut self, time: Duration) -> Moment {

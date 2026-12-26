@@ -58,6 +58,7 @@ pub struct Line {
     pub count: usize,
     pub is_open: bool,
     pub is_old: bool,
+    pub is_halted: bool,
     pub is_own: bool,
     pub usage: Usage,
 }
@@ -71,6 +72,7 @@ impl Line {
             count: group.processes.len(),
             is_open,
             is_old: is_old(&group.origin),
+            is_halted: group.is_halted(),
             is_own: group.is_own,
             usage: group.usage,
         }
@@ -84,6 +86,7 @@ impl Line {
             count: 1,
             is_open: false,
             is_old: is_old(&process.origin),
+            is_halted: process.is_halted,
             is_own: process.is_own,
             usage: process.usage,
         }

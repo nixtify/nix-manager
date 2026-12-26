@@ -30,6 +30,13 @@ pub struct Group {
     pub started: i64,
 }
 
+impl Group {
+    /// Whether all of it stands still because somebody wanted that.
+    pub fn is_halted(&self) -> bool {
+        !self.processes.is_empty() && self.processes.iter().all(|process| process.is_halted)
+    }
+}
+
 /// `processes` are in the order of their numbers. The groups are in the order of their names.
 pub fn groups(processes: Vec<Process>) -> Vec<Group> {
     let places: HashMap<u32, usize> =

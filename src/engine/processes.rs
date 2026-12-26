@@ -80,6 +80,8 @@ pub struct Process {
     /// It belongs to the user of this program, who can end it.
     pub is_own: bool,
     pub is_kernel: bool,
+    /// Somebody has told it to stand still.
+    pub is_halted: bool,
     pub program: Arc<Program>,
     pub origin: Origin,
     /// Seconds since 1970.
@@ -172,6 +174,11 @@ impl Table {
         self.known.values().map(|known| known.process.clone()).collect()
     }
 
+    /// Reads all of them in the next look, also those that have done nothing for a while.
+    pub fn wake(&mut self) {
+        self.known.values_mut().for_each(|known| known.quiet = 0);
+    }
+
     /// How busy each card is with programs of the user, for cards that do not say more.
     pub fn work_on_cards(&self) -> impl Iterator<Item = f64> {
         self.clients.work_on_cards()
@@ -223,6 +230,7 @@ impl Tools {
             id: Id { number, start: stat.start },
             parent: stat.parent,
             is_kernel: stat.is_kernel,
+            is_halted: stat.is_halted,
             started: (look.born + started) as i64,
             usage,
             ..Process::default()
@@ -249,6 +257,7 @@ impl Tools {
         let usage = &mut known.process.usage;
         usage.processor = (work / seconds(look.now, known.looked) / look.width).min(1.0);
         usage.threads = stat.threads;
+        known.process.is_halted = stat.is_halted;
         (known.process.parent, known.ticks, known.looked) = (stat.parent, stat.ticks, look.now);
         // For a moment, a new process is a copy of its parent. And a few programs replace themselves with a newer
         // version of the same name.
@@ -338,6 +347,12 @@ pub fn owner(id: Id) -> Option<Option<u32>> {
 }
 
 #[cfg(test)]
+pub fn is_halted(id: Id) -> Option<bool> {
+    let stat = Stat::of(&kernel::text(format!("/proc/{}/stat", id.number)))?;
+    (stat.start == id.start).then_some(stat.is_halted)
+}
+
+#[cfg(test)]
 pub fn start(stat: &str) -> Option<u64> {
     Stat::of(stat).map(|stat| stat.start)
 }
@@ -348,6 +363,7 @@ struct Stat {
     name: String,
     parent: u32,
     is_kernel: bool,
+    is_halted: bool,
     /// Steps of the kernel in which it worked.
     ticks: u64,
     threads: u32,
@@ -373,6 +389,7 @@ impl Stat {
             name: name.into(),
             parent,
             is_kernel: flags & KERNEL != 0,
+            is_halted: state == "T",
             ticks,
             threads,
             start,
@@ -470,9 +487,20 @@ pub mod tests {
             format!("77 ({name}) {state} 4 1 1 0 -1 2129984 9 0 0 0 30 12 0 0 20 0 5 0 4321 999 88 7\n")
         };
         let stat = Stat::of(&line("a) R (b", 'S')).unwrap();
-        let wanted =
-            Stat { name: "a) R (b".into(), parent: 4, is_kernel: true, ticks: 42, threads: 5, start: 4321 };
+        let wanted = Stat {
+            name: "a) R (b".into(),
+            parent: 4,
+            is_kernel: true,
+            is_halted: false,
+            ticks: 42,
+            threads: 5,
+            start: 4321,
+        };
         assert_eq!(stat, wanted);
+        // One that a debugger looks at does not stand still because somebody wanted that.
+        assert!(
+            Stat::of(&line("sh", 'T')).unwrap().is_halted && !Stat::of(&line("sh", 't')).unwrap().is_halted
+        );
         // One that has ended, and lines that are cut off.
         assert_eq!(Stat::of(&line("sh", 'Z')), None);
         assert_eq!((Stat::of(""), Stat::of("77 (sh) S 4 1")), (None, None));

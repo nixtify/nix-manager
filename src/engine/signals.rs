@@ -1,4 +1,4 @@
-//! Ends programs of the user. The kernel gives the number of a process that has ended to another one, so a number alone
+//! Ends programs of the user, or lets them stand still for a while. The kernel gives the number of a process that has ended to another one, so a number alone
 //! is not enough: every process is held on to first, then its start is compared, and after that nobody else can get the
 //! signal.
 
@@ -29,7 +29,7 @@ impl fmt::Display for Refusal {
             Self::Itself => "This is Nix Manager itself. Close its window instead.",
             Self::First => "The whole system runs below this one. Shut down the computer instead.",
             Self::Kernel => "This is a part of the kernel, and cannot end while the computer runs.",
-            Self::Foreign => "It belongs to somebody else, so only an administrator can end it.",
+            Self::Foreign => "It belongs to somebody else, so only an administrator can do that.",
             Self::Other(code) => {
                 let error = io::Error::from_raw_os_error(*code);
                 return write!(formatter, "The kernel did not allow it: {error}.");
@@ -89,28 +89,28 @@ fn refusal() -> Refusal {
     }
 }
 
-/// Everything that belongs to one end: a single process, or all of a program.
+/// Everything that one signal is for: a single process, or all of a program.
 #[derive(Debug)]
-pub struct Ending {
+pub struct Held {
     /// Those that started the others.
     first: Vec<Target>,
     others: Vec<Target>,
 }
 
-impl Ending {
-    /// Nothing happens yet. If one of them must not end, none of them does.
+impl Held {
+    /// Nothing happens yet. If one of them must be left alone, all of them are.
     pub fn of(processes: &[Process]) -> Result<Self, Refusal> {
-        let mut ending = Self { first: Vec::new(), others: Vec::new() };
+        let mut held = Self { first: Vec::new(), others: Vec::new() };
         for process in processes {
             let has_parent = processes.iter().any(|other| other.id.number == process.parent);
-            let list = if has_parent { &mut ending.others } else { &mut ending.first };
+            let list = if has_parent { &mut held.others } else { &mut held.first };
             match Target::open(process.id) {
                 Ok(target) => list.push(target),
                 Err(Refusal::Gone) => (),
                 Err(refusal) => return Err(refusal),
             }
         }
-        if ending.all().next().is_none() { Err(Refusal::Gone) } else { Ok(ending) }
+        if held.all().next().is_none() { Err(Refusal::Gone) } else { Ok(held) }
     }
 
     fn all(&self) -> impl Iterator<Item = &Target> {
@@ -132,6 +132,17 @@ impl Ending {
     /// Ends everything at once. What was not saved is lost.
     pub fn force(&self) -> Result<(), Refusal> {
         self.all().try_for_each(|target| target.send(libc::SIGKILL))
+    }
+
+    /// Lets all of them stand still. Nothing gets lost, but nothing goes on either. Those that started the others come
+    /// first, so that nobody is left who would do something about that.
+    pub fn halt(&self) -> Result<(), Refusal> {
+        self.all().try_for_each(|target| target.send(libc::SIGSTOP))
+    }
+
+    /// Lets them go on, in the other order.
+    pub fn go_on(&self) -> Result<(), Refusal> {
+        self.others.iter().chain(&self.first).try_for_each(|target| target.send(libc::SIGCONT))
     }
 
     /// Waits until all of them are gone, but not longer than this. Says how many are left.
@@ -206,7 +217,7 @@ mod tests {
     #[test]
     fn a_program_that_listens() {
         let mut run = Run::new("exec sleep 60");
-        let ending = Ending::of(&[run.process()]).unwrap();
+        let ending = Held::of(&[run.process()]).unwrap();
         assert_eq!(ending.wait(Duration::from_millis(20)), 1);
         ending.ask().unwrap();
         assert_eq!((ending.wait(LONG), run.signal()), (0, Some(libc::SIGTERM)));
@@ -218,7 +229,7 @@ mod tests {
     fn a_program_that_does_not_listen() {
         let mut run = Run::new("trap '' TERM; echo ok; while true; do sleep 0.01; done");
         run.is_ready();
-        let ending = Ending::of(&[run.process()]).unwrap();
+        let ending = Held::of(&[run.process()]).unwrap();
         ending.ask().unwrap();
         assert_eq!(ending.wait(Duration::from_millis(100)), 1);
         ending.force().unwrap();
@@ -228,9 +239,34 @@ mod tests {
     #[test]
     fn a_program_that_was_halted() {
         let mut run = Run::new("kill -STOP $$; sleep 60");
-        let ending = Ending::of(&[run.process()]).unwrap();
+        let ending = Held::of(&[run.process()]).unwrap();
         ending.ask().unwrap();
         assert_eq!((ending.wait(LONG), run.signal()), (0, Some(libc::SIGTERM)));
+    }
+
+    #[test]
+    fn a_program_that_stands_still_and_goes_on() {
+        let mut run = Run::new("while true; do echo ok; sleep 0.005; done");
+        run.is_ready();
+        let process = run.process();
+        let is_halted = || processes::is_halted(process.id);
+        let held = Held::of(std::slice::from_ref(&process)).unwrap();
+        // The kernel needs a moment for that.
+        let becomes = |wanted: bool| {
+            let end = Instant::now() + LONG;
+            while is_halted() != Some(wanted) && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            is_halted() == Some(wanted)
+        };
+        assert_eq!(is_halted(), Some(false));
+        held.halt().unwrap();
+        assert!(becomes(true));
+        held.go_on().unwrap();
+        assert!(becomes(false));
+        held.force().unwrap();
+        assert_eq!((held.wait(LONG), run.signal()), (0, Some(libc::SIGKILL)));
+        assert_eq!((is_halted(), held.halt()), (None, Ok(())));
     }
 
     #[test]
@@ -238,7 +274,7 @@ mod tests {
         let (mut first, mut other) = (Run::new("exec sleep 60"), Run::new("exec sleep 60"));
         let parent = first.process();
         let child = Process { parent: parent.id.number, ..other.process() };
-        let ending = Ending::of(&[parent, child]).unwrap();
+        let ending = Held::of(&[parent, child]).unwrap();
         ending.ask().unwrap();
         assert_eq!(first.signal(), Some(libc::SIGTERM));
         assert_eq!(ending.wait(Duration::from_millis(50)), 1);
@@ -254,18 +290,18 @@ mod tests {
         // The same number, but another start: this is somebody else now.
         let mut wrong = right.clone();
         wrong.id.start -= 1;
-        assert_eq!(Ending::of(&[wrong.clone()]).unwrap_err(), Refusal::Gone);
+        assert_eq!(Held::of(&[wrong.clone()]).unwrap_err(), Refusal::Gone);
         let at = |number: u32| Process { id: Id { number, start: right.id.start }, ..Process::default() };
         let own = std::process::id();
         for (number, refusal) in [(0, Refusal::First), (1, Refusal::First), (own, Refusal::Itself)] {
             // One of them is enough to keep all the others.
-            assert_eq!(Ending::of(&[right.clone(), at(number)]).unwrap_err(), refusal);
+            assert_eq!(Held::of(&[right.clone(), at(number)]).unwrap_err(), refusal);
         }
         // Those that are gone are left out.
-        assert_eq!(Ending::of(&[wrong, right.clone()]).unwrap().wait(Duration::ZERO), 1);
+        assert_eq!(Held::of(&[wrong, right.clone()]).unwrap().wait(Duration::ZERO), 1);
         run.0.kill().unwrap();
         run.0.wait().unwrap();
-        assert_eq!(Ending::of(&[right]).unwrap_err(), Refusal::Gone);
+        assert_eq!(Held::of(&[right]).unwrap_err(), Refusal::Gone);
     }
 
     #[test]

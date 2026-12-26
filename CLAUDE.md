@@ -44,7 +44,7 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
     kernel, and `processor.rs`, `gpu.rs` (with `nvml.rs` for NVIDIA), `memory.rs`, `traffic.rs`, `battery.rs` and
     `heat.rs` know one thing each. A card that sleeps is never woken up.
   - `processes.rs`: what runs. `groups.rs` makes programs of it, `origin.rs` says which of them are older than the
-    system, and `ending.rs` ends one.
+    system, and `signals.rs` ends or halts one.
   - `root.rs`: starts the helper. `run.rs`: starts everything else.
 - `src/ui/`: the window. `mod.rs` holds the state, `data.rs` what the pages show, `words.rs` writes numbers and times.
   - The frame: `window.rs` builds the three forms (floating, window, side panel). `sidebar.rs` leads to the pages and
@@ -69,7 +69,8 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
   - `performance/`: `mod.rs` is the page, `feed.rs` asks for numbers while somebody can see it, and `record.rs` keeps the
     last ones. `picture.rs` is what all drawings have in common, `columns.rs`, `cores.rs` and `blocks.rs` are the
     drawings, `device.rs` is a pane that can grow, `plans.rs` its maps. `order.rs` sorts the list, `ending.rs` asks
-    before something is ended, and `bar.rs` is what stands in the bar.
+    before something is ended, `halting.rs` lets it stand still for a while, `depends.rs` knows what the desktop needs,
+    and `bar.rs` is what stands in the bar.
   - `storage/`: `parts.rs` is the bar with its legend, `content.rs` what is in one part, `gains.rs` the ways to get more
     room. `settings/`: `rows.rs` has rows that know their value in the file and say when it is wrong, `halves.rs` puts
     panes into two columns. `system/`: `facts.rs` has what the switches are called and need, `rows.rs` shows them.
