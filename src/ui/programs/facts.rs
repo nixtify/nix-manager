@@ -49,8 +49,11 @@ impl<T> Answer<T> {
         }
     }
 
-    pub fn has_failed(&self) -> bool {
-        matches!(self, Self::Failed(_))
+    pub fn problem(&self) -> Option<&Problem> {
+        match self {
+            Self::Failed(problem) => Some(problem),
+            _ => None,
+        }
     }
 
     fn of(answer: Option<anyhow::Result<T>>) -> Self {

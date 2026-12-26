@@ -9,7 +9,7 @@ use super::{
     super::{
         App,
         widgets::{
-            Slot, Wrap, column, copy_text, icon, icon_button, label, line, paragraph, set_text,
+            Slot, Wrap, column, copy_text, icon, icon_button, label, line, paragraph, remark, set_text,
             whole_on_hover,
         },
         words,
@@ -21,10 +21,12 @@ use super::{
     places::Places,
     subject::{Standing, Subject, Warning},
 };
-use crate::engine::{details::Details, explain::Problem, index::Found, store::Reason, weight::Weight};
+use crate::engine::{details::Details, index::Found, store::Reason, weight::Weight};
 
 /// While nobody knows how large something is.
 const WAITING: &str = "calculating";
+/// Why not, says the pointer above it.
+const UNKNOWN: &str = "not known";
 /// Nobody reads more than this in a pane.
 const LONGEST: usize = 1500;
 
@@ -177,7 +179,10 @@ impl Selected {
         let is_here = subject.question.here.is_some();
         let size = if is_here { takes(&facts.reason) } else { brings(&facts.weight) };
         self.size.show(&if is_here || entry.is_some() { size } else { String::new() });
-        self.retry.set_visible(facts.reason.has_failed() || !is_here && facts.weight.has_failed());
+        let problem = if is_here { facts.reason.problem() } else { facts.weight.problem() };
+        let reason = problem.map(|problem| format!("{} {}", problem.title, problem.text()));
+        self.size.widget.set_tooltip_text(reason.as_deref());
+        self.retry.set_visible(problem.is_some());
         self.facts.set_visible(is_here || entry.is_some());
     }
 
@@ -200,10 +205,6 @@ impl Selected {
     fn write_warnings(&self, place: &gtk::Box, warnings: &[Warning]) {
         for warning in warnings {
             let whole = column(4.0);
-            whole.add_css_class("warning");
-            if warning.is_bad {
-                whole.add_css_class("wrong");
-            }
             whole.append(&paragraph(&warning.text, if warning.is_bad { &["bad"] } else { &[] }));
             if !warning.advice.is_empty() {
                 whole.append(&paragraph(warning.advice, &[]));
@@ -211,7 +212,7 @@ impl Selected {
             if let Some(text) = &warning.line {
                 whole.append(&to_copy(&self.app, text));
             }
-            place.append(&whole);
+            place.append(&remark(&whole, warning.is_bad));
         }
     }
 }
@@ -248,7 +249,7 @@ fn takes(reason: &Answer<Reason>) -> String {
             None => words::size(reason.size),
         },
         Answer::Nothing => String::new(),
-        Answer::Failed(Problem { title, .. }) => title.clone(),
+        Answer::Failed(_) => UNKNOWN.into(),
     }
 }
 
@@ -258,7 +259,7 @@ fn brings(weight: &Answer<Weight>) -> String {
         Answer::Asking => return WAITING.into(),
         Answer::Known(weight) => weight,
         Answer::Nothing => return String::new(),
-        Answer::Failed(Problem { title, .. }) => return title.clone(),
+        Answer::Failed(_) => return UNKNOWN.into(),
     };
     let mut parts = Vec::new();
     if weight.download > 0 {

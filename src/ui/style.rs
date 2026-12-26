@@ -335,8 +335,6 @@ framed > .head > .section.words {{ text-transform: none; }}
 .fold {{ min-height: {row}; }}
 .folded {{ padding: {space_xs} 0 {space_m}; }}
 .fact-line {{ min-height: {row}; }}
-.warning {{ border-left: {edge} solid {on_surface}; padding: 0 0 0 {space_m}; margin: 0 0 {space_m}; }}
-.warning.wrong {{ border-color: {error}; }}
 .step {{ margin-top: {space_l}; }}
 /* Lists of changes, sources and generations. */
 .diff label {{ min-height: 0; }}
@@ -446,7 +444,7 @@ button.grow:focus-visible {{ opacity: 1; }}
 .program.main .name {{ color: {on_surface}; font-weight: 600; }}
 .program.process .name {{ margin-left: {space_m}; }}
 .program.foreign {{ opacity: 0.65; }}
-.remark {{ box-shadow: inset {edge} 0 0 0 {secondary}; padding: {space_xs} 0 {space_xs} {space_m}; }}
+.remark {{ margin: 0 0 {space_s}; }}
 
 .card button.open, button.open {{ background: transparent; border-color: transparent; padding: 0; font-weight: 400; outline-offset: {space_xs}; }}
 .card button.open:hover, button.open:hover {{ background: transparent; color: {primary}; border-color: transparent; }}
@@ -497,7 +495,6 @@ scrolledwindow undershoot, scrolledwindow overshoot {{ background: none; }}
         hair = px(4.0),
         thin = px(3.0),
         tab = px(3.0),
-        edge = px(2.0),
         mark = px(7.0),
         space_xs = px(4.0),
         space_s = px(8.0),

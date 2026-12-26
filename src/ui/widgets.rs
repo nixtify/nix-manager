@@ -150,6 +150,17 @@ pub fn paragraph(text: &str, classes: &[&str]) -> gtk::Label {
         .build()
 }
 
+/// Something to know before anything else, with a sign beside it.
+pub fn remark(content: &impl IsA<gtk::Widget>, is_bad: bool) -> gtk::Box {
+    let (row, sign) = (line(8.0), icon(if is_bad { "alert" } else { "info" }));
+    row.add_css_class("remark");
+    sign.add_css_class(if is_bad { "bad" } else { "sign" });
+    sign.set_valign(Align::Start);
+    row.append(&sign);
+    row.append(content);
+    row
+}
+
 pub fn button(symbol: &str, text: &str, classes: &[&str], action: impl Fn() + 'static) -> gtk::Button {
     let content = line(8.0);
     content.set_halign(Align::Center);

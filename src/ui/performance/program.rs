@@ -24,7 +24,7 @@ use crate::{
     ui::{
         mosaic::Rows,
         pane::Pane,
-        widgets::{column, label, line, paragraph, px, set_class, set_text},
+        widgets::{column, label, line, paragraph, px, remark, set_class, set_text},
         words::{count, short_span},
     },
 };
@@ -80,6 +80,7 @@ pub struct Program {
     since: gtk::Label,
     needs: Vec<Need>,
     note: gtk::Label,
+    remark: gtk::Box,
     /// How busy the processor was with it.
     course: Rc<Picture<Columns>>,
     now: Caption,
@@ -130,7 +131,8 @@ impl Program {
         };
         let needs: Vec<Need> = ROWS.iter().map(need).collect();
         left.append(&rows);
-        let note = paragraph("", &["remark"]);
+        let note = paragraph("", &[]);
+        let remark = remark(&note, false);
         let course = Picture::new(Columns::new(|palette| palette.primary, false), 64.0, say.clone());
         let (now, past) = (Caption::new(""), column(4.0));
         past.append(&now.widget);
@@ -144,7 +146,7 @@ impl Program {
         own.append(&shares.area);
         own.append(&processes);
         for part in
-            [note.upcast_ref::<gtk::Widget>(), past.upcast_ref(), own.upcast_ref(), command.upcast_ref()]
+            [remark.upcast_ref::<gtk::Widget>(), past.upcast_ref(), own.upcast_ref(), command.upcast_ref()]
         {
             right.add(part);
         }
@@ -173,6 +175,7 @@ impl Program {
             since,
             needs,
             note,
+            remark,
             course,
             now,
             past,
@@ -204,7 +207,7 @@ impl Program {
             set_text(&row.text, &text);
         }
         let note = note(subject.process.map_or(&group.origin, |process| &process.origin), version(&subject));
-        self.note.set_visible(note.is_some());
+        self.remark.set_visible(note.is_some());
         set_text(&self.note, note.as_deref().unwrap_or_default());
         // Only whole programs have a course. Hundreds of single processes come and go all the time.
         let course = record.program(&key(group)).filter(|_| subject.process.is_none());
