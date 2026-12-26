@@ -40,6 +40,7 @@ pub mod origin;
 pub mod parts;
 pub mod past;
 pub mod performance;
+pub mod pictures;
 pub mod place;
 pub mod prepare;
 pub mod preview;

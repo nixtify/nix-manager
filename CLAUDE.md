@@ -31,6 +31,8 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
     back, also after a crash.
   - `details.rs`: what there is to know about one package, and what to know before it goes into a list. `modules.rs` finds
     the module of NixOS for it, `weight.rs` asks Nix what it would download.
+  - `pictures.rs`: which programs have an icon and screenshots, for a whole channel. In `pictures/`, `server.rs` asks
+    the search page of NixOS with the key that this page gives to every browser, and `files.rs` keeps the pictures.
   - `dots/`: folders of `~/.config` that the command `dots` keeps in the repository of the configuration. `mod.rs` has the
     state and the orders. `git.rs` is the only one that knows Git, `folders.rs` says where each folder stands and
     `caution.rs` why it is better left out, `files.rs` what is in it, `changes.rs` and `lines.rs` what is different,
@@ -101,6 +103,8 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
 - No terminal and no log while a job runs. Progress is a drawing with words. An error is a title, a reason and one advice,
   and behind it are the last lines and a report to copy.
 - "Nothing was changed" is only said by `changed.rs`, never by a text of an error. If it is not certain, say that.
+- What a server sends is foreign: names, sizes and pixels are checked before anything is made of them, and its words are
+  never markup. No key or password stands in the arguments of a command, `curl` reads it.
 - What was found before a job is a question (`Ask`). A check that does not work finds nothing and stops nobody.
 - No answer is not "up to date". Say who did not answer, and keep what was known.
 - No error is lost: `background` gives a `Result`, also after a panic, and whoever calls it says what went wrong.
