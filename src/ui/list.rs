@@ -121,6 +121,16 @@ impl<R: Row> List<R> {
         })));
     }
 
+    /// Runs when somebody turns a row, and gets all rows that the list has from then on. For a list that knows on its own
+    /// which of them are open.
+    pub fn when_turned(&self, turn: impl Fn(&R::Of) -> Vec<R::Of> + 'static) {
+        let (store, widget) = (Rc::clone(&self.store), self.widget.downgrade());
+        self.when_opened(move |thing| {
+            let things = turn(thing);
+            widget.upgrade().inspect(|widget| store.set(widget, things, false));
+        });
+    }
+
     /// A click also opens, for a page where what is chosen can be behind a tab. The arrow keys still only choose.
     pub fn open_at_once(&self) {
         self.widget.imp().opens_at_once.set(true);

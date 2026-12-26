@@ -39,6 +39,7 @@ mod storage;
 mod style;
 mod system;
 mod updates;
+mod versions;
 mod widgets;
 mod window;
 mod words;

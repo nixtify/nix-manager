@@ -1,13 +1,16 @@
 //! What a new system brings, in groups: its sources, its switches, and its packages where people would look for them.
 
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::BTreeSet,
+    rc::Rc,
+};
 
 use gtk::prelude::*;
 
 use super::super::{
-    diff::{self, usual},
     list::{List, Row},
-    system,
+    system, versions,
     widgets::set_class,
     words,
 };
@@ -24,27 +27,38 @@ pub enum Entry {
     Gap(String),
     /// Something that has a new value: its key, its name, and the value before and after.
     Value(String, String, String, String),
-    Package(Change),
+    Package(versions::Entry),
 }
 
 /// The list, ready to be put into a pane.
 pub fn list(prepared: &Prepared) -> List<Line> {
-    let entries = entries(prepared);
-    let versions = |entry: &Entry| match entry {
+    let prepared = Rc::new(prepared.clone());
+    // Which packages are open is of no use to anybody once the job is gone, and it is a part of nothing else.
+    let open = RefCell::new(BTreeSet::new());
+    let all = entries(&prepared, &open.borrow());
+    let values = all.iter().filter_map(|entry| match entry {
         Entry::Value(_, _, before, after) => Some((before.clone(), after.clone())),
-        Entry::Package(change) => Some((change.before.clone(), change.after.clone())),
         _ => None,
-    };
-    let versions: Vec<(String, String)> = entries.iter().filter_map(versions).collect();
-    let widths = (usual(versions.iter().map(|both| &*both.0)), usual(versions.iter().map(|both| &*both.1)));
-    let widths = Rc::new(Cell::new(widths));
+    });
+    let columns = Rc::new(Cell::new(versions::columns(&prepared.changes.list, values)));
     // In one column, because a second one would begin in the middle of a group.
-    let list = List::new(0.0, 1, move || Line(diff::Line::new(&widths)));
-    list.set(entries);
+    let list = List::new(0.0, 1, move || Line(versions::Line::new(&columns)));
+    list.set(all);
+    list.when_turned(move |entry| {
+        if let Entry::Package(versions::Entry { key, opens: Some(is_open), .. }) = entry {
+            let mut open = open.borrow_mut();
+            if *is_open {
+                open.remove(key)
+            } else {
+                open.insert(key.clone())
+            };
+        }
+        entries(&prepared, &open.borrow())
+    });
     list
 }
 
-fn entries(prepared: &Prepared) -> Vec<Entry> {
+fn entries(prepared: &Prepared, open: &BTreeSet<String>) -> Vec<Entry> {
     let short = |revision: &str| words::short(revision).to_string();
     let source = |(name, before, after): (String, String, String)| {
         Entry::Value(format!("source {name}"), name, short(&before), short(&after))
@@ -57,21 +71,23 @@ fn entries(prepared: &Prepared) -> Vec<Entry> {
     let mut groups: Vec<(&str, Vec<Entry>)> = vec![("Sources", sources), ("Switches", switches.collect())];
     for part in Part::ALL {
         let is_here = |change: &&Change| change.kind != Kind::Rebuilt && Part::of(change) == part;
-        let packages = prepared.changes.list.iter().filter(is_here).cloned();
-        groups.push((part.name(), packages.map(Entry::Package).collect()));
+        let packages = prepared.changes.list.iter().filter(is_here);
+        let rows = packages.flat_map(|change| versions::unfold(change, open));
+        groups.push((part.name(), rows.map(Entry::Package).collect()));
     }
     let mut entries = Vec::new();
     for (name, group) in groups.into_iter().filter(|(_, group)| !group.is_empty()) {
         if !entries.is_empty() {
             entries.push(Entry::Gap(format!("above {name}")));
         }
-        entries.push(Entry::Group(name, group.len()));
+        let is_own = |entry: &&Entry| !Line::is_below(entry);
+        entries.push(Entry::Group(name, group.iter().filter(is_own).count()));
         entries.extend(group);
     }
     entries
 }
 
-pub struct Line(diff::Line);
+pub struct Line(versions::Line);
 
 impl Row for Line {
     type Of = Entry;
@@ -81,8 +97,16 @@ impl Row for Line {
             Entry::Group(name, _) => name,
             Entry::Gap(name) => name,
             Entry::Value(key, ..) => key,
-            Entry::Package(change) => &change.name,
+            Entry::Package(package) => &package.key,
         }
+    }
+
+    fn opens(entry: &Entry) -> Option<bool> {
+        if let Entry::Package(package) = entry { package.opens } else { None }
+    }
+
+    fn is_below(entry: &Entry) -> bool {
+        matches!(entry, Entry::Package(package) if package.is_below)
     }
 
     fn widget(&self) -> gtk::Widget {
@@ -92,21 +116,13 @@ impl Row for Line {
     fn show(&self, entry: &Entry) {
         let line = &self.0;
         match entry {
-            Entry::Group(name, count) => line.show(None, name, "", &count.to_string()),
-            Entry::Gap(_) => line.show(None, "", "", ""),
-            Entry::Value(_, name, before, after) => line.show(Some(Kind::Updated), name, before, after),
-            Entry::Package(change) => {
-                let (before, after) = match change.kind {
-                    Kind::Added => ("new", &*change.after),
-                    Kind::Removed => (&*change.before, "removed"),
-                    _ => (&*change.before, &*change.after),
-                };
-                line.show(Some(change.kind), &change.name, before, after);
-            }
+            Entry::Group(name, count) => line.write(None, name, "", &count.to_string()),
+            Entry::Gap(_) => line.write(None, "", "", ""),
+            Entry::Value(_, name, before, after) => line.write(Some(Kind::Updated), name, before, after),
+            Entry::Package(package) => line.show(package),
         }
         set_class(&line.widget, "heads", matches!(entry, Entry::Group(..)));
         set_class(&line.widget, "gap", matches!(entry, Entry::Gap(_)));
-        set_class(&line.name, "dim", matches!(entry, Entry::Package(change) if !change.is_chosen));
     }
 }
 
@@ -133,7 +149,7 @@ mod tests {
         let mut prepared = Prepared::default();
         prepared.switches.insert("bluetooth".into(), Value::Switch(true));
         prepared.changes = Changes { list, ..Changes::default() };
-        let entries = entries(&prepared);
+        let entries = entries(&prepared, &BTreeSet::new());
         let keys: Vec<&str> = entries.iter().map(Line::key).collect();
         assert_eq!(
             keys,

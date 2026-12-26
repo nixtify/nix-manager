@@ -1,13 +1,13 @@
 //! What is different between two systems, the way people read it: plus for what is new, minus for what is gone.
 
-use std::{cell::Cell, rc::Rc};
+use std::rc::Rc;
 
 use gtk::{Align, glib, pango, prelude::*};
 
 use super::{
     App,
     seek::Seek,
-    widgets::{button, clear, column, label, line, paragraph, px, set_class, set_text, sides},
+    widgets::{button, clear, column, label, line, paragraph, sides},
     words,
 };
 use crate::engine::store::{Change, Changes, Kind};
@@ -248,65 +248,6 @@ pub fn usual<'a>(versions: impl Iterator<Item = &'a str>) -> usize {
         versions.map(|version| version.chars().count()).filter(|length| *length > 0).collect();
     lengths.sort_unstable();
     lengths.get(lengths.len() * 9 / 10).copied().unwrap_or(0).clamp(LEAST, VERSION)
-}
-
-/// The widgets of a row in a long list of changes: a sign, a name, and what was before and what comes after.
-pub struct Line {
-    pub widget: gtk::Box,
-    pub name: gtk::Label,
-    sign: gtk::Label,
-    before: gtk::Label,
-    arrow: gtk::Label,
-    after: gtk::Label,
-    /// Letters of what was before and of what comes after, so that all rows line up.
-    widths: Rc<Cell<(usize, usize)>>,
-}
-
-impl Line {
-    pub fn new(widths: &Rc<Cell<(usize, usize)>>) -> Self {
-        let widget = gtk::Box::builder()
-            .spacing(px(10.0))
-            .css_classes(["diff"])
-            .accessible_role(gtk::AccessibleRole::ListItem)
-            .build();
-        let (sign, name) = (label("", &["mono", "sign"]), label("", &[]));
-        name.set_hexpand(true);
-        let arrow = label("", &["mono", "quiet"]);
-        arrow.set_width_chars(1);
-        let [before, after] = [["mono", "quiet"], ["mono", "after"]].map(|classes| label("", &classes));
-        for version in [&before, &after] {
-            version.set_ellipsize(pango::EllipsizeMode::Middle);
-        }
-        for part in [&sign, &name, &before, &arrow, &after] {
-            widget.append(part);
-        }
-        Self { widget, name, sign, before, arrow, after, widths: Rc::clone(widths) }
-    }
-
-    /// Without a kind, the row is about something else than a change.
-    pub fn show(&self, kind: Option<Kind>, name: &str, before: &str, after: &str) {
-        for each in [Kind::Added, Kind::Removed, Kind::Updated, Kind::Rebuilt] {
-            set_class(&self.widget, sign(each).class, kind == Some(each));
-        }
-        let sign = kind.map(sign);
-        set_text(&self.sign, sign.as_ref().map_or("", |sign| sign.letter));
-        self.sign.set_tooltip_text(sign.map(|sign| sign.word));
-        set_text(&self.name, name);
-        set_text(&self.before, before);
-        let is_change = matches!(kind, Some(Kind::Updated | Kind::Rebuilt)) && !before.is_empty();
-        set_text(&self.arrow, if is_change { "→" } else { "" });
-        if is_change {
-            self.after.set_markup(&newer(before, after));
-        } else {
-            set_text(&self.after, after);
-        }
-        let (old, new) = self.widths.get();
-        for (text, version, width) in [(&self.before, before, old), (&self.after, after, new)] {
-            text.set_width_chars(width as i32);
-            text.set_max_width_chars(width as i32);
-            text.set_tooltip_text((version.chars().count() > width).then_some(version));
-        }
-    }
 }
 
 /// The changes in one or more columns. They are read from left to right, so more of them only come in below.
