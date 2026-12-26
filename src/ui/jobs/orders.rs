@@ -13,6 +13,7 @@ use super::super::{
 use crate::engine::{
     ahead::Doubt,
     check::now,
+    explain::Problem,
     generations,
     history::{Subject, Task},
     known,
@@ -236,7 +237,10 @@ impl App {
             move |result| {
                 match result {
                     Ok(()) => app.tell(text, false),
-                    Err(error) => app.tell(format!("{error:#}"), true),
+                    Err(error) => {
+                        let problem = Problem::of(&error);
+                        app.tell(format!("{problem}. {}", problem.text()), true);
+                    }
                 }
                 app.load(false);
             },

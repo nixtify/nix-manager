@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -75,8 +75,26 @@ impl Order {
         let mut switches = waiting.switches.clone();
         switches.append(&mut self.switches);
         self.switches = switches;
-        let older = waiting.programs.iter().filter(|change| !self.programs.contains(change)).cloned();
-        self.programs = older.chain(self.programs.iter().cloned()).collect();
+        // Whoever tries the same job again has them already.
+        if !self.programs.starts_with(&waiting.programs) {
+            self.programs.splice(..0, waiting.programs.iter().cloned());
+        }
+    }
+
+    /// Leaves out what the waiting system has changed in these files. They still say it, because somebody else has
+    /// changed them as well and nothing was taken back.
+    fn leave_out(&mut self, waiting: &Prepared, files: &[String]) {
+        let is_left = |path: &Path| files.contains(&paths::display(path));
+        if is_left(&switches::file(&self.place)) {
+            self.switches.retain(|name, value| waiting.switches.get(name) != Some(value));
+        }
+        if self.programs.starts_with(&waiting.programs) {
+            let own = self.programs.split_off(waiting.programs.len());
+            let is_there =
+                |change: &Change| lists::locate(&self.place, &change.list).is_ok_and(|path| is_left(&path));
+            self.programs.retain(|change| !is_there(change));
+            self.programs.extend(own);
+        }
     }
 }
 
@@ -273,14 +291,47 @@ pub fn prepare(order: &Order, ask: Ask, live: &Live, cancel: &Cancel) -> Result<
     name_sources(order, live);
     order.place.check_conflicts()?;
     ahead::look(order, ask)?;
-    let waiting = Prepared::recall().and_then(|waiting| waiting.edit);
-    if let Some(edit) = &waiting {
-        edit.undo()?;
-    }
-    change_and_build(order, ask, live, cancel).or_else(|error| match waiting {
-        Some(edit) => restore(error, live, || edit.redo().map(|()| Vec::new())),
-        None => Err(error),
+    let waiting = Prepared::recall().unwrap_or_default();
+    // What others have changed in the meantime.
+    let mut others = Vec::new();
+    let result = take_back(&waiting, live).and_then(|files| {
+        let mut order = order.clone();
+        order.leave_out(&waiting, &files);
+        others = files;
+        change_and_build(&order, &others, ask, live, cancel)
+    });
+    result.or_else(|error| {
+        restore(error, live, || {
+            let mut files = put_back(waiting.edit.as_ref())?;
+            files.retain(|file| !others.contains(file));
+            Ok(files)
+        })
     })
+}
+
+/// Takes back what is in the files of the configuration for something else: a system that still waits, and what could
+/// not be taken back the last time.
+fn take_back(waiting: &Prepared, live: &Live) -> Result<Vec<String>> {
+    let edits = [unfinished(waiting.edit.as_ref()), waiting.edit.clone()];
+    let mut others = Vec::new();
+    for edit in edits.iter().flatten() {
+        live.lock().changed = Changed::Configuration;
+        others.extend(edit.undo()?);
+    }
+    others.sort();
+    others.dedup();
+    Ok(others)
+}
+
+/// Takes back what was changed for a build that has no end, and brings back what still waits.
+fn put_back(waiting: Option<&Edit>) -> Result<Vec<String>> {
+    let mut others = unfinished(waiting).map_or(Ok(Vec::new()), |edit| edit.undo())?;
+    if let Some(edit) = waiting {
+        others.extend(edit.redo()?);
+    }
+    others.sort();
+    others.dedup();
+    Ok(others)
 }
 
 /// Says at once which sources will be new.
@@ -297,7 +348,13 @@ fn name_sources(order: &Order, live: &Live) {
     }
 }
 
-fn change_and_build(order: &Order, ask: Ask, live: &Live, cancel: &Cancel) -> Result<Prepared> {
+fn change_and_build(
+    order: &Order,
+    others: &[String],
+    ask: Ask,
+    live: &Live,
+    cancel: &Cancel,
+) -> Result<Prepared> {
     let mut files = lists::plan(&order.place, &order.programs)?;
     if !order.switches.is_empty() {
         files.push(switches::plan(&order.place, &order.switches)?);
@@ -309,11 +366,14 @@ fn change_and_build(order: &Order, ask: Ask, live: &Live, cancel: &Cancel) -> Re
     let mut unseen = order.place.missing_files();
     let unknown = order.place.unknown_files();
     unseen.extend(unknown.into_iter().filter(|file| !unseen.contains(file)).collect::<Vec<_>>());
-    let warnings = unseen.iter().take(3).map(|file| format!("{file} is not in Git, so Nix does not see it"));
-    build(order, edit.clone(), warnings.collect(), ask, live, cancel).or_else(|error| match edit {
-        Some(edit) => restore(error, live, || edit.undo()),
-        None => Err(error),
-    })
+    let unseen = unseen.iter().take(3).map(|file| format!("{file} is not in Git, so Nix does not see it"));
+    let left = Some(others).filter(|others| !others.is_empty()).map(left_alone);
+    build(order, edit, left.into_iter().chain(unseen).collect(), ask, live, cancel)
+}
+
+/// What to say about files that were not put back.
+fn left_alone(files: &[String]) -> String {
+    format!("Somebody has changed {} in the meantime, and that stays as it is.", known::names(files))
 }
 
 /// Puts the configuration back in order after something else did not work. That stays the reason, and only what is not in
@@ -324,12 +384,9 @@ fn restore<T>(error: anyhow::Error, live: &Live, back: impl FnOnce() -> Result<V
             live.lock().changed = Changed::Nothing;
             return Err(error);
         }
-        Ok(others) => format!(
-            "{} was changed by somebody else in the meantime and stays as it is.",
-            known::names(&others)
-        ),
+        Ok(others) => left_alone(&others),
         Err(left) => {
-            format!("The configuration could not be put back: {left:#}. The next start tries it again.")
+            format!("The configuration could not be put back: {left:#}. The next build tries it again.")
         }
     };
     live.lock().changed = Changed::Configuration;
@@ -430,6 +487,8 @@ fn build(
         fingerprint,
     };
     if let Err(error) = place::remember(&prepared_file(), &prepared) {
+        // An older one would come back in its place.
+        let _ = fs::remove_file(prepared_file());
         let text = format!("This system is forgotten when the program ends: {error:#}");
         prepared.warnings.push(text);
     }
@@ -486,15 +545,7 @@ impl Prepared {
         on_ready: impl Fn(),
     ) -> Result<root::Done> {
         live.step(PASSWORD, "Waiting for the password");
-        if !self.is_current() {
-            return Err(Problem::new(
-                "The configuration has changed in the meantime",
-                "Build it again to go on.",
-            )
-            .because("This system was built from an older version of it.")
-            .after_change()
-            .into());
-        }
+        self.check_current()?;
         if self.lock_after != self.lock_before {
             ahead::can_write(&self.place().lock())?;
         }
@@ -503,19 +554,35 @@ impl Prepared {
             live.step(SWITCH, "Getting ready");
             on_ready();
         };
-        root::run(&["activate", &self.system, action], live, cancel, ready, || self.keep())
+        root::run(&["activate", &self.system, action], live, cancel, ready, || self.take_over())
+    }
+
+    fn check_current(&self) -> Result<(), Problem> {
+        if self.is_current() {
+            return Ok(());
+        }
+        let problem =
+            Problem::new("The configuration has changed in the meantime", "Build it again to go on.");
+        Err(problem.because("This system was built from an older version of it.").after_change())
+    }
+
+    /// Keeps the new sources of a system that is the same as the running one.
+    pub fn keep(&self) -> Result<()> {
+        self.check_current()?;
+        self.take_over()
     }
 
     /// Puts the new lock file into the configuration. From then on this version is what the configuration says.
-    pub fn keep(&self) -> Result<()> {
-        let lock = self.place().lock();
-        if self.lock_after != self.lock_before {
-            keep_lock(self.lock_before.as_bytes())?;
-            util::write_atomic(&fs::canonicalize(&lock).unwrap_or(lock), self.lock_after.as_bytes(), 0o644)?;
-        }
+    fn take_over(&self) -> Result<()> {
+        let written = write_lock(&self.place().lock(), &self.lock_before, &self.lock_after)?;
         Edit::keep()?;
         self.forget();
-        Ok(())
+        if written {
+            return Ok(());
+        }
+        let problem =
+            Problem::new("flake.lock has changed in the meantime", "Look at it, then build once more.");
+        Err(problem.because("Somebody else has written it, so it stays as it is.").after_change().into())
     }
 
     /// Throws it away and takes back what was changed for it. It is gone even if a file cannot be written. What is left
@@ -544,18 +611,16 @@ pub fn clean_up() -> Result<()> {
     let waiting = Prepared::recall();
     if let Some(prepared) = waiting.as_ref().filter(|prepared| prepared.has_taken_over()) {
         // It was switched on, but nobody was there any more to write that down.
-        return prepared.keep();
+        return prepared.take_over();
     }
     let edit = waiting.and_then(|prepared| prepared.edit);
-    // Files that were changed for something that was never built.
-    if let Some(unfinished) = unfinished(edit.as_ref()) {
-        unfinished.undo()?;
+    // As long as the note is about what waits, nothing was in the middle of something. Otherwise files were changed for
+    // something that was never built, and what waits is only complete with its own changes.
+    if Edit::left_over() == edit {
+        return Ok(());
     }
-    // What still waits is only complete with its own changes, and these are taken back while something else is built.
-    match edit {
-        Some(edit) if Edit::left_over().is_none() => edit.redo(),
-        _ => Ok(()),
-    }
+    let others = put_back(edit.as_ref())?;
+    if others.is_empty() { Ok(()) } else { Err(anyhow!(left_alone(&others))) }
 }
 
 /// Whether files of the configuration are not as they were before a build that has no end.
@@ -565,6 +630,23 @@ pub(super) fn has_leftovers() -> bool {
 
 fn unfinished(waiting: Option<&Edit>) -> Option<Edit> {
     Edit::left_over().filter(|edit| Some(edit) != waiting)
+}
+
+/// Writes a new lock file and keeps the old one. If somebody else has written one in the meantime, that stays and the
+/// new one is kept.
+fn write_lock(path: &Path, before: &str, after: &str) -> Result<bool> {
+    let now = fs::read_to_string(path).unwrap_or_default();
+    if before == after || now == after {
+        return Ok(true);
+    }
+    if now != before {
+        keep_lock(after.as_bytes())?;
+        return Ok(false);
+    }
+    keep_lock(before.as_bytes())?;
+    let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    util::write_atomic(&path, after.as_bytes(), 0o644)?;
+    Ok(true)
 }
 
 /// Keeps a copy of a lock file, in case somebody wants to go back to it.
@@ -584,7 +666,10 @@ pub fn keep_lock(text: &[u8]) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{lists::Action, switches::Value, *};
+    use std::process::Command;
+
+    use super::{super::edit::Rewrite, lists::Action, switches::Value, *};
+    use crate::util::Scratch;
 
     fn lock(revision: &str) -> String {
         let node = format!(
@@ -608,7 +693,7 @@ mod tests {
         let others = || Ok(vec!["host.nix".to_string()]);
         let problem = Problem::of(&restore::<()>(error(), &live, others).unwrap_err());
         assert_eq!(problem.title, "vlc does not build");
-        let left = "host.nix was changed by somebody else in the meantime and stays as it is.";
+        let left = "Somebody has changed host.nix in the meantime, and that stays as it is.";
         assert_eq!(problem.reason, format!("It broke. {left}"));
         assert_eq!(live.lock().changed, Changed::Configuration);
 
@@ -635,13 +720,21 @@ mod tests {
         };
         let mut order = Order {
             switches: switches(&[("podman", false)]),
-            programs: vec![add("vlc"), change("mpv", Action::Remove)],
+            programs: vec![change("mpv", Action::Remove)],
             ..Order::default()
         };
+        order.include(&waiting);
+        // The second time is somebody who tries the same job again.
         order.include(&waiting);
         assert_eq!(order.updates, BTreeMap::from([("a".to_string(), "new".to_string())]));
         assert_eq!(order.switches, switches(&[("steam", true), ("podman", false)]));
         assert_eq!(order.programs, [add("mpv"), add("vlc"), change("mpv", Action::Remove)]);
+
+        // Whoever takes something back and wants it after all gets it.
+        let there_and_back = vec![add("gimp"), change("gimp", Action::Remove)];
+        let mut order = Order { programs: vec![add("gimp")], ..Order::default() };
+        order.include(&Prepared { programs: there_and_back.clone(), ..Prepared::default() });
+        assert_eq!(order.programs, [there_and_back, vec![add("gimp")]].concat());
 
         // Whoever chooses sources means just these.
         let chosen = BTreeMap::from([("b".to_string(), "1".to_string())]);
@@ -653,5 +746,167 @@ mod tests {
             Order { place: Place { host: "other".into(), ..Place::default() }, ..Order::default() };
         elsewhere.include(&waiting);
         assert_eq!(elsewhere.updates, BTreeMap::new());
+    }
+
+    /// Set for a process with one test and a home of its own.
+    const ALONE: &str = "NIX_MANAGER_TEST_ALONE";
+
+    fn is_alone() -> bool {
+        std::env::var_os(ALONE).is_some()
+    }
+
+    /// Runs one of the tests below in such a process, because it needs files that there is only one of.
+    fn alone(name: &str) {
+        let home = Scratch::new(name);
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "--nocapture", &format!("engine::prepare::tests::{name}")])
+            .env(ALONE, "1")
+            .envs(["HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"].map(|name| (name, &home.0)))
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{text}");
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"), "{text}");
+    }
+
+    const LIST: &str = "[Media]\nmpv = true\n";
+    const FEATURES: &str =
+        "{\n  my.features.steam.enable = false;\n  my.features.podman.enable = false;\n}\n";
+
+    /// A configuration that no system can be built from.
+    fn configuration() -> Place {
+        let place = Place { folder: paths::state_dir().join("nixos"), host: "desk".into() };
+        fs::create_dir_all(place.folder.join("hosts/desk")).unwrap();
+        fs::write(place.folder.join("flake.nix"), "{ }").unwrap();
+        fs::write(place.folder.join("packages.toml"), LIST).unwrap();
+        fs::write(place.lock(), lock("old")).unwrap();
+        fs::write(switches::file(&place), FEATURES).unwrap();
+        place
+    }
+
+    fn turn_on(name: &str) -> Values {
+        Values::from([(name.to_string(), Value::Switch(true))])
+    }
+
+    fn fail(order: &Order) -> (Problem, Changed) {
+        let live = Live::new(&STEPS);
+        let error = prepare(order, &|_| true, &live, &Cancel::default()).unwrap_err();
+        let changed = live.lock().changed;
+        (Problem::of(&error), changed)
+    }
+
+    #[test]
+    fn what_somebody_wrote_while_a_system_waits_stays() {
+        alone("a_waiting_system_and_an_edit_by_hand");
+    }
+
+    #[test]
+    fn a_waiting_system_and_an_edit_by_hand() {
+        if !is_alone() {
+            return;
+        }
+        let place = configuration();
+        let list = place.folder.join("packages.toml");
+        let (with_vlc, by_hand) =
+            ("[Media]\nmpv = true\nvlc = true\n", "# Mine\n[Media]\nmpv = true\nvlc = true\n");
+        let files = vec![
+            Rewrite { path: list.clone(), before: LIST.into(), after: with_vlc.into() },
+            switches::plan(&place, &turn_on("steam")).unwrap(),
+        ];
+        let action = Action::Add { category: "Media".into(), is_on: true };
+        let waiting = Prepared {
+            system: "/".into(),
+            folder: place.folder.clone(),
+            host: place.host.clone(),
+            switches: turn_on("steam"),
+            programs: vec![Change { list: "packages.toml".into(), name: "vlc".into(), action }],
+            edit: Edit::make(files).unwrap(),
+            ..Prepared::default()
+        };
+        place::remember(&prepared_file(), &waiting).unwrap();
+        let features = fs::read_to_string(switches::file(&place)).unwrap();
+        assert_ne!(features, FEATURES);
+        fs::write(&list, by_hand).unwrap();
+
+        // The list says it already, so it is not written once more.
+        let mut order = Order { place: place.clone(), switches: turn_on("podman"), ..Order::default() };
+        order.include(&waiting);
+        let mut left = order.clone();
+        left.leave_out(&waiting, &[paths::display(&list)]);
+        assert_eq!((left.programs.len(), left.switches.len()), (0, 2));
+        left = order.clone();
+        left.leave_out(&waiting, &[paths::display(&switches::file(&place))]);
+        assert_eq!((left.programs.len(), left.switches), (1, turn_on("podman")));
+
+        // Nothing can be built here, and everything is as it was before.
+        let (problem, changed) = fail(&order);
+        assert!(!problem.title.contains("packages.toml"), "{problem:?}");
+        assert_eq!(changed, Changed::Nothing);
+        assert_eq!(fs::read_to_string(&list).unwrap(), by_hand);
+        assert_eq!(fs::read_to_string(switches::file(&place)).unwrap(), features);
+        assert_eq!(Edit::left_over(), waiting.edit);
+        clean_up().unwrap();
+        assert_eq!(fs::read_to_string(switches::file(&place)).unwrap(), features);
+        assert_eq!(waiting.discard().unwrap(), [paths::display(&list)]);
+        assert_eq!(fs::read_to_string(switches::file(&place)).unwrap(), FEATURES);
+    }
+
+    #[test]
+    fn the_next_build_takes_back_what_is_left() {
+        alone("a_build_after_one_that_was_not_taken_back");
+    }
+
+    #[test]
+    fn a_build_after_one_that_was_not_taken_back() {
+        if !is_alone() {
+            return;
+        }
+        let place = configuration();
+        let file = switches::file(&place);
+        // The note is there, but nobody could write the file.
+        Edit::make(vec![switches::plan(&place, &turn_on("steam")).unwrap()]).unwrap().unwrap();
+        let order = Order { place: place.clone(), switches: turn_on("podman"), ..Order::default() };
+        assert_eq!(fail(&order).1, Changed::Nothing);
+        assert_eq!((fs::read_to_string(&file).unwrap().as_str(), Edit::left_over()), (FEATURES, None));
+
+        // As long as that does not work, nothing else is built.
+        Edit::make(vec![switches::plan(&place, &turn_on("steam")).unwrap()]).unwrap().unwrap();
+        let in_the_way = file.with_file_name(format!(".features.nix.{}.tmp", std::process::id()));
+        fs::create_dir(&in_the_way).unwrap();
+        let (problem, changed) = fail(&order);
+        assert!(problem.reason.contains("could not be put back"), "{problem:?}");
+        assert_eq!(changed, Changed::Configuration);
+        assert!(!fs::read_to_string(&file).unwrap().contains("podman.enable = true"));
+        fs::remove_dir(&in_the_way).unwrap();
+        clean_up().unwrap();
+        assert_eq!((fs::read_to_string(&file).unwrap().as_str(), Edit::left_over()), (FEATURES, None));
+    }
+
+    #[test]
+    fn a_newer_lock_file_is_not_replaced() {
+        alone("a_lock_file_of_somebody_else");
+    }
+
+    #[test]
+    fn a_lock_file_of_somebody_else() {
+        if !is_alone() {
+            return;
+        }
+        let path = configuration().lock();
+        let read = || fs::read_to_string(&path).unwrap();
+        let kept = || {
+            let files = fs::read_dir(paths::state_dir().join("locks")).unwrap().flatten();
+            files.map(|file| fs::read_to_string(file.path()).unwrap()).collect::<Vec<_>>()
+        };
+        assert!(!write_lock(&path, &lock("older"), &lock("new")).unwrap());
+        assert_eq!((read(), kept()), (lock("old"), vec![lock("new")]));
+        fs::remove_dir_all(paths::state_dir().join("locks")).unwrap();
+        assert!(write_lock(&path, &lock("old"), &lock("new")).unwrap());
+        assert_eq!((read(), kept()), (lock("new"), vec![lock("old")]));
+        // Without new sources there is nothing to write.
+        assert!(write_lock(&path, &lock("old"), &lock("old")).unwrap());
+        // Once is enough.
+        assert!(write_lock(&path, &lock("old"), &lock("new")).unwrap());
+        assert_eq!((read(), kept().len()), (lock("new"), 1));
     }
 }

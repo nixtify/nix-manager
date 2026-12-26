@@ -302,7 +302,7 @@ pub fn line_to_copy(attribute: &str) -> String {
 }
 
 /// Finds a list in the configuration. The name comes from the system, and the file can be a link to anywhere.
-fn locate(place: &Place, name: &str) -> Result<PathBuf, Problem> {
+pub(super) fn locate(place: &Place, name: &str) -> Result<PathBuf, Problem> {
     let path = fs::canonicalize(place.folder.join(name)).map_err(|_| {
         let advice = "The system was built with it. Build it again if the list has another place now.";
         Problem::new(format!("{name} is missing"), advice)

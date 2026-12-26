@@ -162,10 +162,13 @@ pub fn run(
         return Err(not_started(&outcome, &words).into());
     }
     set.map_err(|error| {
-        Problem::new("flake.lock could not be written", "Give the folder to your user, then build once more.")
-            .because("The system is new, but your configuration still has the old sources.")
-            .showing(format!("{error:#}"))
-            .after_change()
+        error.downcast::<Problem>().unwrap_or_else(|error| {
+            let advice = "Give the folder to your user, then build once more.";
+            Problem::new("flake.lock could not be written", advice)
+                .because("The system is new, but your configuration still has the old sources.")
+                .showing(format!("{error:#}"))
+                .after_change()
+        })
     })?;
     if !error.is_empty() {
         return Err(Problem::new(error, ASK_FOR_HELP)

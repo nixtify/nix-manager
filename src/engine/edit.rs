@@ -59,35 +59,37 @@ impl Edit {
     }
 
     fn undo_with(&self, note: &Path) -> Result<Vec<String>> {
-        let (mut others, mut result) = (Vec::new(), Ok(()));
-        for file in &self.0 {
-            match fs::read_to_string(&file.path) {
-                Ok(text) if text == file.after => {
-                    let written = write(&file.path, &file.before);
-                    // One that does not work does not keep the others from it.
-                    result = result.and(written);
-                }
-                Ok(text) if text == file.before => {}
-                _ => others.push(paths::display(&file.path)),
-            }
-        }
-        // The note stays if one of them did not work, so that the next start tries it again.
-        result?;
+        // The note stays if one of them did not work, so that somebody tries it again.
+        let others = self.rewrite(|file| (&file.after, &file.before))?;
         forget(note)?;
         Ok(others)
     }
 
-    /// Makes the change once more, unless somebody has changed one of the files since.
-    pub fn redo(self) -> Result<()> {
+    /// Goes from one text to the other, and names the files that have none of the two.
+    fn rewrite(&self, texts: impl Fn(&Rewrite) -> (&String, &String)) -> Result<Vec<String>> {
+        let (mut others, mut result) = (Vec::new(), Ok(()));
+        for file in &self.0 {
+            let (from, to) = texts(file);
+            match fs::read_to_string(&file.path) {
+                // One that does not work does not keep the others from it.
+                Ok(text) if text == *from => result = result.and(write(&file.path, to)),
+                Ok(text) if text == *to => {}
+                _ => others.push(paths::display(&file.path)),
+            }
+        }
+        result.map(|()| others)
+    }
+
+    /// Makes the change once more. The answer names the files that stay as they are, because somebody has changed them
+    /// since.
+    pub fn redo(&self) -> Result<Vec<String>> {
         self.redo_with(&note())
     }
 
-    fn redo_with(self, note: &Path) -> Result<()> {
-        let is_old = |file: &Rewrite| fs::read_to_string(&file.path).is_ok_and(|text| text == file.before);
-        if self.0.iter().all(is_old) {
-            Self::make_with(note, self.0)?;
-        }
-        Ok(())
+    fn redo_with(&self, note: &Path) -> Result<Vec<String>> {
+        // It is about all files, so that it still is the same change.
+        place::remember(note, self)?;
+        self.rewrite(|file| (&file.before, &file.after))
     }
 
     /// The change is there to stay.
@@ -164,13 +166,15 @@ mod tests {
         let (note, folder, files) = start("again");
         let edit = Edit::make_with(&note, files.clone()).unwrap().unwrap();
         edit.undo_with(&note).unwrap();
-        edit.clone().redo_with(&note).unwrap();
+        assert!(edit.redo_with(&note).unwrap().is_empty());
         assert_eq!(texts(&files), ["new", "new"]);
         assert!(note.exists());
         edit.undo_with(&note).unwrap();
         fs::write(&files[0].path, "mine").unwrap();
-        edit.redo_with(&note).unwrap();
-        assert_eq!(texts(&files), ["mine", "old"]);
+        assert_eq!(edit.redo_with(&note).unwrap(), [paths::display(&files[0].path)]);
+        assert_eq!(texts(&files), ["mine", "new"]);
+        // It is still the same change.
+        assert_eq!(place::recall::<Edit>(&note).unwrap(), edit);
         fs::remove_dir_all(folder).unwrap();
     }
 
