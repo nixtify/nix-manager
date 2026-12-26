@@ -65,21 +65,22 @@ impl Place {
     /// brings one of its own.
     pub fn fingerprint(&self) -> String {
         let mut sum = Fingerprint::default().with(&self.host);
-        if self.is_git() {
-            let without_lock = ["--", ".", ":(exclude)flake.lock"];
-            for command in [
-                vec!["rev-parse", "HEAD:./"],
-                [&["diff", "HEAD", "--no-ext-diff", "--binary"][..], &without_lock].concat(),
-            ] {
-                sum = sum.with(run::read(git(&self.folder, &command)).unwrap_or_default());
-            }
-        } else {
-            for (path, time) in newest(&self.folder, 0) {
-                let time = time.and_then(|time| time.duration_since(UNIX_EPOCH).ok()).unwrap_or_default();
-                sum = sum.with(path.as_os_str().as_bytes()).with(time.as_nanos().to_le_bytes());
-            }
+        if let Some((commit, changes)) = self.is_git().then(|| self.git_state()).flatten() {
+            return sum.with(commit).with(changes).to_string();
+        }
+        for (path, time) in newest(&self.folder, 0) {
+            let time = time.and_then(|time| time.duration_since(UNIX_EPOCH).ok()).unwrap_or_default();
+            sum = sum.with(path.as_os_str().as_bytes()).with(time.as_nanos().to_le_bytes());
         }
         sum.to_string()
+    }
+
+    /// What the last commit has in it, and what is different since. The whole repository counts, because files next to
+    /// the folder can be a part of it. `None` if there is no commit yet.
+    fn git_state(&self) -> Option<(String, String)> {
+        let read = |command: &[&str]| run::read(git(&self.folder, command)).ok();
+        let diff = ["diff", "HEAD", "--no-ext-diff", "--binary", "--", ":/", ":(exclude)flake.lock"];
+        Some((read(&["rev-parse", "HEAD^{tree}"])?, read(&diff)?))
     }
 
     /// Files that Nix will not see until Git knows about them.
@@ -191,6 +192,35 @@ mod tests {
         let some = |text: &str| Some(text.to_string());
         assert_eq!(parse("REPO='/home/a b/it'\\''s'\nHOST=desk\n"), (some("/home/a b/it's"), some("desk")));
         assert_eq!(parse("REPO=\"/x\"\n"), (some("/x"), None));
+    }
+
+    #[test]
+    fn every_change_that_a_build_would_see() {
+        let scratch = Scratch::new("fingerprint");
+        let place = Place { folder: scratch.0.join("config"), host: "desk".into() };
+        fs::create_dir_all(&place.folder).unwrap();
+        let mut seen = vec![place.fingerprint()];
+        let mut is_new = |name: &str, text: &str| {
+            // Without a commit, only the times of the files tell.
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            fs::write(place.folder.join(name), text).unwrap();
+            let now = place.fingerprint();
+            let is_new = !seen.contains(&now);
+            seen.push(now);
+            is_new
+        };
+        let git = |command: &[&str]| run::read(git(&scratch.0, command)).unwrap();
+        assert!(is_new("flake.nix", "1"));
+        git(&["init", "-q"]);
+        git(&["add", "."]);
+        assert!(is_new("flake.nix", "2") && is_new("flake.nix", "3"));
+        git(&["add", "."]);
+        git(&["-c", "user.name=a", "-c", "user.email=a", "commit", "-qm", "a"]);
+        assert!(is_new("flake.nix", "4") && !is_new("flake.lock", "new"));
+        // Something next to the folder can be a part of it.
+        fs::write(scratch.0.join("shared.nix"), "1").unwrap();
+        git(&["add", "shared.nix"]);
+        assert!(is_new("../shared.nix", "2") && !is_new("../shared.nix", "2"));
     }
 
     #[test]
