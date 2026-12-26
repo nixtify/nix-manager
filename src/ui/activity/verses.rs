@@ -9,11 +9,15 @@ use std::{
 
 use gtk::{Orientation, gdk, glib, graphene, gsk, pango, prelude::*, subclass::prelude::*};
 
-use super::super::{
-    look, motion,
-    motion::Spring,
-    style::BODY,
-    widgets::{column, px, pxf},
+use super::{
+    super::{
+        look, motion,
+        motion::{Motor, Spring},
+        style::BODY,
+        widgets::{column, px, pxf},
+    },
+    arrival::{Entrance, Exit},
+    pen::moved,
 };
 use crate::engine::live::StepState;
 
@@ -41,13 +45,12 @@ const PAST: f64 = 0.6;
 const COMING: f64 = 0.38;
 const BESIDE: f32 = 0.7;
 
-/// How the content of a step leaves: in this time, and so far up.
-const LEAVES: f64 = 0.16;
-const UP: f64 = 14.0;
-/// How it comes: after this time, from so far below, its parts one after another.
+/// How the content of a step comes: after this time, from so far below, its parts one after another.
 const COMES: f64 = 0.19;
-const DOWN: f64 = 46.0;
+const DOWN: f64 = 40.0;
 const TURN: f64 = 0.07;
+/// A part that comes later waits until the lines below have made room for it.
+const LATER: f64 = 0.12;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Form {
@@ -80,50 +83,87 @@ impl Form {
 #[derive(Default)]
 struct Presence {
     is_here: Cell<bool>,
-    /// Seconds since it began to come or to go.
+    /// Seconds since it began to come.
     passed: Cell<f64>,
-    /// Its parts, with how much light each of them had so far.
-    parts: RefCell<Vec<(Spring, f64)>>,
+    exit: RefCell<Option<Exit>>,
+    /// Its parts, as far as they are visible.
+    parts: RefCell<Vec<Option<Entrance>>>,
     is_still: Cell<bool>,
 }
 
 impl Presence {
     fn is_visible(&self) -> bool {
-        self.is_here.get() || self.passed.get() < LEAVES
+        self.is_here.get() || self.exit.borrow().is_some()
     }
 
+    /// What was still on its way in leaves with as much light as it had.
     fn turn(&self, is_here: bool) {
-        if self.is_here.replace(is_here) != is_here {
-            self.passed.set(0.0);
-            self.parts.borrow_mut().clear();
+        if self.is_here.replace(is_here) == is_here {
+            return;
+        }
+        if is_here {
+            self.begin();
+        } else {
+            self.exit.replace(Some(Exit::default()));
             self.is_still.set(false);
         }
     }
 
+    fn begin(&self) {
+        self.passed.set(0.0);
+        self.exit.take();
+        self.parts.borrow_mut().clear();
+        self.is_still.set(false);
+    }
+
     fn settle(&self) {
-        self.passed.set(f64::MAX);
+        self.exit.take();
+        self.parts.borrow().iter().flatten().for_each(Entrance::end);
         self.is_still.set(true);
     }
 
+    /// Whether everything in it stands in its place.
+    fn stands(&self) -> bool {
+        self.is_here.get() && self.is_still.get()
+    }
+
+    /// Looks which parts can be seen, and says whether there is a new one that has to come in.
+    fn count(&self, visible: &[bool]) -> bool {
+        let mut parts = self.parts.borrow_mut();
+        parts.resize_with(visible.len(), || None);
+        let later = if self.passed.get() > COMES { LATER } else { 0.0 };
+        let mut turn = 0;
+        for (part, _) in
+            parts.iter_mut().zip(visible).filter(|(part, is_visible)| part.is_some() != **is_visible)
+        {
+            *part = part.is_none().then(|| Entrance::after(later + TURN * f64::from(turn)));
+            turn += i32::from(part.is_some());
+        }
+        if turn > 0 {
+            self.is_still.set(false);
+        }
+        turn > 0
+    }
+
     /// It only comes once there `is_room`, because its title may still be on the way through its place.
-    fn step(&self, count: usize, seconds: f64, is_room: bool) -> bool {
+    fn step(&self, seconds: f64, is_room: bool) -> bool {
         if self.is_still.get() {
             return false;
         }
-        let passed = self.passed.get() + seconds;
-        let passed = if self.is_here.get() && !is_room { passed.min(COMES) } else { passed };
-        self.passed.set(passed);
         let moves = if self.is_here.get() {
-            let mut parts = self.parts.borrow_mut();
-            parts.resize_with(count, Default::default);
-            let mut moves = false;
-            for (at, (spring, light)) in parts.iter_mut().enumerate() {
-                moves |= passed <= COMES + TURN * at as f64 || spring.step(1.0, seconds, 170.0, 0.28);
-                *light = spring.at().clamp(*light, 1.0);
-            }
-            moves
+            let before = self.passed.get();
+            let passed = if is_room { before + seconds } else { (before + seconds).min(COMES) };
+            self.passed.set(passed);
+            // Its parts begin when this time is over.
+            let own = (passed - before.max(COMES)).max(0.0);
+            let parts = self.parts.borrow();
+            parts.iter().flatten().fold(passed <= COMES, |moves, part| part.step(own) | moves)
         } else {
-            passed < LEAVES
+            let goes = self.exit.borrow().as_ref().is_some_and(|exit| exit.step(seconds));
+            if !goes {
+                self.exit.take();
+            }
+            goes
         };
         self.is_still.set(!moves);
         moves
@@ -161,9 +201,11 @@ mod imp {
         /// How tall the details of the current step are, if they do not take all the room there is. The next lines
         /// follow right below them.
         pub(super) wanted: Cell<Option<i32>>,
-        /// Whether every line has a place already.
+        /// Whether every line has a place already, and in which height.
         pub(super) is_settled: Cell<bool>,
+        pub(super) height: Cell<i32>,
         pub(super) moves: Cell<bool>,
+        pub(super) motor: OnceCell<Motor<super::Verses>>,
     }
 
     #[glib::object_subclass]
@@ -242,6 +284,12 @@ impl Verses {
             }
         });
         let _ = verses.imp().verses.set(list.collect());
+        let _ = verses.imp().motor.set(Motor::new(&verses, |verses, seconds| {
+            // Until the first allocation, nothing has a place that it could go to.
+            let moves = verses.imp().is_settled.get() && verses.move_on(seconds);
+            verses.imp().moves.set(moves);
+            moves
+        }));
         verses
     }
 
@@ -309,8 +357,7 @@ impl Verses {
     pub fn renew(&self, step: usize) {
         let presence = &self.verses()[step].presence;
         if presence.is_here.get() {
-            presence.turn(false);
-            presence.turn(true);
+            presence.begin();
             self.queue_allocate();
             self.wake();
         }
@@ -379,23 +426,14 @@ impl Verses {
         if !own.is_settled.get() || own.moves.replace(true) {
             return;
         }
-        if !look().animations {
+        if motion::may_play(self) {
+            own.motor.get().inspect(|motor| motor.wake());
+        } else {
             own.moves.set(false);
             self.settle();
             self.queue_allocate();
             self.queue_draw();
-            return;
         }
-        motion::run(self, |verses, seconds| {
-            let moves = verses.move_on(seconds);
-            verses.imp().moves.set(moves);
-            verses.queue_draw();
-            if !moves {
-                // What has left is not needed any more.
-                verses.queue_allocate();
-            }
-            moves
-        });
     }
 
     /// Puts every line where it belongs, without any movement.
@@ -418,16 +456,22 @@ impl Verses {
         for (index, (verse, goal)) in self.verses().iter().zip(goals).enumerate() {
             let place = goal.unwrap_or(f64::from(self.height()));
             let is_room = verse.place.is_near(place, f64::from(px(INNER)));
+            let was_visible = verse.presence.is_visible();
             for is_moving in [
                 verse.place.step(place, seconds, 190.0, 0.16),
                 verse.size.step(f64::from(u8::from(index == current)), seconds, 190.0, 0.2),
                 verse.light.step(self.light(index, goal.is_some()), seconds, 120.0, 0.0),
                 verse.sung.step(verse.part.get(), seconds, 60.0, 0.0),
-                verse.presence.step(children(&verse.body).count(), seconds, is_room),
+                verse.presence.step(seconds, is_room),
             ] {
                 moves |= is_moving;
             }
+            if was_visible && !verse.presence.is_visible() {
+                // What has left is not needed any more.
+                self.queue_allocate();
+            }
         }
+        self.queue_draw();
         moves
     }
 
@@ -444,6 +488,7 @@ impl Verses {
             }
             own.is_settled.set(false);
         }
+        let has_other_height = own.height.replace(height) != height;
         if let Some(verse) = self.verses().get(own.current.get()) {
             let is_full = verse.body.compute_expand(Orientation::Vertical);
             own.wanted.set((!is_full).then(|| verse.body.measure(Orientation::Vertical, width).1));
@@ -464,22 +509,26 @@ impl Verses {
                 verse.body.allocate(width.max(least), tall.max(needed), -1, Some(place));
             }
         }
-        if !own.is_settled.replace(true) {
+        let presence = &self.verses()[own.current.get()].presence;
+        let is_first = !own.is_settled.replace(true);
+        if is_first {
             let is_new = self.verses().iter().all(|verse| verse.light.at() == 0.0);
             self.settle();
-            if is_new && look().animations {
-                let verse = &self.verses()[own.current.get()];
-                verse.presence.passed.set(0.0);
-                verse.presence.is_still.set(false);
-                self.wake();
+            if is_new {
+                presence.begin();
             }
-        } else if !own.moves.get() {
-            let is_right =
-                |(verse, goal): (&Verse, &Option<f64>)| goal.is_none_or(|goal| verse.place.at() == goal);
-            if !self.verses().iter().zip(&goals).all(is_right) {
-                // The window has another height. Nothing springs because of that.
-                self.settle();
-            }
+        }
+        let visible: Vec<bool> =
+            children(self.body(own.current.get())).map(|part| part.is_visible()).collect();
+        let has_new = presence.count(&visible);
+        let is_right =
+            |(verse, goal): (&Verse, &Option<f64>)| goal.is_none_or(|goal| verse.place.at() == goal);
+        if !is_first && has_other_height && !own.moves.get() && !has_new {
+            // The window has another height. Nothing springs because of that.
+            self.settle();
+        } else if has_new || !self.verses().iter().zip(&goals).all(is_right) {
+            // The details of the step need more or less room than before, and the lines below follow.
+            self.wake();
         }
     }
 
@@ -499,34 +548,17 @@ impl Verses {
     /// Draws the content of a step, wherever it is on its way.
     fn show(&self, verse: &Verse, snapshot: &gtk::Snapshot) {
         let presence = &verse.presence;
-        if presence.is_still.get() && presence.is_here.get() {
-            self.snapshot_child(&verse.body, snapshot);
-            return;
+        if presence.stands() {
+            return self.snapshot_child(&verse.body, snapshot);
         }
-        let move_by =
-            |far: f64| graphene::Point::new(0.0, motion::whole(self, f64::from(pxf(1.0)) * far) as f32);
-        if !presence.is_here.get() {
-            let gone = (presence.passed.get() / LEAVES).min(1.0);
-            snapshot.save();
-            snapshot.translate(&move_by(-UP * gone));
-            snapshot.push_opacity(1.0 - gone);
-            self.snapshot_child(&verse.body, snapshot);
-            snapshot.pop();
-            snapshot.restore();
-            return;
-        }
-        for (child, (spring, light)) in children(&verse.body).zip(presence.parts.borrow().iter()) {
-            snapshot.save();
-            snapshot.translate(&graphene::Point::new(0.0, verse.area.get().0 as f32));
-            snapshot.translate(&move_by(DOWN * (1.0 - spring.at())));
-            if *light < 1.0 {
-                snapshot.push_opacity(*light);
+        let (unit, exit) = (f64::from(pxf(1.0)), presence.exit.borrow());
+        let (up, left) = exit.as_ref().map_or((0.0, 1.0), |exit| (exit.up(), exit.light()));
+        for (child, part) in children(&verse.body).zip(presence.parts.borrow().iter()) {
+            let Some(part) = part else { continue };
+            let top = f64::from(verse.area.get().0) + (part.away() * DOWN - up) * unit;
+            moved(self, snapshot, (0.0, top), part.light() * left, |snapshot| {
                 verse.body.snapshot_child(&child, snapshot);
-                snapshot.pop();
-            } else {
-                verse.body.snapshot_child(&child, snapshot);
-            }
-            snapshot.restore();
+            });
         }
     }
 
@@ -590,16 +622,39 @@ mod tests {
     fn content_comes_one_after_another() {
         let presence = Presence::default();
         presence.turn(true);
-        assert!(presence.step(2, COMES + 0.01, false));
-        assert_eq!(presence.parts.borrow()[0].0.at(), 0.0);
-        presence.step(2, 0.01, true);
-        assert!(presence.parts.borrow()[0].0.at() > 0.0);
-        assert_eq!(presence.parts.borrow()[1].0.at(), 0.0);
-        while presence.step(2, 0.02, true) {}
-        assert!(presence.parts.borrow().iter().all(|(spring, light)| (spring.at(), *light) == (1.0, 1.0)));
+        assert!(presence.count(&[true, false, true]));
+        let away = |part: usize| presence.parts.borrow()[part].as_ref().map(Entrance::away);
+        assert!(presence.step(COMES + 0.01, false));
+        assert_eq!((away(0), away(1), away(2)), (Some(1.0), None, Some(1.0)));
+        presence.step(0.02, true);
+        assert!(away(0) < Some(1.0) && away(2) == Some(1.0));
+        while presence.step(0.02, true) {}
+        assert!(presence.stands() && (away(0), away(2)) == (Some(0.0), Some(0.0)));
+        // Nothing is new, and then something is that has to come in on its own.
+        assert!(!presence.count(&[true, false, true]) && presence.count(&[true, true, true]));
+        assert!(!presence.stands() && presence.step(LATER / 2.0, true));
+        assert_eq!((away(0), away(1)), (Some(0.0), Some(1.0)));
+        while presence.step(0.02, true) {}
+        assert_eq!(away(1), Some(0.0));
         presence.turn(false);
-        assert!(presence.is_visible() && presence.step(2, LEAVES / 2.0, false));
-        assert!(!presence.step(2, LEAVES, false) && !presence.is_visible());
+        assert!(presence.is_visible() && presence.step(0.05, false));
+        assert!(!presence.step(9.0, false) && !presence.is_visible());
+    }
+
+    #[test]
+    fn what_never_came_does_not_shine_when_it_leaves() {
+        let presence = Presence::default();
+        assert!(!presence.is_visible());
+        presence.turn(true);
+        presence.count(&[true]);
+        presence.step(COMES / 2.0, true);
+        presence.turn(false);
+        assert!(presence.is_visible() && presence.step(0.05, true));
+        assert_eq!(presence.parts.borrow()[0].as_ref().map(Entrance::light), Some(0.0));
+        presence.turn(true);
+        presence.count(&[true, true]);
+        presence.settle();
+        assert!(presence.stands() && !presence.step(0.1, true));
     }
 
     #[test]

@@ -4,63 +4,64 @@
 use gtk::prelude::*;
 
 use super::{
-    super::{
-        drawings::Blocks,
-        pane::Pane,
-        widgets::{label, set_text},
-        words,
-    },
+    super::{pane::Pane, words},
     names::{Entry, Names},
-    numbers::{Head, THICK},
+    numbers::{Gauge, Head},
+    phrase::{Form, Phrase, Words},
 };
 use crate::engine::live::{Doing, Line, State, Step};
 
 pub struct Sources {
     head: Head,
-    blocks: Blocks,
+    gauge: Gauge,
     pane: Pane,
-    speed: gtk::Label,
+    speed: Phrase,
     names: Names,
 }
 
 impl Sources {
     pub fn new(whole: &gtk::Box) -> Self {
-        let (head, blocks) = (Head::new("00 / 00"), Blocks::new(THICK));
-        let (pane, names) = (Pane::new("Sources"), Names::table());
-        let speed = label("", &["mono", "quiet"]);
+        let (head, gauge) = (Head::new("00 / 00"), Gauge::new());
+        let (pane, names) = (Pane::new("Sources"), Names::table([]));
+        let speed = Phrase::hugging(&["mono", "quiet"]);
         pane.set_aside(&speed);
         pane.add_row(&names);
         // Without an update there are no sources to talk about.
         pane.set_visible(false);
-        blocks.area.set_visible(false);
-        for part in [head.row.upcast_ref::<gtk::Widget>(), blocks.area.upcast_ref(), pane.upcast_ref()] {
+        gauge.area().set_visible(false);
+        for part in [head.row.upcast_ref::<gtk::Widget>(), gauge.area().upcast_ref(), pane.upcast_ref()] {
             whole.append(part);
         }
-        Self { head, blocks, pane, speed, names }
+        Self { head, gauge, pane, speed, names }
     }
 
-    pub fn show(&self, state: &State, step: &Step, reads: bool) {
-        self.blocks.show(state.step_fraction().unwrap_or(0.0));
+    pub fn show(&self, state: &State, step: &Step) {
+        self.gauge.show(state.step_fraction().unwrap_or(0.0));
         let has_sources = !step.lines.is_empty();
-        if !reads && has_sources == self.pane.get_visible() {
-            return;
-        }
         self.pane.set_visible(has_sources);
-        self.blocks.area.set_visible(has_sources);
+        self.gauge.area().set_visible(has_sources);
         self.names.set_rows(step.lines.len());
         self.names.show(step.lines.iter().map(entry).collect());
         let here = step.lines.iter().filter(|line| line.doing == Doing::Done).count();
         let second = match state.received {
-            0 => String::new(),
-            bytes => format!("{} so far", words::size(bytes)),
+            0 => Words::default(),
+            bytes => Words::number(bytes as f64, Form::Size).after(" so far"),
         };
-        if has_sources {
-            let number = format!("{here} / {}", step.lines.len());
-            self.head.show(&number, "sources are here", &second, state.pause());
+        let (number, first) = if has_sources {
+            let number = Words::number(here as f64, Form::Of(step.lines.len(), " / "));
+            (number, "sources are here".into())
         } else {
-            self.head.show("", &state.now, &second, state.pause());
-        }
-        set_text(&self.speed, state.speed().map(words::rate).as_deref().unwrap_or_default());
+            (Words::default(), state.now.clone().into())
+        };
+        self.head.show(number, first, second, state.pause());
+        self.speed.say(state.speed().map(words::rate).unwrap_or_default());
+    }
+
+    /// Nobody will ask it again.
+    pub fn settle(&self) {
+        self.head.settle();
+        self.gauge.settle();
+        self.names.settle();
     }
 }
 

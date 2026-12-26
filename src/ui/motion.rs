@@ -61,6 +61,45 @@ pub fn run<W: IsA<gtk::Widget>>(widget: &W, step: impl Fn(&W, f64) -> bool + 'st
     });
 }
 
+/// Moves something on by some seconds, and says whether it still moves.
+type Step<W> = Rc<dyn Fn(&W, f64) -> bool>;
+
+/// Moves one widget on before every picture, for as long as there is something to move. What is on its way while nobody
+/// can see it waits, and goes on from there.
+pub struct Motor<W: IsA<gtk::Widget>> {
+    widget: glib::WeakRef<W>,
+    step: Step<W>,
+    runs: Rc<Cell<bool>>,
+}
+
+impl<W: IsA<gtk::Widget>> Clone for Motor<W> {
+    fn clone(&self) -> Self {
+        Self { widget: self.widget.clone(), step: Rc::clone(&self.step), runs: Rc::clone(&self.runs) }
+    }
+}
+
+impl<W: IsA<gtk::Widget>> Motor<W> {
+    /// `step` says whether something still moves. It belongs to the widget, so it must not keep that alive.
+    pub fn new(widget: &W, step: impl Fn(&W, f64) -> bool + 'static) -> Self {
+        let motor = Self { widget: widget.downgrade(), step: Rc::new(step), runs: Rc::default() };
+        let again = motor.clone();
+        widget.connect_map(move |_| again.wake());
+        motor
+    }
+
+    pub fn wake(&self) {
+        let Some(widget) = self.widget.upgrade().filter(WidgetExt::is_mapped) else { return };
+        if self.runs.replace(true) {
+            return;
+        }
+        let (step, runs) = (Rc::clone(&self.step), Rc::clone(&self.runs));
+        run(&widget, move |widget, seconds| {
+            runs.set(widget.is_mapped() && step(widget, seconds));
+            runs.get()
+        });
+    }
+}
+
 /// Does something again and again, but only while the widget is on the screen.
 pub fn repeat<W: IsA<gtk::Widget>>(widget: &W, every: Duration, step: impl Fn(&W) + 'static) {
     let (step, running) = (Rc::new(step), Rc::new(Cell::new(None::<glib::SourceId>)));

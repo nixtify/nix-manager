@@ -60,10 +60,13 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
     index and at once, the second in the background and for the chosen program only.
   - `activity/` is the page of a job. `stage.rs` has everything while it runs, and stays when the job is over.
     `verses.rs` are its steps, each with its details: `sources.rs` to look up, `load.rs` to download and build, and
-    `counting.rs` for all others. `lanes.rs` has the packages in progress, `seats.rs` says who gets a row, `latest.rs` is
-    what is done. After that come `review.rs` with the list from `brings.rs`, `landing.rs` or `failure.rs`. `pen.rs`
-    writes for parts that draw themselves. Numbers change once in a second and all together (`Beat`), only drawings move
-    in between.
+    `counting.rs` for all others, with the largest things from `ranking.rs`. `lanes.rs` has the packages in progress,
+    each a `lane.rs`, and `seats.rs` says who gets a row. `latest.rs` is what is done. After that come `review.rs` with
+    the list from `brings.rs`, `landing.rs` or `failure.rs`.
+  - What moves on that page: `flow.rs` has numbers that run to their goal and says when words may change, `arrival.rs`
+    the rhythm in which rows come and how they come and go. Both know no clock and no GTK, so they have tests.
+    `phrase.rs` is a line of text with such a number, `names.rs` a list of `row.rs`, and `pen.rs` writes and fades for
+    parts that draw themselves.
   - `dots/`: `known.rs` has what is known and chosen, `loading.rs` reads it, `orders.rs` asks and starts what changes
     something, and the others show one part each.
   - `performance/`: `mod.rs` is the page, `feed.rs` asks for numbers while somebody can see it, and `record.rs` keeps the
@@ -95,6 +98,10 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
   nothing about the size of text.
 - What moves is moved by whole pixels of the monitor (`motion::whole`), and what comes in never gets darker again
   (`motion::light_up`). Otherwise lines flicker.
+- The page of a job never beats like a heart. What asks about the job only says where everything goes (`Flow::aim`,
+  `Names::bring`), and a `Motor` takes it there. Numbers run, rows come one after another (`Turns`), and words change
+  each at their own time (`Calm`). Everything is counted in seconds, not in pictures. Without animations, the same
+  things jump when `Calm` says so.
 - Text is drawn without hinting (`whole_letters`). Without that, GTK cuts letters off at the top.
 - Slow work runs through `App::start` or `background`, never in the thread of the window. One job at a time.
 - The first answer has to be there in a moment. Show what is cached or guessed, say so, and make it exact later.

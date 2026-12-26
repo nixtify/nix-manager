@@ -5,26 +5,18 @@ use std::{cell::Cell, cmp::Reverse, time::Instant};
 use gtk::prelude::*;
 
 use super::{
-    super::{
-        pane::Pane,
-        widgets::{label, set_text},
-        words,
-    },
+    super::{pane::Pane, words},
     names::{Entry, Names},
+    phrase::{Phrase, Words},
 };
-use crate::engine::{
-    live::{Item, ItemKind, ItemState, State},
-    nixlog::figure,
-};
+use crate::engine::live::{Item, ItemKind, ItemState, State};
 
-/// More than this at once would be too fast to read. The largest ones come in, and the others are only counted.
-const TOGETHER: usize = 3;
 /// So many of what was done before anybody looked are there at once.
 const BEFORE: usize = 40;
 
 pub struct Latest {
     pub pane: Pane,
-    count: gtk::Label,
+    count: Phrase,
     names: Names,
     /// When the last package that was looked at was done.
     seen: Cell<Option<Instant>>,
@@ -32,21 +24,31 @@ pub struct Latest {
 
 impl Latest {
     pub fn new() -> Self {
-        let (pane, names, count) = (Pane::new("Done"), Names::stack(), label("", &["mono", "quiet"]));
+        let (pane, names, count) = (Pane::new("Done"), Names::stack(), Phrase::hugging(&["mono", "quiet"]));
         pane.set_aside(&count);
         pane.add_row(&names);
         pane.set_vexpand(true);
         Self { pane, count, names, seen: Cell::default() }
     }
 
-    /// Runs together with the counters, so that all of them say the same.
+    /// The largest of what is new comes in, as many as can be read. The others are only counted.
     pub fn show(&self, state: &State) {
         let done = || state.items.iter().filter(|item| item.state == ItemState::Done);
-        set_text(&self.count, &figure(done().count()));
+        self.count.say(Words::count(done().count()));
         let seen = self.seen.replace(done().filter_map(|item| item.ended).max());
-        let new = done().filter(|item| item.ended > seen).collect();
-        let most = if seen.is_none() { BEFORE } else { TOGETHER };
-        self.names.push(largest(new, most).into_iter().map(entry).collect());
+        let new: Vec<&Item> = done().filter(|item| item.ended > seen).collect();
+        let most = self.names.free();
+        if seen.is_none() && new.len() > most {
+            self.names.show(largest(new, BEFORE).into_iter().map(entry).collect());
+        } else {
+            self.names.bring(largest(new, most).into_iter().rev().map(entry).collect());
+        }
+    }
+
+    /// Nobody will ask it again.
+    pub fn settle(&self) {
+        self.count.settle();
+        self.names.settle();
     }
 }
 
