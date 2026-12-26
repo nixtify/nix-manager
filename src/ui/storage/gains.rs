@@ -227,7 +227,8 @@ impl Gains {
         }
         let shared = data.usage.shared();
         let text = format!("{} more once all builds and old programs are gone", words::size(shared));
-        set_text(&self.shared, if shared >= SMALL { &text } else { "" });
+        set_text(&self.shared, &text);
+        self.shared.set_visible(shared >= SMALL);
     }
 }
 
