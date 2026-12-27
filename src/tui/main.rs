@@ -18,7 +18,7 @@ use std::{
     process::ExitCode,
 };
 
-use nix_manager::{TITLE, config, engine, paths, util, view};
+use nix_manager::{TERMINAL, config, engine, paths, util, view};
 
 const HELP: &str = "\
 Programs, switches, updates and generations of a NixOS system that is built from a flake.
@@ -33,7 +33,7 @@ fn main() -> ExitCode {
     let place = match (arguments.next().as_deref(), arguments.next()) {
         (None, _) => None,
         (Some("--help" | "-h"), _) => return say(HELP),
-        (Some("--version" | "-V"), _) => return say(&format!("{TITLE} {}", env!("CARGO_PKG_VERSION"))),
+        (Some("--version" | "-V"), _) => return say(&format!("{TERMINAL} {}", env!("CARGO_PKG_VERSION"))),
         (Some(place), None) if !place.starts_with('-') => Some(place.to_string()),
         _ => return fail(HELP),
     };
