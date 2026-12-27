@@ -116,7 +116,8 @@ pkgs.testers.runNixOSTest {
           press("ret")
           see("Switch to it now")
           press("ret")
-          see("Password: ")
+          # The question of the login is still there, above this one.
+          see(r"(?s)asks for the password.*Password: ")
           machine.send_chars("secret\n")
           see("Your new system is running")
           assert running() == other
