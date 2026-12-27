@@ -479,7 +479,7 @@ fn commits_of_others_are_only_sent_after_a_yes() {
     let before = git(&lab.desk.repo.folder, &["log", "--format=%H"]);
     for direction in [Direction::Send, Direction::Both] {
         let problem = lab.desk.refusal(direction);
-        assert!(problem.title.contains("do not belong to the dots") && problem.excerpt == "Not finished");
+        assert!(problem.title.contains("do not belong to the dots") && &*problem.excerpt == "Not finished");
     }
     assert_eq!(
         (lab.sent(), git(&lab.desk.repo.folder, &["log", "--format=%H"])),
@@ -530,7 +530,7 @@ fn what_somebody_has_changed_in_a_merge_needs_a_yes_too() {
     desk.put("other.nix", "a private line\n");
     desk.commit("With three sides");
     assert_eq!(foreign(), [("With three sides".into(), other())]);
-    assert_eq!(desk.refusal(Direction::Send).excerpt, "With three sides");
+    assert_eq!(&*desk.refusal(Direction::Send).excerpt, "With three sides");
     assert_eq!(lab.sent(), ["dots: laptop", "Start"]);
 }
 

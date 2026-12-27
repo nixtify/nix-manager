@@ -6,6 +6,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, btree_map},
     fs::{self, OpenOptions},
     io::{ErrorKind, Write},
+    iter,
     path::{Component, Path, PathBuf},
 };
 
@@ -69,6 +70,8 @@ pub struct List {
     pub name: String,
     /// No other computer reads it.
     pub is_own: bool,
+    /// Its programs are for one user only, and can come from packages with settings of their own.
+    pub is_of_user: bool,
     /// Also those with nothing in them.
     pub categories: Vec<String>,
     /// Why it cannot be read. Its programs are missing then.
@@ -245,7 +248,8 @@ impl Lists {
             lists.allowed.extend(content.allowed);
             of_users.extend(content.is_of_user.then_some(name.as_str()));
             let (is_own, categories) = (is_own(place, name), content.categories);
-            lists.files.push(List { name: name.clone(), is_own, categories, problem });
+            let is_of_user = content.is_of_user;
+            lists.files.push(List { name: name.clone(), is_own, is_of_user, categories, problem });
         }
         let built = known.map(Known::programs);
         // Nobody knows what is in a list that cannot be read.
@@ -266,6 +270,30 @@ impl Lists {
         self.programs.iter().find(|program| program.name == name)
     }
 
+    /// How the lines of a program stand once these changes are made, by the name of the list.
+    pub(super) fn standing(&self, program: &str, changes: &[Change]) -> BTreeMap<String, Line> {
+        let mut standing: BTreeMap<String, Line> = BTreeMap::new();
+        let known = self.programs.iter().find(|known| known.name == program);
+        for line in known.into_iter().flat_map(Program::lines) {
+            let other = standing.entry(line.list.clone()).or_insert_with(|| line.clone());
+            other.is_on |= line.is_on;
+        }
+        for Change { list, action, .. } in changes.iter().filter(|change| change.name == program) {
+            match (action, standing.get_mut(list)) {
+                (Action::Add { category, is_on, form }, _) => {
+                    let (list, category, form) = (list.clone(), category.clone(), form.clone());
+                    standing.insert(list.clone(), Line { list, category, is_on: *is_on, form });
+                }
+                (Action::Remove, _) => _ = standing.remove(list),
+                (Action::Switch(is_on), Some(line)) => line.is_on = *is_on,
+                (Action::Move { category }, Some(line)) => line.category.clone_from(category),
+                (Action::Turn(form), Some(line)) => line.form = form.clone(),
+                _ => {}
+            }
+        }
+        standing
+    }
+
     /// What the next build brings or takes away, because somebody has written that into a list.
     pub fn not_built(&self) -> impl Iterator<Item = &String> {
         let is_new = |program: &&Program| program.state == State::NotBuilt;
@@ -284,6 +312,11 @@ impl Lists {
 }
 
 impl Program {
+    /// All lines for it, the one that counts first.
+    pub fn lines(&self) -> impl Iterator<Item = &Line> {
+        iter::once(&self.line).chain(&self.others)
+    }
+
     /// Takes all lines for one program. One that is on is enough for the system, and else the first one counts.
     fn from<'a>(
         name: String,

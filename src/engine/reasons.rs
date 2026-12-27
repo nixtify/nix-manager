@@ -68,6 +68,11 @@ fn is_short(facts: &Facts, _: &Known) -> bool {
     facts.get("text").is_some_and(|text| text.chars().count() <= TITLE && !text.contains('\n'))
 }
 
+/// A sentence that begins like the one about a package is about something else.
+fn is_one_word(facts: &Facts, _: &Known) -> bool {
+    facts.get("name").is_some_and(|name| !name.contains([' ', '\'']))
+}
+
 fn is_same_package(facts: &Facts, _: &Known) -> bool {
     facts.get("one").map(known::package) == facts.get("two").map(known::package)
 }
@@ -127,7 +132,8 @@ pub const BUILDS: &[Rule] = &[
     when(FULL, "The disk is full")
         .because("There was no room left while {package} was built.")
         .advice("Free some space on the page Storage, then try again.")
-        .after_change(),
+        .after_change()
+        .blames_no_package(),
     when(
         &[
             "Killed signal terminated program",
@@ -176,7 +182,8 @@ pub const BUILDS: &[Rule] = &[
         "The source of {package} cannot be downloaded",
     )
     .because("The name {url} is not known here, or there is no connection to the internet.")
-    .advice("Look whether you are online, then try again."),
+    .advice("Look whether you are online, then try again.")
+    .blames_no_package(),
     when(&["cannot download {*} from any mirror"], "The source of {package} cannot be downloaded")
         .because("None of the servers that should have it gave it out.")
         .advice(LATER),
@@ -606,7 +613,8 @@ pub const MESSAGES: &[Rule] = &[
     .after_change()
     .blames_nixpkgs()
     .shows_nothing(),
-    when(&["'{name}' has been removed {why*}", "'{name}' was removed {why*}"], "{name} is gone from nixpkgs")
+    when(REMOVED, "{name} is gone from nixpkgs")
+        .only_if(is_one_word)
         .because("It was removed {why:first}")
         .advice("Remove it from the configuration, or take something else.")
         .after_change()
@@ -692,6 +700,14 @@ pub const MESSAGES: &[Rule] = &[
         .because("Nix noticed it in {place:place}. What leads there begins in {near:file}.")
         .advice("Look at what is new in this file. If nothing is, wait for the next update.")
         .after_change(),
+];
+
+const REMOVED: &[&str] = &[
+    "'{name}' has been removed, {why*}",
+    "'{name}' has been removed {why*}",
+    "'{name}' was removed {why*}",
+    "{name} has been removed, {why*}",
+    "{name} has been removed {why*}",
 ];
 
 const MISSING: &[&str] = &[

@@ -28,6 +28,7 @@ use super::{
     root, run,
     store::{self, Changes},
     switches::{self, Values},
+    without::{self, Scene},
 };
 use crate::{
     paths, util,
@@ -220,7 +221,8 @@ pub fn work_out(
             suspect(&mut reader, &lock_text, updates);
             let recipe = nixlog::follow(command, cancel, &mut reader);
             let _ = fs::remove_file(&lock_file);
-            let recipe = recipe?;
+            let scene = Scene { place, lock: &lock_text, live, cancel };
+            let recipe = recipe.map_err(|error| without::find(error, &reader.clues, None, &scene))?;
             let (files, counts) = {
                 let state = live.lock();
                 (state.reading.all(), state.reading.counts())
@@ -431,7 +433,9 @@ fn build(
     let mut reader = Reader::new(live);
     reader.failure.known.folder.clone_from(&place.folder);
     suspect(&mut reader, &lock_after, &order.updates);
-    nixlog::follow(command, cancel, &mut reader)?;
+    let scene = Scene { place, lock: &lock_after, live, cancel };
+    nixlog::follow(command, cancel, &mut reader)
+        .map_err(|error| without::find(error, &reader.clues, Some(&worked), &scene))?;
     let count = reader.plan.fetches.len().max(live.lock().items.len());
     live.result(match count {
         0 => "Everything was there".into(),

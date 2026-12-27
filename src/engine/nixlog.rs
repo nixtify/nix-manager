@@ -12,7 +12,7 @@ use anyhow::Result;
 use serde::Deserialize;
 
 use super::{
-    explain::{self, Build, Failure, Problem},
+    explain::{self, Build, Clues, Failure, Problem},
     known::Known,
     live::{Doing, ItemKind, ItemState, Live},
     run::{self, Outcome},
@@ -131,6 +131,8 @@ pub struct Reader {
     received: u64,
     expected: u64,
     pub failure: Failure,
+    /// What is left of it once it is explained.
+    pub clues: Clues,
     /// Whether the plan becomes tiles.
     shows_plan: bool,
 }
@@ -145,6 +147,7 @@ impl Reader {
             received: 0,
             expected: 0,
             failure: Failure::default(),
+            clues: Clues::default(),
             shows_plan: true,
         }
     }
@@ -159,7 +162,9 @@ impl Reader {
         let mut failure = std::mem::take(&mut self.failure);
         failure.known = Known { folder, ..Known::here() };
         (failure.code, failure.signal) = (outcome.code, outcome.signal);
-        failure.explain()
+        let (problem, clues) = failure.explain_with_clues();
+        self.clues = clues;
+        problem
     }
 
     pub fn line(&mut self, line: &str) {
@@ -549,7 +554,7 @@ mod tests {
         assert!(live.lock().items.iter().all(|item| item.took.is_some() == (item.name != "good")));
         let problem = reader.failure.explain();
         assert_eq!(problem.title, "bad 1.0 could not be built");
-        assert_eq!(problem.excerpt, "it broke");
+        assert_eq!(&*problem.excerpt, "it broke");
     }
 
     #[test]

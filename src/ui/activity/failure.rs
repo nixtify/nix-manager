@@ -15,7 +15,7 @@ use super::{
     },
     stage::Stage,
 };
-use crate::engine::{explain::Again, history::Task, live::StepState};
+use crate::engine::{explain::Again, history::Task, live::StepState, without::Detour};
 
 /// Says why, below the step where it stopped.
 pub fn show(app: &App, stage: &Stage, finished: &Finished) {
@@ -70,12 +70,27 @@ pub fn answers(app: &Rc<App>, finished: &Finished) -> Bar {
     let again = once_more("refresh", "Try again", task.clone());
     let others = problem.source.as_ref().and_then(|source| task.without(source));
     let others = others.map(|others| once_more("download", "Update the others", others));
+    let anyway = |doubt| task.despite(doubt).map(|task| once_more("next", "Go on anyway", task));
+    let detour = app.data.borrow().home.lists().and_then(|lists| Detour::of(problem, task, lists));
+    if let Some(detour) = detour {
+        let going = Rc::clone(app);
+        let them = if detour.programs.len() == 1 { "it" } else { "them" };
+        let (text, hint) = (detour.text(), detour.hint());
+        let around = Action::new("", text, move || going.go_around(detour.clone())).ready(is_ready);
+        let anyway = match problem.again {
+            Again::Despite(doubt) => anyway(doubt),
+            _ => None,
+        };
+        // Where it is narrow, the others keep their symbols, so that this one has room for words.
+        let rest = [Some(copy), others, anyway, Some(again)].into_iter().flatten().map(|one| one.short(""));
+        let around = around.short(format!("Go on without {them}")).hint(hint);
+        return rest.fold(bar, Bar::action).action(around.best());
+    }
     match (problem.again, others) {
         (Again::AfterChange, None) => bar.action(again).action(copy.best()),
         (Again::AfterChange, Some(others)) => bar.action(copy).action(again).action(others.best()),
         (Again::Despite(doubt), others) => {
-            let anyway = task.despite(doubt).map(|task| once_more("next", "Go on anyway", task));
-            let bar = others.into_iter().chain(anyway).fold(bar.action(copy), Bar::action);
+            let bar = others.into_iter().chain(anyway(doubt)).fold(bar.action(copy), Bar::action);
             bar.action(again.best())
         }
         (Again::Helps, others) => others.into_iter().fold(bar.action(copy), Bar::action).action(again.best()),

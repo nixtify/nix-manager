@@ -24,7 +24,7 @@ While it is built, you see each step with its numbers, and a logo of NixOS fills
 
 If something goes wrong, you read what happened, why, what helps, and whether anything was changed. Some problems are
 found before the build starts, such as a file that Git does not know or a disk that is too full. If one source is to
-blame, you can update the others.
+blame, you can update the others. If it is one of your programs, one button switches it off and builds everything else.
 
 The window is made for Wayland. It follows the colors, corners and font of
 [Noctalia](https://github.com/noctalia-dev/noctalia) if you use it.

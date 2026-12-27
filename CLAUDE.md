@@ -16,7 +16,8 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
     different into the groups that people think in.
   - `explain.rs` turns errors into a `Problem` that people understand. `reasons.rs` has the texts as rules, `rules.rs`
     finds the one that fits, `known.rs` gives names to what Nix names by its path, `blame.rs` says which source brought
-    it. `failures.txt` has real failures and what comes out of each.
+    it. `failures.txt` has real failures and what comes out of each. `without.rs` finds the programs of the lists that a
+    job stops at, and makes the same job without them.
   - `changed.rs`: what a job has changed, by comparing before and after.
   - `store.rs`: the graph of the store, and the difference between two systems. `preview.rs` guesses the difference
     before anything is downloaded, with the list of packages from `index.rs`.
