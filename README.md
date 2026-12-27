@@ -17,7 +17,7 @@
   has changed here and there, bring both sides together, and get an earlier version back.
 - **Performance**: processor, graphics card, memory, disks and network, and all programs with what they need. It shows
   which programs still run an old version after an update, and can halt or end them.
-- **System**: the switches of configurations that work with `nxctl`.
+- **System**: the settings of your configuration that you want to switch with a click. You decide which these are.
 
 An update is built first. Then you see every change and decide whether to switch now, after a restart or not at all.
 While it is built, you see each step with its numbers, and a logo of NixOS fills up with the finished packages.
@@ -108,6 +108,39 @@ empty one for you and shows this line. What belongs into it is up to you: a brow
 There can be one list for all computers and one for each. A list in `hosts/desk/` is only for the computer `desk`. A program
 is in the system if it is on in one of them.
 
+## Your switches
+
+The page System works the same way. You choose the settings that are switches, and write them into a file of their own,
+such as `switches.nix`:
+
+```nix
+# nix-manager: switches
+{ ... }:
+{
+  # Desktop
+  my.desktop.compositors = [ "niri" "sway" ];
+  my.desktop.defaultSession = "niri";
+
+  # Gaming
+  programs.steam.enable = true;
+  programs.gamemode.enable = false; # More power for games
+}
+```
+
+This is a module for NixOS too, and any module of yours becomes such a file with the first line at its top. The page can
+also make a first one for you, and shows the line that imports it. Options of your own work like those of NixOS.
+
+- Whatever is set to `true` or `false`, to a text or to a list of texts is on the page. Everything else in the file stays
+  as it is and is not shown.
+- Categories work as in the lists of programs.
+- A remark behind a setting is what the page says about it. Without one, it takes the description of the option.
+- What stands below a switch belongs to it: `my.games.steam.enable` is a part of `my.games.enable`.
+- A text can be chosen if its option allows only some, like one with `types.enum`.
+- If a list and a single text have the same choices, the text is always one of the list.
+
+Descriptions, choices and what your system uses right now need `programs.nix-manager.enable`, and one rebuild with the
+file. Until then you can switch what is on or off.
+
 ## Use
 
 ```bash
@@ -120,8 +153,18 @@ nix-manager panel updates  # open the side panel on a page
 The pages are `overview`, `updates`, `generations`, `storage`, `programs`, `dots`, `performance`, `system` and
 `settings`. The side panel is a good fit for a key of your compositor. It closes with `Esc` or a click beside it.
 
-It finds your configuration in `/etc/nixos`, or in the folder that `/etc/nxctl.conf` names. Any other folder can be set in
-the settings.
+It finds your configuration in `/etc/nixos`. If it is somewhere else, choose the folder in the settings, or let the system
+say it:
+
+```nix
+programs.nix-manager.flake = "/home/me/nixos"; # or "/home/me/nixos#desk", if the computer has another name there
+```
+
+Without that, it takes the folder in `NH_FLAKE` or `FLAKE`. Inputs that you like to update together can have a name:
+
+```nix
+programs.nix-manager.sourceGroups.desktop = [ "niri" "stylix" ];
+```
 
 | Key | |
 |---|---|
@@ -201,8 +244,8 @@ noctalia msg plugins enable nixtify/nix-manager
   you get can bring their own, but never replace one that you have not committed.
 - **Your generations**, when you switch, go back or remove some.
 - **Your own profile**, when you install, update or remove a program.
-- **The switches of `features.nix`**, only if your configuration works with `nxctl` and only those that you change.
-- **Your lists of programs**, one line for each change. A new list is made known to Git with `git add`.
+- **Your files with switches**, only the values that you change.
+- **Your lists of programs**, one line for each change. A new file of either kind is made known to Git with `git add`.
 - **The dots**, only if your configuration works with `dots` and only when you ask. A sync commits what has changed in
   the folder `config/` of its repository and pushes it. Other commits go along only after a yes, and what is replaced is
   kept in `~/.local/state/nix-manager/dots`. What others have changed in the rest of the repository comes with their

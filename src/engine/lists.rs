@@ -3,35 +3,30 @@
 //! together with everything else that belongs to an order. Whatever else the configuration installs is not in here.
 
 use std::{
-    collections::{BTreeMap, BTreeSet, btree_map},
-    fs::{self, OpenOptions},
-    io::{ErrorKind, Write},
-    path::{Component, Path, PathBuf},
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
 };
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-pub use super::listfile::{Action, Change, Form, Release};
 use super::{
-    ahead,
     edit::Rewrite,
     explain::Problem,
     generations, index,
     listfile::{self, Content, Entry},
+    marked::{self, Texts},
     place::{self, Place},
-    run::{self, git},
 };
-use crate::paths;
+pub use super::{
+    listfile::{Action, Change, Form, Release},
+    marked::Proposal,
+};
 
 /// What the module for NixOS writes down about the lists. It is a part of the system itself.
 const KNOWN: &str = "etc/nix-manager/programs.json";
 /// The list that is offered to somebody who has none.
 const FIRST: &str = "programs.nix";
-/// Longer than any list that a person made.
-const LONGEST: u64 = 1 << 20;
-/// Words of configurations that take in every file they find, so that no file has to be named.
-const TAKES_ALL: [&str; 3] = ["import-tree", "readDir", "listFilesRecursive"];
 
 /// Where programs can be written down on this computer.
 #[derive(Clone, Debug, PartialEq)]
@@ -107,18 +102,6 @@ pub enum State {
     Unknown,
 }
 
-/// How to start with a first list.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Proposal {
-    pub file: PathBuf,
-    /// The place in the configuration, such as `hosts/desk/programs.nix`.
-    pub name: String,
-    /// What somebody has to write into a file next to it, because the configuration belongs to them.
-    pub line: String,
-    /// There is such a file already, so only the line is missing.
-    pub is_made: bool,
-}
-
 /// The file that the module leaves in the system.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -132,11 +115,6 @@ struct Known {
 impl Known {
     fn of(system: &str) -> Option<Self> {
         place::recall(&Path::new(system).join(KNOWN))
-    }
-
-    /// The configuration can be a folder in something larger, and Nix sees all of it.
-    fn text(&self, name: &str) -> Option<&String> {
-        self.lists.iter().find(|(own, _)| Path::new(own).ends_with(name)).map(|(_, text)| text)
     }
 
     /// How each program was installed when the system was built. Those that were off are missing.
@@ -165,63 +143,15 @@ impl Home {
             let used = found.into_iter().filter(|(_, is_used)| *is_used).map(|(name, _)| name);
             return Self::Lists(Lists::read(place, &used.collect::<Vec<_>>(), known));
         }
-        Self::NoList(Proposal::of(place, found.into_iter().next_back().map(|(name, _)| name)))
+        let made = found.into_iter().next_back().map(|(name, _)| name);
+        Self::NoList(Proposal::of(place, made, FIRST, listfile::empty()))
     }
 }
 
-/// The lists of this computer by their places in the configuration, and whether anything leads to each of them. The one
-/// of this computer alone comes last.
+/// The lists of this computer, and whether anything leads to each of them.
 fn names(place: &Place, known: Option<&Known>) -> Vec<(String, bool)> {
-    let texts: Vec<(String, String)> = place
-        .nix_files()
-        .into_iter()
-        .filter_map(|name| {
-            let text = read(&name, &place.folder.join(&name)).ok()?;
-            Some((name, text))
-        })
-        .collect();
-    let was_built = |name: &str| known.is_some_and(|known| known.text(name).is_some());
-    let flake = fs::read_to_string(place.folder.join("flake.nix")).unwrap_or_default();
-    let is_ours = |name: &str, text: &str| {
-        listfile::is_marked(text) && (was_built(name) || !is_of_another(place, &flake, name))
-    };
-    let mut names: Vec<&String> =
-        texts.iter().filter(|(name, text)| is_ours(name, text)).map(|(name, _)| name).collect();
-    names.sort_by_key(|name| (is_own(place, name), name.matches('/').count(), *name));
-    let takes_all = texts.iter().any(|(_, text)| TAKES_ALL.iter().any(|word| text.contains(word)));
-    let named: BTreeSet<PathBuf> = if names.is_empty() {
-        BTreeSet::new()
-    } else {
-        let folder = |name: &str| place.folder.join(name).parent().map(Path::to_path_buf);
-        let named = |(name, text): &(String, String)| Some(ahead::named_files(text, &folder(name)?));
-        texts.iter().filter_map(named).flatten().collect()
-    };
-    let is_used = |name: &str| takes_all || was_built(name) || named.contains(&place.folder.join(name));
-    names.into_iter().map(|name| (name.clone(), is_used(name))).collect()
-}
-
-/// Whether it stands in a folder with the name of this computer.
-fn is_own(place: &Place, name: &str) -> bool {
-    Path::new(name).components().any(|part| part == Component::Normal(place.host.as_ref()))
-}
-
-/// Whether it belongs to another computer. The folder of this one is next to the other one then.
-fn is_of_another(place: &Place, flake: &str, name: &str) -> bool {
-    let is_other = |folder: &Path| {
-        let own = folder.with_file_name(&place.host);
-        let other = folder.file_name().unwrap_or_default().to_string_lossy();
-        let is_next = !other.is_empty() && *other != *place.host && place.folder.join(own).is_dir();
-        // A folder with what all of them share can be next to it as well. The flake calls only computers by their name.
-        is_next && (is_called(flake, &other) || !is_called(flake, &place.host))
-    };
-    !is_own(place, name) && Path::new(name).ancestors().skip(1).any(is_other)
-}
-
-/// Whether a text of Nix has this name in it, other than as a part of a path.
-fn is_called(text: &str, name: &str) -> bool {
-    let is_part = |letter: char| letter.is_alphanumeric() || "_-/".contains(letter);
-    let code = text.lines().filter(|line| !line.trim_start().starts_with('#'));
-    code.flat_map(|line| line.split(|letter| !is_part(letter))).any(|word| word == name)
+    let was_built = |name: &str| known.is_some_and(|known| marked::of_system(&known.lists, name).is_some());
+    marked::find(place, listfile::MARK, was_built)
 }
 
 impl Lists {
@@ -234,7 +164,7 @@ impl Lists {
         let mut entries: BTreeMap<String, Vec<Line>> = BTreeMap::new();
         let mut of_users: BTreeSet<&str> = BTreeSet::new();
         for name in names {
-            let text = locate(place, name).and_then(|path| read(name, &path));
+            let text = marked::locate(place, name).and_then(|path| marked::read(name, &path));
             let (content, problem) = match text.and_then(|text| listfile::read(name, &text)) {
                 Ok(content) => (content, None),
                 Err(problem) => (Content::default(), Some(problem)),
@@ -244,7 +174,7 @@ impl Lists {
             }
             lists.allowed.extend(content.allowed);
             of_users.extend(content.is_of_user.then_some(name.as_str()));
-            let (is_own, categories) = (is_own(place, name), content.categories);
+            let (is_own, categories) = (marked::is_own(place, name), content.categories);
             lists.files.push(List { name: name.clone(), is_own, categories, problem });
         }
         let built = known.map(Known::programs);
@@ -307,127 +237,56 @@ impl Line {
     }
 }
 
-impl Proposal {
-    /// A computer with a folder of its own gets a list of its own.
-    fn of(place: &Place, made: Option<String>) -> Self {
-        let own =
-            |name: &String| Path::new(name).parent().is_some_and(|folder| folder.ends_with(&place.host));
-        let folder = || {
-            let mut names = place.nix_files();
-            names.sort_by_key(|name| (name.matches('/').count(), !name.ends_with("default.nix")));
-            let folder = names.iter().find(|name| own(name)).and_then(|name| Path::new(name).parent());
-            folder.map(Path::to_path_buf).unwrap_or_default()
-        };
-        let is_made = made.is_some();
-        let name = made.unwrap_or_else(|| folder().join(FIRST).display().to_string());
-        let file = place.folder.join(&name);
-        let short = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        Self { line: format!("imports = [ ./{short} ];"), is_made: is_made || file.exists(), file, name }
-    }
-
-    /// Makes an empty list and tells Git about it, because Nix does not see it otherwise. That is no commit.
-    pub fn make(&self, place: &Place) -> Result<()> {
-        let shown = paths::display(&self.file);
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&self.file)
-            .with_context(|| format!("Cannot make {shown}"))?;
-        let made = file
-            .write_all(listfile::empty().as_bytes())
-            .map_err(Into::into)
-            .and_then(|()| if place.is_git() { tell_git(place, &self.file) } else { Ok(()) });
-        if made.is_err() {
-            fs::remove_file(&self.file)?;
-        }
-        made
-    }
-}
-
-/// A plain `git add`. A file that is only marked with `-N` would stop every pull that has to put changes aside.
-fn tell_git(place: &Place, file: &Path) -> Result<()> {
-    let mut command = git(&place.folder, &["add", "--"]);
-    command.arg(file);
-    run::read(command).map(drop).map_err(|error| {
-        let title = format!("Git does not take {}", paths::display(file));
-        Problem::new(title, "Look at the state of the folder with “git status”, then try again.")
-            .because("Nix would not see it, so it was not made.")
-            .showing(error.to_string())
-            .into()
-    })
-}
-
-/// Finds a list in the configuration. A change could name anything, and the file can be a link to anywhere.
-pub(super) fn locate(place: &Place, name: &str) -> Result<PathBuf, Problem> {
-    let path = fs::canonicalize(place.folder.join(name)).map_err(|_| {
-        let advice = "Somebody has moved or deleted it in the meantime.";
-        Problem::new(format!("{name} is missing"), advice)
-    })?;
-    if fs::canonicalize(&place.folder).is_ok_and(|folder| path.starts_with(folder)) {
-        return Ok(path);
-    }
-    let advice = format!("Only files in {} are read and changed.", paths::display(&place.folder));
-    Err(Problem::new(format!("{name} is outside of the configuration"), advice))
-}
-
-fn read(name: &str, path: &Path) -> Result<String, Problem> {
-    let is_list = fs::metadata(path).is_ok_and(|data| data.is_file() && data.len() <= LONGEST);
-    let text = if is_list { fs::read_to_string(path) } else { Err(ErrorKind::InvalidData.into()) };
-    text.map_err(|error| Problem::new(format!("{name} cannot be read"), error.to_string()))
-}
-
 /// Works out the lists with these changes, but does not write them yet.
 pub fn plan(place: &Place, changes: &[Change]) -> Result<Vec<Rewrite>> {
+    let mut texts = Texts::default();
+    change(place, changes, &mut texts)?;
+    Ok(texts.files())
+}
+
+/// The same together with other changes, because a file can be more than a list.
+pub fn change(place: &Place, changes: &[Change], texts: &mut Texts) -> Result<(), Problem> {
     if changes.is_empty() {
-        return Ok(Vec::new());
+        return Ok(());
     }
     let known = Known::of(generations::RUNNING);
     let lists: Vec<String> = names(place, known.as_ref()).into_iter().map(|(name, _)| name).collect();
-    Ok(rewrite(place, &lists, changes)?)
+    rewrite(place, &lists, changes, texts)
 }
 
 /// The text of one list, as it is and as it would be with these changes.
 pub fn text(place: &Place, name: &str, changes: &[Change]) -> Result<Rewrite> {
-    let path = locate(place, name)?;
+    let path = marked::locate(place, name)?;
     if let Some(file) = plan(place, changes)?.into_iter().find(|file| file.path == path) {
         return Ok(file);
     }
-    let text = read(name, &path)?;
+    let text = marked::read(name, &path)?;
     Ok(Rewrite { path, before: text.clone(), after: text })
 }
 
-fn rewrite(place: &Place, lists: &[String], changes: &[Change]) -> Result<Vec<Rewrite>, Problem> {
-    let mut files: BTreeMap<PathBuf, Rewrite> = BTreeMap::new();
+fn rewrite(place: &Place, lists: &[String], changes: &[Change], texts: &mut Texts) -> Result<(), Problem> {
     for change in changes {
         let name = &change.list;
         if !lists.contains(name) {
             let advice = "It is no list of programs for this computer.";
             return Err(Problem::new(format!("Nothing can be written into {name}"), advice));
         }
-        // Two names can lead to the same file.
-        let path = locate(place, name)?;
-        let file = match files.entry(path.clone()) {
-            btree_map::Entry::Occupied(file) => file.into_mut(),
-            btree_map::Entry::Vacant(file) => {
-                let before = read(name, &path)?;
-                if fs::metadata(&path).is_ok_and(|data| data.permissions().readonly()) {
-                    let advice = "Somebody has protected this file. Nothing was written.";
-                    return Err(Problem::new(format!("{name} is read only"), advice));
-                }
-                file.insert(Rewrite { path, after: before.clone(), before })
-            }
-        };
-        file.after = listfile::change(&file.after, change)?;
+        let text = texts.of(place, name)?;
+        *text = listfile::change(text, change)?;
     }
-    Ok(files.into_values().collect())
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::{fs, os::unix::fs::PermissionsExt};
 
     use super::*;
-    use crate::util::Scratch;
+    use crate::{
+        engine::run::{self, git},
+        paths,
+        util::Scratch,
+    };
 
     const SHARED: &str = "programs.nix";
     const OWN: &str = "hosts/desk/programs.nix";
@@ -459,7 +318,7 @@ mod tests {
         Known { lists, ..Known::default() }
     }
 
-    fn change(list: &str, name: &str, action: Action) -> Change {
+    fn order(list: &str, name: &str, action: Action) -> Change {
         Change { list: list.into(), name: name.into(), action }
     }
 
@@ -502,29 +361,12 @@ mod tests {
     }
 
     #[test]
-    fn lists_of_other_computers() {
-        let (_folder, place) = folder("others", "", "");
-        let is_other = |flake: &str, name: &str| is_of_another(&place, flake, name);
-        let flake = "{ desk = make ./hosts/desk ./hosts/common; lap = make ./hosts/lap; }";
-        assert!(is_other(flake, "hosts/lap/programs.nix") && is_other("{ }", "hosts/lap/more/programs.nix"));
-        assert!(!is_other(flake, OWN) && !is_other(flake, SHARED) && !is_other(flake, "hosts/common/a.nix"));
-    }
-
-    #[test]
     fn a_list_that_cannot_be_read() {
         let (_folder, place) = folder("broken", &list("    mpv = ;"), &list("    sox"));
         let known = known(&[(SHARED, &list("    mpv"))]);
         let Home::Lists(lists) = Home::from(&place, Some(&known)) else { panic!() };
         assert_eq!(lists.files[0].problem.as_ref().unwrap().title, "programs.nix has a mistake");
         assert_eq!((lists.programs.len(), lists.leaving.len()), (1, 0));
-
-        for (name, text) in [("/etc/passwd", "outside of the configuration"), ("hosts/none.nix", "missing")] {
-            let error = locate(&place, name).unwrap_err().title;
-            assert!(error.ends_with(text), "{error}");
-        }
-        assert!(read("hosts", &place.folder.join("hosts")).is_err());
-        symlink("/etc/hostname", place.folder.join("link.nix")).unwrap();
-        assert!(locate(&place, "link.nix").is_err());
     }
 
     #[test]
@@ -532,9 +374,9 @@ mod tests {
         let (_folder, place) = folder("several", &list("    mpv"), &listfile::empty());
         let lists = [SHARED.to_string(), OWN.to_string()];
         let changes = [
-            change(SHARED, "mpv", Action::Remove),
-            change(OWN, "mpv", add("Players")),
-            change(OWN, "sox", add("Players")),
+            order(SHARED, "mpv", Action::Remove),
+            order(OWN, "mpv", add("Players")),
+            order(OWN, "sox", add("Players")),
         ];
         let files = plan(&place, &changes).unwrap();
         let texts: Vec<_> = files.iter().map(|file| (&file.before[..], &file.after[..])).collect();
@@ -543,16 +385,17 @@ mod tests {
         // Nothing is written before all of it is known to work.
         assert_eq!(fs::read_to_string(place.folder.join(SHARED)).unwrap(), shared);
 
-        let title = |changes: &[Change]| rewrite(&place, &lists, changes).unwrap_err().title;
-        assert_eq!(title(&[change("flake.nix", "mpv", add("a"))]), "Nothing can be written into flake.nix");
-        let other = change("hosts/lap/programs.nix", "mpv", add("a"));
+        let title =
+            |changes: &[Change]| rewrite(&place, &lists, changes, &mut Texts::default()).unwrap_err().title;
+        assert_eq!(title(&[order("flake.nix", "mpv", add("a"))]), "Nothing can be written into flake.nix");
+        let other = order("hosts/lap/programs.nix", "mpv", add("a"));
         assert!(
             plan(&place, &[other])
                 .unwrap_err()
                 .to_string()
                 .starts_with("Nothing can be written into hosts/lap")
         );
-        assert_eq!(title(&[change(SHARED, "sox", Action::Remove)]), "sox is not in this list");
+        assert_eq!(title(&[order(SHARED, "sox", Action::Remove)]), "sox is not in this list");
         fs::set_permissions(place.folder.join(SHARED), fs::Permissions::from_mode(0o444)).unwrap();
         assert_eq!(title(&changes), "programs.nix is read only");
     }

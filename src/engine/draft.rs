@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     lists::{Action, Change, Line, Lists},
     place::{self, Place},
-    switches::Values,
+    switches::{Switches, Values},
 };
 use crate::paths;
 
@@ -84,11 +84,15 @@ impl Draft {
         self.steps.pop();
     }
 
-    /// Forgets what the configuration says by now. Without lists, or with one that nobody can read, the programs wait.
-    pub fn settle(&mut self, switches: &Values, lists: Option<&Lists>) {
+    /// Forgets what the configuration says by now, and switches that are in no file any more. Without lists, or with one
+    /// that nobody can read, the programs wait, and so do unknown switches.
+    pub fn settle(&mut self, switches: &Switches, lists: Option<&Lists>) {
         let lists = lists.filter(|lists| lists.files.iter().all(|list| list.problem.is_none()));
         for wanted in &mut self.steps {
-            wanted.switches.retain(|name, value| switches.get(name) != Some(value));
+            wanted.switches.retain(|key, value| match switches.get(key) {
+                Some(switch) => switch.value != *value,
+                None => !switches.is_complete(),
+            });
             if let Some(lists) = lists {
                 wanted.programs.retain(|name, wish| !wish.changes(name, lists).is_empty());
             }
@@ -168,8 +172,9 @@ impl Wish {
 mod tests {
     use super::*;
     use crate::engine::{
+        explain::Problem,
         lists::{Form, List, Program, Release, State},
-        switches::Value,
+        switches::{File, Switch, Value},
     };
 
     const SHARED: &str = "programs.nix";
@@ -248,7 +253,7 @@ mod tests {
             move |wanted: &mut Wanted| drop(wanted.programs.insert(name, wish))
         };
         draft.change(want("mpv", None));
-        draft.change(|wanted| drop(wanted.switches.insert("kernel".into(), Value::Switch(true))));
+        draft.change(|wanted| drop(wanted.switches.insert("a.b".into(), Value::Switch(true))));
         draft.change(want("new", Some(line(OWN, "Work", true))));
         assert_eq!((draft.now().count(), draft.now().changes(&lists()).len()), (3, 2));
         assert_eq!(draft.before().count(), 2);
@@ -256,13 +261,22 @@ mod tests {
         assert_eq!((draft.now().count(), draft.now().programs.contains_key("new")), (2, false));
 
         // The switch is built, and with it the step that was only about it.
-        let switches = Values::from([("kernel".to_string(), Value::Switch(true))]);
+        let switch = Switch {
+            key: "a.b".into(),
+            file: "switches.nix".into(),
+            category: String::new(),
+            value: Value::Switch(true),
+            about: String::new(),
+            choices: Vec::new(),
+        };
+        let file = File { name: "switches.nix".into(), problem: None };
+        let mut switches = Switches { files: vec![file], list: vec![switch], ..Switches::default() };
         draft.settle(&switches, Some(&lists()));
         assert_eq!((draft.steps.len(), draft.now().count()), (1, 1));
         // Nobody knows what stands in a list that cannot be read.
         let mut broken = lists();
         broken.programs.clear();
-        broken.files[0].problem = Some(crate::engine::explain::Problem::new("Broken", ""));
+        broken.files[0].problem = Some(Problem::new("Broken", ""));
         draft.settle(&switches, Some(&broken));
         draft.settle(&switches, None);
         assert_eq!(draft.now().count(), 1);
@@ -274,5 +288,14 @@ mod tests {
         assert_eq!(*draft.now(), NOTHING);
         let text = serde_json::to_string(&draft).unwrap();
         assert_eq!(serde_json::from_str::<Draft>(&text).unwrap(), draft);
+
+        // Nobody can build a switch that is in no file, but a file with a mistake can still have it.
+        draft.change(|wanted| drop(wanted.switches.insert("a.c".into(), Value::Switch(true))));
+        switches.files[0].problem = Some(Problem::new("Broken", ""));
+        draft.settle(&switches, None);
+        assert_eq!(draft.now().count(), 1);
+        switches.files[0].problem = None;
+        draft.settle(&switches, None);
+        assert_eq!(*draft.now(), NOTHING);
     }
 }

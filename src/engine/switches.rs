@@ -1,332 +1,436 @@
-//! The switches of the configuration: features, desktop and kernel. They are lines in `features.nix`, and only those
-//! lines are ever changed, in the same way as `nxctl` does it.
+//! What can be switched on this computer: everything that stands in the files with switches. This finds the files, adds
+//! what NixOS knows about each option, and compares them with the running system. Which settings are switches, only the
+//! person decides who writes the files.
 
 use std::{
-    collections::BTreeMap,
-    fs,
-    path::{Path, PathBuf},
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
 };
 
-use anyhow::{Context, Result, bail};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 use super::{
-    edit::Rewrite,
+    explain::Problem,
+    generations,
+    marked::{self, Texts},
     place::{self, Place},
+    switchfile::{self, Setting},
 };
-use crate::paths;
+pub use super::{
+    marked::Proposal,
+    switchfile::{MARK, Value, Values, parts},
+};
 
-const CATALOG: &str = "/etc/nxctl/catalog.json";
+/// What the module for NixOS writes down about the switches. It is a part of the system itself.
+const KNOWN: &str = "etc/nix-manager/switches.json";
+/// The file that is offered to somebody who has none.
+const FIRST: &str = "switches.nix";
 
-pub const KERNEL: &str = "kernel";
-pub const COMPOSITORS: &str = "desktop.compositors";
-pub const SESSION: &str = "desktop.session";
-pub const SHELL: &str = "desktop.shell";
-pub const SPLASH: &str = "plymouth.theme";
-
-/// Settings that are a text, and how they are written in the file.
-const TEXTS: [(&str, &str); 4] = [
-    (KERNEL, "my.kernel"),
-    (SESSION, "my.desktop.defaultSession"),
-    (SHELL, "my.desktop.shell"),
-    (SPLASH, "my.features.plymouth.theme"),
-];
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum Value {
-    Switch(bool),
-    Text(String),
-    List(Vec<String>),
+/// All switches of this computer.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Switches {
+    /// As they stand in the configuration. Those of this computer alone come last.
+    pub files: Vec<File>,
+    /// Every switch once, in the order of the files.
+    pub list: Vec<Switch>,
+    /// How to start, as long as there is no file, or nothing leads to it.
+    pub start: Option<Proposal>,
+    /// What each file said when the running system was built. One that the system does not know is missing.
+    pub built: BTreeMap<String, Values>,
+    /// Whether the running system comes with the module for NixOS, which writes that down.
+    pub has_module: bool,
 }
 
-impl Value {
-    pub fn text(&self) -> String {
-        match self {
-            Self::Switch(true) => "On".into(),
-            Self::Switch(false) => "Off".into(),
-            Self::Text(text) => text.clone(),
-            Self::List(list) => list.join(", "),
-        }
-    }
-}
-
-pub type Values = BTreeMap<String, Value>;
-
-/// When a change is felt.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Effect {
-    #[default]
-    Now,
-    Relogin,
-    Reboot,
-}
-
-/// What the system says about its own switches.
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct Catalog {
-    pub categories: Vec<String>,
-    pub features: Vec<Feature>,
-    pub choices: Choices,
-    pub current: Values,
-    /// Sources that belong together, for updates.
-    pub update_groups: BTreeMap<String, Vec<String>>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(default)]
-pub struct Feature {
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct File {
+    /// The place in the configuration, such as `hosts/desk/switches.nix`.
     pub name: String,
+    /// Why it cannot be read. Its switches are missing then.
+    pub problem: Option<Problem>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Switch {
+    /// The whole name of the option, such as `programs.steam.enable`.
+    pub key: String,
+    /// The file that it stands in.
+    pub file: String,
+    /// Empty for a line above all categories.
     pub category: String,
-    pub description: String,
-    pub effect: Effect,
-    pub parts: Vec<Part>,
+    /// What the file says.
+    pub value: Value,
+    /// What it does: the words of the person behind the line, else those of the option. Without an end.
+    pub about: String,
+    /// What else can stand there. Empty if nobody knows that, and for something that is only on or off.
+    pub choices: Vec<String>,
+}
+
+/// The file that the module leaves in the system.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+struct Known {
+    /// By the place in the configuration.
+    files: BTreeMap<String, Seen>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
-pub struct Part {
-    pub name: String,
-    pub description: String,
+struct Seen {
+    /// The file as it was when the system was built.
+    text: String,
+    options: BTreeMap<String, About>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct Choices {
-    pub kernel: Vec<String>,
-    pub compositors: Vec<String>,
-    pub shells: Vec<String>,
-    pub plymouth_themes: Vec<String>,
+#[serde(default)]
+struct About {
+    description: String,
+    choices: Vec<String>,
 }
 
-impl Catalog {
-    pub fn read() -> Option<Self> {
-        place::recall(CATALOG.as_ref())
+impl Known {
+    fn read() -> Option<Self> {
+        place::recall(&Path::new(generations::RUNNING).join(KNOWN))
     }
 
-    pub fn effect(&self, key: &str) -> Effect {
-        match key {
-            KERNEL => Effect::Reboot,
-            _ if key.starts_with("plymouth") => Effect::Reboot,
-            _ if key.starts_with("desktop.") => Effect::Relogin,
-            _ => {
-                let name = key.split('.').next().unwrap_or(key);
-                self.features.iter().find(|one| one.name == name).map(|one| one.effect).unwrap_or_default()
-            }
+    /// What is known about an option does not depend on the file. Somebody can have moved the line to another one.
+    fn option(&self, key: &str) -> Option<&About> {
+        self.files.values().find_map(|file| file.options.get(key))
+    }
+}
+
+/// The files of this computer, and whether anything leads to each of them.
+fn names(place: &Place, known: Option<&Known>) -> Vec<(String, bool)> {
+    let was_built = |name: &str| known.is_some_and(|known| marked::of_system(&known.files, name).is_some());
+    marked::find(place, MARK, was_built)
+}
+
+fn read(place: &Place, name: &str) -> Result<Vec<Setting>, Problem> {
+    let text = marked::locate(place, name).and_then(|path| marked::read(name, &path))?;
+    switchfile::read(name, &text)
+}
+
+impl Switches {
+    pub fn find(place: &Place) -> Self {
+        Self::from(place, Known::read().as_ref())
+    }
+
+    fn from(place: &Place, known: Option<&Known>) -> Self {
+        let mut switches = Self { has_module: known.is_some(), ..Self::default() };
+        let mut found = names(place, known);
+        if !found.iter().any(|(_, is_used)| *is_used) {
+            let made = found.pop().map(|(name, _)| name);
+            switches.start = Some(Proposal {
+                // Without the line at its top, a file with this name is something else.
+                is_made: made.is_some(),
+                ..Proposal::of(place, made, FIRST, first())
+            });
+            return switches;
         }
-    }
-}
-
-pub fn file(place: &Place) -> PathBuf {
-    place.folder.join("hosts").join(&place.host).join("features.nix")
-}
-
-fn read_file(path: &Path) -> Result<String> {
-    fs::read_to_string(path).with_context(|| format!("Cannot read {}", paths::display(path)))
-}
-
-pub fn read(place: &Place) -> Result<Values> {
-    Ok(parse(&read_file(&file(place))?).0)
-}
-
-/// Works out the file with new values, but does not write it yet.
-pub fn plan(place: &Place, changes: &Values) -> Result<Rewrite> {
-    let path = file(place);
-    let before = read_file(&path)?;
-    Ok(Rewrite { after: render(&before, changes)?, before, path })
-}
-
-/// What a line sets: its key, its value, and where in the line the value is.
-fn setting(line: &str) -> Option<(String, Value, std::ops::Range<usize>)> {
-    let name = line.trim_start();
-    let equals = line.find('=')?;
-    let path = line[..equals].trim();
-    if name.starts_with('#') || path.contains(char::is_whitespace) {
-        return None;
-    }
-    let after = &line[equals + 1..];
-    let start = equals + 1 + (after.len() - after.trim_start().len());
-    let end = |stop: &str| line[start..].find(stop).map(|at| start + at);
-    if let Some(key) = path.strip_prefix("my.features.").and_then(|path| path.strip_suffix(".enable")) {
-        let is_name = |part: &str| {
-            part.starts_with(|letter: char| letter.is_ascii_lowercase() || letter.is_ascii_digit())
-                && part.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-        };
-        let range = start..end(";")?;
-        let is_on = match line[range.clone()].trim_end() {
-            "true" => true,
-            "false" => false,
-            _ => return None,
-        };
-        let is_known = key.split('.').count() <= 2 && key.split('.').all(is_name);
-        let range = range.start..range.start + if is_on { 4 } else { 5 };
-        return is_known.then(|| (key.to_string(), Value::Switch(is_on), range));
-    }
-    if path == "my.desktop.compositors" {
-        let range = start..end("]")? + 1;
-        let list = line[range.clone()].strip_prefix('[')?;
-        let list = list.split('"').skip(1).step_by(2).map(str::to_string).collect();
-        return Some((COMPOSITORS.into(), Value::List(list), range));
-    }
-    let (key, _) = TEXTS.iter().find(|(_, written)| *written == path)?;
-    let text = line[start..].strip_prefix('"')?;
-    let length = text.find('"')?;
-    Some(((*key).into(), Value::Text(text[..length].into()), start..start + length + 2))
-}
-
-/// All settings in the file, and how often each of them is there.
-fn parse(text: &str) -> (Values, BTreeMap<String, usize>) {
-    let (mut values, mut counts) = (Values::new(), BTreeMap::new());
-    for (key, value, _) in text.lines().filter_map(setting) {
-        *counts.entry(key.clone()).or_default() += 1;
-        values.insert(key, value);
-    }
-    (values, counts)
-}
-
-/// The file with new values. Every other letter stays as it is.
-fn render(text: &str, changes: &Values) -> Result<String> {
-    let counts = parse(text).1;
-    if let Some(key) = changes.keys().find(|key| counts.get(*key).is_some_and(|count| *count > 1)) {
-        bail!("{key} is set more than once in features.nix");
-    }
-    let written = |value: &Value| -> Result<String> {
-        let quoted = |name: &String| {
-            let is_plain = |letter: char| letter.is_ascii_alphanumeric() || "-_.".contains(letter);
-            if name.is_empty() || !name.chars().all(is_plain) {
-                bail!("“{name}” is not a name");
+        for (name, _) in found.into_iter().filter(|(_, is_used)| *is_used) {
+            let (settings, problem) = match read(place, &name) {
+                Ok(settings) => (settings, None),
+                Err(problem) => (Vec::new(), Some(problem)),
+            };
+            for setting in settings {
+                if switches.get(&setting.key).is_none() {
+                    switches.list.push(Switch::of(&name, setting, known));
+                }
             }
-            Ok(format!("\"{name}\""))
-        };
-        Ok(match value {
-            Value::Switch(is_on) => is_on.to_string(),
-            Value::Text(text) => quoted(text)?,
-            Value::List(list) => {
-                format!("[ {} ]", list.iter().map(quoted).collect::<Result<Vec<_>>>()?.join(" "))
+            if let Some(seen) = known.and_then(|known| marked::of_system(&known.files, &name)) {
+                let before = switchfile::read(&name, &seen.text).unwrap_or_default();
+                let before = before.into_iter().map(|setting| (setting.key, setting.value));
+                switches.built.insert(name.clone(), before.collect());
             }
+            switches.files.push(File { name, problem });
+        }
+        switches
+    }
+
+    pub fn get(&self, key: &str) -> Option<&Switch> {
+        self.list.iter().find(|one| one.key == key)
+    }
+
+    /// What the files say.
+    pub fn values(&self) -> Values {
+        self.list.iter().map(|one| (one.key.clone(), one.value.clone())).collect()
+    }
+
+    /// Whether the running system was built with something else. Without an answer, it is not.
+    pub fn is_waiting(&self, key: &str, value: &Value) -> bool {
+        let built = self.get(key).and_then(|one| self.built.get(&one.file));
+        built.is_some_and(|built| built.get(key) != Some(value))
+    }
+
+    /// Those that the files have and the running system does not have yet.
+    pub fn pending(&self) -> impl Iterator<Item = &String> {
+        self.list.iter().filter(|one| self.is_waiting(&one.key, &one.value)).map(|one| &one.key)
+    }
+
+    /// Whether this is all that can be switched. Without a configuration, or with a file that nobody can read, something
+    /// can be missing.
+    pub fn is_complete(&self) -> bool {
+        self.start.is_some() || !self.files.is_empty() && self.files.iter().all(|file| file.problem.is_none())
+    }
+
+    /// Whether there is a file that the running system knows nothing about, but would after the next build.
+    pub fn is_new(&self) -> bool {
+        self.has_module && self.files.iter().any(|file| !self.built.contains_key(&file.name))
+    }
+
+    /// The list that one of a few has to be from, such as all desktops for the one that starts. Both stand below the same
+    /// name and have the same choices.
+    pub fn list_for(&self, key: &str) -> Option<&Switch> {
+        let names = |one: &Switch| one.choices.iter().cloned().collect::<BTreeSet<String>>();
+        let one =
+            self.get(key).filter(|one| matches!(one.value, Value::Text(_)) && !one.choices.is_empty())?;
+        self.list.iter().find(|all| {
+            let above = all.key.rfind('.').map(|dot| &all.key[..=dot]);
+            matches!(all.value, Value::List(_))
+                && above.is_some_and(|above| one.key.starts_with(above))
+                && names(all) == names(one)
         })
-    };
-    let mut lines: Vec<String> = text.split('\n').map(str::to_string).collect();
-    let mut missing: Vec<&String> = Vec::new();
-    for (key, value) in changes {
-        let found = lines.iter_mut().find_map(|line| {
-            let (found, _, range) = setting(line)?;
-            (found == *key).then_some((line, range))
-        });
-        match found {
-            Some((line, range)) => line.replace_range(range, &written(value)?),
-            None => missing.push(key),
+    }
+
+    /// Takes the first one of such a list where the chosen one is not in it any more. Says which have changed.
+    pub fn settle(&self, values: &mut Values) -> Vec<String> {
+        let mut changed = Vec::new();
+        for one in &self.list {
+            let list = self.list_for(&one.key).and_then(|all| values.get(&all.key));
+            let (Some(Value::List(list)), Some(Value::Text(text))) = (list, values.get(&one.key)) else {
+                continue;
+            };
+            if let Some(first) = list.first().filter(|_| !list.contains(text)).cloned() {
+                values.insert(one.key.clone(), Value::Text(first));
+                changed.push(one.key.clone());
+            }
         }
+        changed
     }
-    for key in missing {
-        let group = key.split('.').next().unwrap_or(key);
-        let Value::Switch(is_on) = changes[key] else { bail!("{key} is missing in features.nix") };
-        let is_near = |line: &String| {
-            setting(line).is_some_and(|(found, value, _)| {
-                matches!(value, Value::Switch(_)) && found.split('.').next() == Some(group)
-            })
-        };
-        let Some(last) = lines.iter().rposition(is_near).filter(|_| key.contains('.')) else {
-            bail!("{key} is missing in features.nix");
-        };
-        let indent: String = lines[last].chars().take_while(|letter| letter.is_whitespace()).collect();
-        lines.insert(last + 1, format!("{indent}my.features.{key}.enable = {is_on};"));
-    }
-    Ok(lines.join("\n"))
 }
 
-/// Some choices only work together. This says which others change with one, and why.
-pub fn settle(values: &mut Values) -> Vec<String> {
-    let mut notes = Vec::new();
-    let Some(Value::List(compositors)) = values.get(COMPOSITORS).cloned() else { return notes };
-    let Some(first) = compositors.first() else { return notes };
-    let is = |values: &Values, key: &str, allowed: &dyn Fn(&str) -> bool| match values.get(key) {
-        Some(Value::Text(text)) => allowed(text),
-        _ => true,
-    };
-    if !is(values, SESSION, &|session| compositors.iter().any(|one| one == session)) {
-        values.insert(SESSION.into(), Value::Text(first.clone()));
-        notes.push(format!("{first} is now the default session"));
+impl Switch {
+    fn of(file: &str, setting: Setting, known: Option<&Known>) -> Self {
+        let Setting { key, value, category, remark } = setting;
+        let option = known.and_then(|known| known.option(&key));
+        let about = if remark.is_empty() {
+            option.map(|option| about(&option.description)).unwrap_or_default()
+        } else {
+            remark.trim_end_matches('.').into()
+        };
+        let choices = match value {
+            Value::Switch(_) => Vec::new(),
+            _ => option.map(|option| option.choices.clone()).unwrap_or_default(),
+        };
+        Self { key, file: file.into(), category, value, about, choices }
     }
-    if compositors != ["hyprland"] && !is(values, SHELL, &|shell| shell != "caelestia") {
-        values.insert(SHELL.into(), Value::Text("noctalia".into()));
-        notes.push("The shell is now noctalia, because caelestia needs Hyprland alone".into());
+}
+
+/// The first sentence of a description, without the signs that only belong to its form.
+fn about(description: &str) -> String {
+    let first = description.trim().split("\n\n").next().unwrap_or_default();
+    let words = first.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut text = String::new();
+    let mut rest = words.as_str();
+    while let Some(at) = rest.find(['`', '{', '[', ']']) {
+        let (before, sign) = rest.split_at(at);
+        text += before;
+        // "{option}`a.b`" names a kind, and "[words](address)" leads somewhere.
+        let skipped = match &sign[..1] {
+            "{" => sign.find('}').filter(|end| sign[end + 1..].starts_with('`')).map(|end| end + 1),
+            "]" if sign.starts_with("](") => sign.find(')').map(|end| end + 1),
+            "`" | "[" => Some(1),
+            _ => None,
+        };
+        text += if skipped.is_none() { &sign[..1] } else { "" };
+        rest = &sign[skipped.unwrap_or(1)..];
     }
-    notes
+    text += rest;
+    let begins = |at: usize| text[at + 2..].starts_with(char::is_uppercase);
+    let end = text.match_indices(". ").map(|(at, _)| at).find(|at| begins(*at)).unwrap_or(text.len());
+    let text = text[..end].trim_end_matches('.');
+    let shorter = text.strip_prefix("Whether to enable ").or(text.strip_prefix("Whether to "));
+    shorter.unwrap_or(text).into()
+}
+
+/// How a file with switches begins, with one of them as an example.
+fn first() -> String {
+    format!("{MARK}\n{{ ... }}:\n{{\n  # Gaming\n  programs.gamemode.enable = false;\n}}\n")
+}
+
+/// Works out the files with other values, but does not write them yet.
+pub fn change(place: &Place, changes: &Values, texts: &mut Texts) -> Result<(), Problem> {
+    if changes.is_empty() {
+        return Ok(());
+    }
+    let mut files: Vec<(String, Vec<Setting>)> = Vec::new();
+    // One that nothing leads to is not a part of this system.
+    for (name, _) in names(place, Known::read().as_ref()).into_iter().filter(|(_, is_used)| *is_used) {
+        let settings = read(place, &name)?;
+        files.push((name, settings));
+    }
+    for (key, value) in changes {
+        let has_it = |(_, settings): &&(String, Vec<Setting>)| settings.iter().any(|one| one.key == *key);
+        let own: Vec<&str> = files.iter().filter(has_it).map(|(name, _)| name.as_str()).collect();
+        let name = match own[..] {
+            [] => {
+                let advice = "Somebody has changed the configuration in the meantime.";
+                return Err(Problem::new(format!("{key} is in no file with switches"), advice));
+            }
+            [name] => name,
+            [one, other, ..] => return Err(switchfile::set_twice(key, &[one, other])),
+        };
+        let text = texts.of(place, name)?;
+        *text = switchfile::change(name, text, key, value)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::fs;
 
-    const FILE: &str = r#"{
-  my.kernel = "latest"; # newest
-  my.desktop.compositors = [ "mango" "hyprland" ];
-  my.desktop.defaultSession = "mango";
-  my.desktop.shell = "noctalia";
-  my.features.apps.enable = true;
-  my.features.apps.office.enable = false; # later = true;
-  # my.features.old.enable = true;
-  my.features.plymouth.theme = "spinner";
-  my.features.agentbox.sshKeys = [ "ssh-ed25519 AAAA" ];
-}
-"#;
+    use super::*;
+    use crate::util::Scratch;
+
+    const SHARED: &str = "{ ... }:\n{\n  # Desktop\n  my.desktops = [ \"niri\" \"sway\" ];\n  my.login.first = \"sway\";\n  my.kernel = \"zen\"; # Needs a restart.\n}\n";
+    const OWN: &str = "{\n  # Gaming\n  programs.steam.enable = true;\n  my.kernel = \"lts\";\n}\n";
 
     fn text(text: &str) -> Value {
         Value::Text(text.into())
     }
 
-    #[test]
-    fn only_known_lines_count() {
-        let (values, counts) = parse(FILE);
-        assert_eq!(values.len(), 7);
-        assert_eq!(values["apps.office"], Value::Switch(false));
-        assert_eq!(values[COMPOSITORS], Value::List(vec!["mango".into(), "hyprland".into()]));
-        assert_eq!((values[KERNEL].clone(), counts[SPLASH]), (text("latest"), 1));
+    fn texts(texts: &str) -> Value {
+        Value::List(texts.split_whitespace().map(str::to_string).collect())
+    }
+
+    /// A configuration with a file for all computers and one for this computer.
+    fn folder(name: &str) -> (Scratch, Place) {
+        let scratch = Scratch::new(&format!("switches-{name}"));
+        let place = Place { folder: scratch.0.clone(), host: "desk".into() };
+        fs::create_dir_all(place.folder.join("hosts/desk")).unwrap();
+        fs::write(place.folder.join("flake.nix"), "{ a = ./shared.nix; b = ./hosts/desk; }").unwrap();
+        fs::write(place.folder.join("shared.nix"), format!("{MARK}\n{SHARED}")).unwrap();
+        fs::write(place.folder.join("hosts/desk/default.nix"), format!("{MARK}\n{OWN}")).unwrap();
+        (scratch, place)
+    }
+
+    fn known() -> Known {
+        let about = |description: &str, choices: &str| About {
+            description: description.into(),
+            choices: choices.split_whitespace().map(str::to_string).collect(),
+        };
+        let options = [
+            ("my.desktops", about("What the login screen offers.", "sway niri mango")),
+            ("my.login.first", about("", "niri mango sway")),
+            ("my.kernel", about("The core of the system.", "lts zen")),
+            ("programs.steam.enable", about("Whether to enable Steam.", "")),
+        ];
+        let options = options.into_iter().map(|(key, about)| (key.to_string(), about)).collect();
+        let seen = Seen { text: SHARED.replace("zen", "lts"), options };
+        Known { files: BTreeMap::from([("nested/shared.nix".to_string(), seen)]) }
     }
 
     #[test]
-    fn everything_else_stays() {
-        let changes = Values::from([
-            (KERNEL.into(), text("zen")),
-            (COMPOSITORS.into(), Value::List(vec!["hyprland".into()])),
-            ("apps.office".into(), Value::Switch(true)),
-            ("apps.media".into(), Value::Switch(false)),
-        ]);
-        let expected = FILE
-            .replace("\"latest\"", "\"zen\"")
-            .replace("[ \"mango\" \"hyprland\" ]", "[ \"hyprland\" ]")
-            .replace(
-                "office.enable = false; # later = true;",
-                "office.enable = true; # later = true;\n  my.features.apps.media.enable = false;",
-            );
-        assert_eq!(render(FILE, &changes).unwrap(), expected);
+    fn what_the_files_and_the_system_say() {
+        let (_folder, place) = folder("say");
+        let switches = Switches::from(&place, Some(&known()));
+        let files: Vec<&str> = switches.files.iter().map(|file| &file.name[..]).collect();
+        assert_eq!(files, ["shared.nix", "hosts/desk/default.nix"]);
+        let seen: Vec<_> = switches.list.iter().map(|one| (&one.key[..], &one.about[..])).collect();
+        let wanted = [
+            ("my.desktops", "What the login screen offers"),
+            ("my.login.first", ""),
+            // The person who has written the file knows better.
+            ("my.kernel", "Needs a restart"),
+            ("programs.steam.enable", "Steam"),
+        ];
+        assert_eq!(seen, wanted);
+        // The system has never seen the other file, so nobody knows what it was built with.
+        assert_eq!(switches.pending().collect::<Vec<_>>(), ["my.kernel"]);
+        assert!(!switches.is_waiting("my.kernel", &text("lts")) && switches.is_new());
+        assert!(!switches.is_waiting("programs.steam.enable", &Value::Switch(false)));
+
+        // Without the module, the files have to do.
+        let switches = Switches::from(&place, None);
+        assert_eq!((switches.list.len(), switches.pending().count(), switches.is_new()), (4, 0, false));
+        assert!(switches.list.iter().all(|one| one.choices.is_empty()));
+
+        // One that cannot be read is no reason to leave out the other one.
+        fs::write(place.folder.join("shared.nix"), format!("{MARK}\n{{ a = ; }}")).unwrap();
+        let switches = Switches::from(&place, None);
+        assert_eq!(switches.files[0].problem.as_ref().unwrap().title, "shared.nix has a mistake");
+        assert!(!switches.is_complete() && !Switches::default().is_complete());
+        assert_eq!(switches.list.len(), 2);
     }
 
     #[test]
-    fn strange_changes_are_refused() {
-        let with = |key: &str, value: Value| render(FILE, &Values::from([(key.into(), value)])).is_err();
-        assert!(with(KERNEL, text("a\"; evil = \"")));
-        assert!(with("unknown", Value::Switch(true)));
-        assert!(with("unknown.part", Value::Switch(true)));
-        assert!(
-            render(
-                &FILE.replace("# my", "my").replace("old", "apps"),
-                &Values::from([("apps".into(), Value::Switch(true))])
-            )
-            .is_err()
-        );
+    fn a_first_file() {
+        let (_folder, place) = folder("first");
+        for name in ["shared.nix", "hosts/desk/default.nix"] {
+            fs::write(place.folder.join(name), "{ }").unwrap();
+        }
+        let start = || Switches::from(&place, None).start.unwrap();
+        assert_eq!((&start().name[..], start().is_made), ("hosts/desk/switches.nix", false));
+        let read = switchfile::read("", &start().text).unwrap();
+        assert_eq!((&read[0].key[..], &read[0].category[..]), ("programs.gamemode.enable", "Gaming"));
+        fs::write(start().file, "{ }").unwrap();
+        assert!(!start().is_made);
+        fs::write(start().file, start().text).unwrap();
+        assert!(start().is_made);
+        // It counts as soon as something leads to it.
+        fs::write(place.folder.join("shared.nix"), "{ imports = [ ./hosts/desk/switches.nix ]; }").unwrap();
+        assert_eq!(Switches::from(&place, None).list.len(), 1);
     }
 
     #[test]
     fn choices_fit_together() {
-        let mut values = parse(FILE).0;
-        assert!(settle(&mut values).is_empty());
-        values.insert(COMPOSITORS.into(), Value::List(vec!["niri".into()]));
-        values.insert(SHELL.into(), text("caelestia"));
-        assert_eq!(settle(&mut values).len(), 2);
-        assert_eq!((values[SESSION].clone(), values[SHELL].clone()), (text("niri"), text("noctalia")));
+        let (_folder, place) = folder("fit");
+        let switches = Switches::from(&place, Some(&known()));
+        let mut values = switches.values();
+        assert!(switches.settle(&mut values).is_empty());
+        values.insert("my.desktops".into(), texts("mango niri"));
+        assert_eq!(switches.settle(&mut values), ["my.login.first"]);
+        assert_eq!((&values["my.login.first"], &values["my.kernel"]), (&text("mango"), &text("zen")));
+        values.insert("my.desktops".into(), texts(""));
+        assert!(switches.settle(&mut values).is_empty());
+    }
+
+    #[test]
+    fn changes_in_several_files() {
+        let (_folder, place) = folder("several");
+        let plan = |changes: &[(&str, Value)]| {
+            let changes = changes.iter().map(|(key, value)| (key.to_string(), value.clone())).collect();
+            let mut texts = Texts::default();
+            change(&place, &changes, &mut texts).map_err(|problem| problem.title)?;
+            Ok::<_, String>(texts.files())
+        };
+        let files =
+            plan(&[("my.desktops", texts("sway")), ("programs.steam.enable", Value::Switch(false))]).unwrap();
+        assert_eq!(files.len(), 2);
+        assert!(
+            files.iter().all(|file| file.before.matches('\n').count() == file.after.matches('\n').count())
+        );
+        // Nothing is written before all of it is known to work.
+        assert_eq!(fs::read_to_string(&files[1].path).unwrap(), files[1].before);
+        let twice = plan(&[("my.kernel", text("lts"))]).unwrap_err();
+        assert_eq!(twice, "my.kernel is set in shared.nix and in hosts/desk/default.nix");
+        assert_eq!(plan(&[("my.old", text("a"))]).unwrap_err(), "my.old is in no file with switches");
+    }
+
+    #[test]
+    fn descriptions_become_words() {
+        for (description, words) in [
+            ("Whether to enable the X server.", "the X server"),
+            ("Whether to install fish. More.", "install fish"),
+            (
+                "Runs {command}`foo`, e.g. at\nnight. See [the manual](https://a.b/c).",
+                "Runs foo, e.g. at night",
+            ),
+            ("Use {or} not {option}`a.b`.\n\nMore about it.", "Use {or} not a.b"),
+            ("", ""),
+        ] {
+            assert_eq!(about(description), words);
+        }
     }
 }

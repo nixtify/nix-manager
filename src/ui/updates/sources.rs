@@ -191,11 +191,11 @@ impl Choice {
     fn update(&self, app: &App) {
         let data = app.data.borrow();
         let news: Vec<String> = data.news().into_iter().map(|(name, _)| name).collect();
-        let groups = data.catalog.as_ref().map(|catalog| &catalog.update_groups);
-        let Some(groups) = groups.filter(|groups| !groups.is_empty() && news.len() > 1) else {
+        let groups = &data.source_groups;
+        if groups.is_empty() || news.len() < 2 {
             self.list.set_visible(false);
             return;
-        };
+        }
         let chosen: Vec<String> = app.chosen_updates().into_keys().collect();
         let (options, at) = options(groups, &news, &chosen);
         self.is_written.set(true);

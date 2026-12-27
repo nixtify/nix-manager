@@ -152,7 +152,6 @@ shelf.choosing > .chosen, shelf.choosing > .chosen .caption {{ color: {on_surfac
 .choice {{ padding: {space_s} 0; }}
 .choice .choice {{ padding: {space_xs} 0; }}
 .choice .details {{ padding-bottom: 0; }}
-.switches > .group:first-child {{ padding-top: {space_s}; }}
 .group {{ padding: {space_l} 0 {space_s} 0; }}
 .chevron {{ transition: transform {speed}; }}
 .chevron.down {{ transform: rotate(90deg); }}

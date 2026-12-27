@@ -22,13 +22,17 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
     before anything is downloaded, with the list of packages from `index.rs`.
   - `usage.rs`: how the store divides into parts that add up, and what becomes free without one thing. `links.rs` finds
     the links that keep a build, and takes them away or back.
-  - `generations.rs`, `storage.rs`, `profiles.rs`, `switches.rs`, `splash.rs`: one page each.
+  - `generations.rs`, `storage.rs`, `profiles.rs`, `splash.rs`: one page each.
   - `history.rs`: the record that every job leaves, so that no result is lost. `recorder.rs` writes it while the job
     runs, `redact.rs` takes out what is secret or private, `report.rs` makes a text for somebody who helps.
-  - `lists.rs`: finds the lists of programs in the configuration, such as `programs.nix`, and says what the running
-    system was built from. `listfile.rs` changes one line in the text of a list, and `linediff.rs` marks it. `draft.rs` keeps what somebody wants
-    to change until it is built, together with the switches. `edit.rs` writes files of the configuration and takes that
-    back, also after a crash.
+  - `marked.rs`: finds the files of this computer that this program may change, because a line at their top says so. It
+    collects how they look after some changes, and makes a first one. `syntax.rs` has what is the same in all of them.
+  - `lists.rs`: the lists of programs, such as `programs.nix`, and what the running system was built from. `listfile.rs`
+    changes one line in the text of a list, and `linediff.rs` marks it.
+  - `switches.rs`: the files with switches, such as `switches.nix`, with what NixOS knows about each option.
+    `switchfile.rs` finds the settings in the text of one, and changes the letters of one value.
+  - `draft.rs` keeps what somebody wants to change until it is built, programs and switches together. `edit.rs` writes
+    files of the configuration and takes that back, also after a crash.
   - `details.rs`: what there is to know about one package, and what to know before it goes into a list. `modules.rs` finds
     the module of NixOS for it, `weight.rs` asks Nix what it would download.
   - `pictures.rs`: which programs have an icon and screenshots, for a whole channel. In `pictures/`, `server.rs` asks
@@ -55,7 +59,8 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
   - What pages are made of: `page.rs` has the trait `Living` and brings pages in line, `head.rs` their top, `pane.rs` a
     frame in which only the inside scrolls, `arrangement.rs` puts panes where a map of letters says and makes tabs of
     them where it is narrow, `list.rs` long lists, `columns.rs` their rows, `seek.rs` the search in them. `draft.rs` is
-    the bar for what is changed and not built yet, the same on every page that changes something.
+    the bar for what is changed and not built yet, the same on every page that changes something. `halves.rs` puts panes
+    into two columns, and `start.rs` says how to make the first file for a page.
   - Each page has its own file, and a folder if it has parts. The Overview is made of modules: `mosaic.rs` lays them
     out, `pulse.rs` has those with live numbers, and in `overview/` each of the others has a file, with what they have in
     common in `module.rs`. In `programs/`, `known.rs` and `facts.rs` find out what the page says: the first from the
@@ -80,8 +85,8 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
     and `bar.rs` is what stands in the bar.
   - `storage/`: `bar.rs` is the bar, `parts.rs` its legend, `content.rs` what is in one part, `why.rs` says who needs a
     version, and `gains.rs` has the ways to get more room. `settings/`: `rows.rs` has rows that know their value in the
-    file and say when it is wrong, `halves.rs` puts panes into two columns. `system/`: `facts.rs` has what the switches
-    are called and need, `rows.rs` shows them.
+    file and say when it is wrong. `system/`: `rows.rs` has the pane of one category. What stands in it, in which order
+    and in which words, comes from `src/view/system.rs`.
   - `jobs.rs` runs a job from its start to its end. In `jobs/`, `orders.rs` has everything that somebody can ask for,
     `finding.rs` reads the system and looks for updates, `records.rs` shows jobs that are over. `outlook.rs` finds out
     what the chosen update would bring.
@@ -95,7 +100,8 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
 - `src/config.rs`: settings in `~/.config/nix-manager/config.toml`. Each value is read on its own, and the page
   Settings says which of them mean nothing.
 - `nix/`, `data/`: packages. `nix/programs.nix` is the part of the module that adds other releases and writes down which
-  lists a system was built from, and `nix/lists-test/` builds a system from two of them.
+  lists a system was built from. `nix/switches.nix` does the same for files with switches, with what NixOS knows about
+  their options, and `nix/files.nix` has what both need. `nix/lists-test/` builds a system from some of these files.
 - `noctalia/nix-manager/`: plugin for Noctalia, in Luau. It only runs commands of `nix-manager`. `logo-font.py` makes its font
   from the logo.
 
@@ -124,12 +130,13 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
 - An update changes `flake.lock` only after a build that worked. Commits of others can bring another one, but only when
   somebody gets them, and one that is in no commit stays. Nothing is ever committed or pushed, except for the dots
   after somebody has asked for it.
-- Two things in the configuration are written: `features.nix`, one value at a time and only values that the catalog of
-  nxctl knows, and lists of programs, one line at a time. A list is a file with `# nix-manager: programs` at its top, and
-  no other `.nix` file is touched. A changed list is read again, and nothing is written if more than this line is
-  different. Everything that is written goes through `Edit`. A new list is made known with `git add`, never with `-N`.
-- The page Programs shows what stands in the lists, and nothing else of the configuration. Whoever writes the
-  configuration decides what is a program.
+- Two things in the configuration are written: files with switches, one value at a time, and lists of programs, one line
+  at a time. They have `# nix-manager: switches` or `# nix-manager: programs` at their top, and no other `.nix` file is
+  touched. A changed file is read again, and nothing is written if more than this value or line is different. Everything
+  that is written goes through `Edit`. A new file is made known with `git add`, never with `-N`.
+- The pages Programs and System show what stands in these files, and nothing else of the configuration. Whoever writes
+  the configuration decides what is a program and what is a switch. No option is known here by its name, except for the
+  theme of the boot splash, which has a preview.
 - The repository of the dots also has other things in it: what lies outside of `config/` only changes with the commits of
   others, which the page says, and is never sent without a yes. No commit is ever rewritten, and what is replaced goes into the copies. Git replaces what it ignores
   without a word, so every merge says `--no-overwrite-ignore`.
@@ -192,4 +199,4 @@ After a change to the plugin: `noctalia plugins lint noctalia/nix-manager`. New 
 `translations/`.
 
 Run the last command above after every change to `src/helper.rs` or `nix/nixos.nix`.
-After one to `nix/programs.nix`: `nix build .#checks.x86_64-linux.lists`.
+After one to `nix/programs.nix` or `nix/switches.nix`: `nix build .#checks.x86_64-linux.lists`.

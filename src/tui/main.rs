@@ -8,6 +8,7 @@ mod list;
 mod look;
 mod menu;
 mod programs;
+mod start;
 mod system;
 mod updates;
 

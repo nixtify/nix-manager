@@ -11,16 +11,7 @@ self:
 let
   cfg = config.programs.nix-manager;
 
-  # A list has this line at its top.
-  mark = "# nix-manager: programs";
-
-  # The place in the configuration, without the part that changes with every edit.
-  shown =
-    file:
-    let
-      inside = builtins.match "/nix/store/[^/]+/(.*)" file;
-    in
-    if inside == null then file else lib.head inside;
+  inherit (import ./files.nix lib) hasMark shown;
 
   # Every file that puts packages into the system, but not the packages. So this never goes round in circles.
   files = lib.unique (
@@ -29,9 +20,7 @@ let
   texts = lib.genAttrs (lib.filter (
     file: lib.hasSuffix ".nix" file && builtins.pathExists file
   ) files) (builtins.readFile);
-  # Nix cannot search in a long text, and the line is at its start.
-  isList = text: lib.elem mark (lib.splitString "\n" (builtins.substring 0 4096 text));
-  lists = lib.filterAttrs (_: isList) texts;
+  lists = lib.filterAttrs (_: hasMark "# nix-manager: programs") texts;
 
   releases = lib.filterAttrs (_: source: source != null) cfg.releases;
   # A set of packages that was made elsewhere cannot be changed, and NixOS refuses to try.

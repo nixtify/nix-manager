@@ -31,6 +31,7 @@ pub mod lists;
 pub mod live;
 pub mod lock;
 pub mod login;
+pub mod marked;
 pub mod memory;
 pub mod modules;
 pub mod nixlog;
@@ -63,6 +64,8 @@ pub mod status;
 pub mod storage;
 pub mod store;
 pub mod switches;
+pub mod switchfile;
+mod syntax;
 pub mod traffic;
 pub mod turn;
 pub mod usage;
@@ -164,10 +167,14 @@ mod real {
     }
 
     #[test]
-    #[ignore = "needs Nix and a configuration with a switch for virtualisation"]
+    #[ignore = "needs Nix and a configuration with a switch that ends with virtualisation.enable"]
     fn a_system_that_waits() {
         let place = place();
-        let virtualisation = |value| switches::Values::from([("virtualisation".to_string(), value)]);
+        let find = || {
+            let list = switches::Switches::find(&place).list;
+            list.into_iter().find(|one| one.key.ends_with("virtualisation.enable")).unwrap()
+        };
+        let virtualisation = |value| switches::Values::from([(find().key, value)]);
         let prepare = |switches| {
             let mut order = prepare::Order { place: place.clone(), switches, ..Default::default() };
             if let Some(waiting) = prepare::Prepared::recall() {
@@ -175,7 +182,7 @@ mod real {
             }
             prepare::prepare(&order, &|_| true, &live::Live::new(&prepare::STEPS), &Cancel::default())
         };
-        let read = || switches::read(&place).unwrap()["virtualisation"].clone();
+        let read = || find().value;
         let before = read();
         let switches::Value::Switch(is_on) = before else { panic!("{before:?}") };
         let changed = switches::Value::Switch(!is_on);

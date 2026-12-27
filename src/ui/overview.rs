@@ -297,7 +297,7 @@ impl Need {
             () if data.needs_restart => Some(Self::Restart),
             () if is_full => Some(Self::Storage),
             () if !data.news().is_empty() => Some(Self::Updates),
-            () if is_behind || data.pending().next().is_some() => Some(Self::Configuration),
+            () if is_behind || data.switches.pending().next().is_some() => Some(Self::Configuration),
             () => None,
         }
     }

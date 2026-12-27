@@ -14,20 +14,21 @@ use super::{
     ahead::{self, Ask},
     changed::Changed,
     check,
-    edit::Edit,
+    edit::{Edit, Rewrite},
     explain::Problem,
     generations,
     known::{self, Known},
     lists::{self, Change},
     live::Live,
     lock,
+    marked::{self, Texts},
     nixlog::{self, Plan, Reader},
     place::{self, Place},
     preview,
     reading::Reading,
     root, run,
     store::{self, Changes},
-    switches::{self, Values},
+    switches::{self, Switches, Value, Values},
 };
 use crate::{
     paths, util,
@@ -85,13 +86,20 @@ impl Order {
     /// changed them as well and nothing was taken back.
     fn leave_out(&mut self, waiting: &Prepared, files: &[String]) {
         let is_left = |path: &Path| files.contains(&paths::display(path));
-        if is_left(&switches::file(&self.place)) {
-            self.switches.retain(|name, value| waiting.switches.get(name) != Some(value));
+        let is_same = |key: &String, value: &Value| waiting.switches.get(key) == Some(value);
+        if self.switches.iter().any(|(key, value)| is_same(key, value)) {
+            let known = Switches::find(&self.place);
+            let is_there = |key: &String| match known.get(key) {
+                Some(one) => marked::locate(&self.place, &one.file).is_ok_and(|path| is_left(&path)),
+                // Somebody has taken the line out.
+                None => known.is_complete(),
+            };
+            self.switches.retain(|key, value| !is_same(key, value) || !is_there(key));
         }
         if self.programs.starts_with(&waiting.programs) {
             let own = self.programs.split_off(waiting.programs.len());
             let is_there =
-                |change: &Change| lists::locate(&self.place, &change.list).is_ok_and(|path| is_left(&path));
+                |change: &Change| marked::locate(&self.place, &change.list).is_ok_and(|path| is_left(&path));
             self.programs.retain(|change| !is_there(change));
             self.programs.extend(own);
         }
@@ -355,11 +363,7 @@ fn change_and_build(
     live: &Live,
     cancel: &Cancel,
 ) -> Result<Prepared> {
-    let mut files = lists::plan(&order.place, &order.programs)?;
-    if !order.switches.is_empty() {
-        files.push(switches::plan(&order.place, &order.switches)?);
-    }
-    let edit = Edit::make(files)?;
+    let edit = Edit::make(plan(&order.place, &order.programs, &order.switches)?)?;
     if edit.is_some() {
         live.lock().changed = Changed::Configuration;
     }
@@ -369,6 +373,14 @@ fn change_and_build(
     let unseen = unseen.iter().take(3).map(|file| format!("{file} is not in Git, so Nix does not see it"));
     let left = Some(others).filter(|others| !others.is_empty()).map(left_alone);
     build(order, edit, left.into_iter().chain(unseen).collect(), ask, live, cancel)
+}
+
+/// Works out all files of the configuration with these changes, but does not write them yet.
+pub fn plan(place: &Place, programs: &[Change], switches: &Values) -> Result<Vec<Rewrite>> {
+    let mut texts = Texts::default();
+    lists::change(place, programs, &mut texts)?;
+    switches::change(place, switches, &mut texts)?;
+    Ok(texts.files())
 }
 
 /// What to say about files that were not put back.
@@ -682,11 +694,9 @@ mod tests {
     use super::{
         super::{
             changed::Snapshot,
-            edit::Rewrite,
             history::{End, History},
         },
         lists::{Action, Form},
-        switches::Value,
         *,
     };
     use crate::util::Scratch;
@@ -790,24 +800,31 @@ mod tests {
         assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"), "{text}");
     }
 
-    const LIST: &str =
-        "{ pkgs, ... }:\n{\n  environment.systemPackages = with pkgs; [\n    # Media\n    mpv\n  ];\n}\n";
+    const LIST: &str = "# nix-manager: programs\n{ pkgs, ... }:\n{\n  environment.systemPackages = with pkgs; [\n    # Media\n    mpv\n  ];\n}\n";
     const FEATURES: &str =
-        "{\n  my.features.steam.enable = false;\n  my.features.podman.enable = false;\n}\n";
+        "# nix-manager: switches\n{\n  my.steam.enable = false;\n  my.podman.enable = false;\n}\n";
 
     /// A configuration that no system can be built from.
     fn configuration() -> Place {
         let place = Place { folder: paths::state_dir().join("nixos"), host: "desk".into() };
         fs::create_dir_all(place.folder.join("hosts/desk")).unwrap();
-        fs::write(place.folder.join("flake.nix"), "{ }").unwrap();
+        fs::write(place.folder.join("flake.nix"), "{ a = ./hosts/desk/features.nix; }").unwrap();
         fs::write(place.folder.join("programs.nix"), LIST).unwrap();
         fs::write(place.lock(), lock("old")).unwrap();
-        fs::write(switches::file(&place), FEATURES).unwrap();
+        fs::write(features(&place), FEATURES).unwrap();
         place
     }
 
+    fn features(place: &Place) -> PathBuf {
+        place.folder.join("hosts/desk/features.nix")
+    }
+
     fn turn_on(name: &str) -> Values {
-        Values::from([(name.to_string(), Value::Switch(true))])
+        Values::from([(format!("my.{name}.enable"), Value::Switch(true))])
+    }
+
+    fn turned_on(place: &Place, name: &str) -> Vec<Rewrite> {
+        plan(place, &[], &turn_on(name)).unwrap()
     }
 
     fn fail(order: &Order) -> (Problem, Changed) {
@@ -831,10 +848,8 @@ mod tests {
         let list = place.folder.join("programs.nix");
         let with_vlc = LIST.replace("mpv\n", "mpv\n    vlc\n");
         let by_hand = with_vlc.replace("mpv\n", "mpv # mine\n");
-        let files = vec![
-            Rewrite { path: list.clone(), before: LIST.into(), after: with_vlc },
-            switches::plan(&place, &turn_on("steam")).unwrap(),
-        ];
+        let mut files = turned_on(&place, "steam");
+        files.push(Rewrite { path: list.clone(), before: LIST.into(), after: with_vlc });
         let action = Action::Add { category: "Media".into(), is_on: true, form: Form::default() };
         let waiting = Prepared {
             system: "/".into(),
@@ -846,8 +861,8 @@ mod tests {
             ..Prepared::default()
         };
         place::remember(&prepared_file(), &waiting).unwrap();
-        let features = fs::read_to_string(switches::file(&place)).unwrap();
-        assert_ne!(features, FEATURES);
+        let with_steam = fs::read_to_string(features(&place)).unwrap();
+        assert_ne!(with_steam, FEATURES);
         fs::write(&list, &by_hand).unwrap();
 
         // The list says it already, so it is not written once more.
@@ -857,7 +872,7 @@ mod tests {
         left.leave_out(&waiting, &[paths::display(&list)]);
         assert_eq!((left.programs.len(), left.switches.len()), (0, 2));
         left = order.clone();
-        left.leave_out(&waiting, &[paths::display(&switches::file(&place))]);
+        left.leave_out(&waiting, &[paths::display(&features(&place))]);
         assert_eq!((left.programs.len(), left.switches), (1, turn_on("podman")));
 
         // Nothing can be built here, and everything is as it was before.
@@ -865,12 +880,25 @@ mod tests {
         assert!(!problem.title.contains("programs.nix"), "{problem:?}");
         assert_eq!(changed, Changed::Nothing);
         assert_eq!(fs::read_to_string(&list).unwrap(), by_hand);
-        assert_eq!(fs::read_to_string(switches::file(&place)).unwrap(), features);
+        assert_eq!(fs::read_to_string(features(&place)).unwrap(), with_steam);
         assert_eq!(Edit::left_over(), waiting.edit);
         clean_up().unwrap();
-        assert_eq!(fs::read_to_string(switches::file(&place)).unwrap(), features);
+        assert_eq!(fs::read_to_string(features(&place)).unwrap(), with_steam);
         assert_eq!(waiting.discard().unwrap(), [paths::display(&list)]);
-        assert_eq!(fs::read_to_string(switches::file(&place)).unwrap(), FEATURES);
+        assert_eq!(fs::read_to_string(features(&place)).unwrap(), FEATURES);
+    }
+
+    #[test]
+    fn one_file_can_have_programs_and_switches() {
+        let scratch = Scratch::new("both");
+        let place = Place { folder: scratch.0.clone(), host: "desk".into() };
+        let both = LIST.replace("  environment", "  my.steam.enable = false;\n  environment");
+        fs::write(place.folder.join("flake.nix"), "{ a = ./both.nix; }").unwrap();
+        fs::write(place.folder.join("both.nix"), format!("# nix-manager: switches\n{both}")).unwrap();
+        let change = Change { list: "both.nix".into(), name: "mpv".into(), action: Action::Remove };
+        let files = plan(&place, &[change], &turn_on("steam")).unwrap();
+        assert_eq!(files.len(), 1);
+        assert!(!files[0].after.contains("mpv") && files[0].after.contains("my.steam.enable = true;"));
     }
 
     #[test]
@@ -884,7 +912,7 @@ mod tests {
             return;
         }
         let place = configuration();
-        let edit = Edit::make(vec![switches::plan(&place, &turn_on("steam")).unwrap()]).unwrap();
+        let edit = Edit::make(turned_on(&place, "steam")).unwrap();
         let waiting = Prepared { system: "/".into(), created: 50, edit, ..Prepared::default() };
         place::remember(&prepared_file(), &waiting).unwrap();
         clean_up().unwrap();
@@ -915,15 +943,15 @@ mod tests {
             return;
         }
         let place = configuration();
-        let file = switches::file(&place);
+        let file = features(&place);
         // The note is there, but nobody could write the file.
-        Edit::make(vec![switches::plan(&place, &turn_on("steam")).unwrap()]).unwrap().unwrap();
+        Edit::make(turned_on(&place, "steam")).unwrap().unwrap();
         let order = Order { place: place.clone(), switches: turn_on("podman"), ..Order::default() };
         assert_eq!(fail(&order).1, Changed::Nothing);
         assert_eq!((fs::read_to_string(&file).unwrap().as_str(), Edit::left_over()), (FEATURES, None));
 
         // As long as that does not work, nothing else is built.
-        Edit::make(vec![switches::plan(&place, &turn_on("steam")).unwrap()]).unwrap().unwrap();
+        Edit::make(turned_on(&place, "steam")).unwrap().unwrap();
         let in_the_way = file.with_file_name(format!(".features.nix.{}.tmp", std::process::id()));
         fs::create_dir(&in_the_way).unwrap();
         let (problem, changed) = fail(&order);

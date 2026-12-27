@@ -10,14 +10,17 @@ use gtk::prelude::*;
 
 use super::super::{
     list::{List, Row},
-    system, versions,
+    versions,
     widgets::set_class,
     words,
 };
-use crate::engine::{
-    parts::Part,
-    prepare::Prepared,
-    store::{Change, Kind},
+use crate::{
+    engine::{
+        parts::Part,
+        prepare::Prepared,
+        store::{Change, Kind},
+    },
+    view::system::title,
 };
 
 pub enum Entry {
@@ -65,9 +68,8 @@ fn entries(prepared: &Prepared, open: &BTreeSet<String>) -> Vec<Entry> {
     };
     let sources = prepared.sources().into_iter().map(source).collect();
     let switches = prepared.switches.iter();
-    let switches = switches.map(|(key, value)| {
-        Entry::Value(format!("switch {key}"), system::title(key), String::new(), value.text())
-    });
+    let switches = switches
+        .map(|(key, value)| Entry::Value(format!("switch {key}"), title(key), String::new(), value.text()));
     let mut groups: Vec<(&str, Vec<Entry>)> = vec![("Sources", sources), ("Switches", switches.collect())];
     for part in Part::ALL {
         let is_here = |change: &&Change| change.kind != Kind::Rebuilt && Part::of(change) == part;

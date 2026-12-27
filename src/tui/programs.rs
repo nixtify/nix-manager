@@ -19,6 +19,7 @@ use super::{
     list::{List, Row},
     look::{self, BAD, DIM, GOOD, NEWS, STRONG},
     menu::{self, Answer, Menu},
+    start,
 };
 use crate::{
     engine::{
@@ -356,23 +357,11 @@ fn nothing(app: &App) -> Vec<String> {
     }
     match &app.data.home {
         Home::Lists(_) => vec!["Your list is empty. Press / to search for a program.".into()],
-        Home::NoList(proposal) if app.data.place.is_some() => vec![
-            "There is no list of programs yet.".into(),
-            String::new(),
-            if proposal.is_made {
-                format!(
-                    "{} is there, but nothing leads to it. Add this line to the file next to it:",
-                    proposal.name
-                )
-            } else {
-                format!(
-                    "Enter makes an empty one: {}. After that, this line leads to it, in the file next to it:",
-                    proposal.name
-                )
-            },
-            String::new(),
-            proposal.line.clone(),
-        ],
+        Home::NoList(proposal) if app.data.place.is_some() => {
+            let mut lines = vec!["There is no list of programs yet.".into(), String::new()];
+            lines.extend(start::lines(proposal));
+            lines
+        }
         Home::NoList(_) => Vec::new(),
     }
 }
@@ -788,19 +777,7 @@ fn ask_list(app: &mut App) {
 
 /// Makes the first list, if there is none.
 fn make_list(app: &mut App) {
-    let (Home::NoList(proposal), Some(place)) = (&app.data.home, app.data.place.clone()) else { return };
-    if proposal.is_made {
-        return app.tell("The file is there. Now a line has to lead to it", false);
+    if let Home::NoList(proposal) = &app.data.home {
+        start::make(app, proposal.clone());
     }
-    let proposal = proposal.clone();
-    let title = format!("Make {}?", proposal.name);
-    let text = format!("After that, the file next to it needs this line: {}", proposal.line);
-    let make = move |app: &mut App| match proposal.make(&place) {
-        Ok(()) => {
-            app.tell(format!("Made {}", proposal.name), false);
-            app.load(false);
-        }
-        Err(error) => app.tell(format!("{error:#}"), true),
-    };
-    app.menu = Some(Menu::confirm(title, text, "Make it", make));
 }

@@ -8,8 +8,16 @@ use serde_json::Value;
 
 use super::{
     explain::{ASK_FOR_HELP, Problem},
-    known,
+    generations, known, place,
 };
+
+/// Sources that belong together, as the module for NixOS writes them down.
+const GROUPS: &str = "etc/nix-manager/source-groups.json";
+
+/// Sources that somebody wants to update together, by the name of the group.
+pub fn groups() -> BTreeMap<String, Vec<String>> {
+    place::recall(&Path::new(generations::RUNNING).join(GROUPS)).unwrap_or_default()
+}
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Input {

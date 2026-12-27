@@ -35,13 +35,14 @@ use crate::{
         draft::{Draft, Wanted},
         explain::{Problem, guarded},
         history::Task,
-        lists, root,
+        prepare, root,
         store::Packages,
     },
     paths,
     view::{
         data::Data,
         jobs::{self, Job},
+        system::says,
         words,
     },
 };
@@ -283,9 +284,10 @@ impl App {
     /// found out at once.
     pub fn want(&mut self, change: impl FnOnce(&mut Wanted)) {
         self.draft.change(change);
-        if let (Some(place), Some(lists)) = (&self.data.place, self.data.home.lists()) {
-            let changes = self.draft.now().changes(lists);
-            if let Err(error) = lists::plan(place, &changes) {
+        if let Some(place) = &self.data.place {
+            let wanted = self.draft.now();
+            let programs = self.data.home.lists().map(|lists| wanted.changes(lists)).unwrap_or_default();
+            if let Err(error) = prepare::plan(place, &programs, &wanted.switches) {
                 self.draft.undo();
                 let problem = Problem::of(&error);
                 return self.tell(format!("{problem}. {}", problem.text()), true);
@@ -536,7 +538,7 @@ impl App {
     /// Every change in a few words.
     fn says(&self) -> Vec<String> {
         let wanted = self.draft.now();
-        let switches = wanted.switches.iter().map(|(key, value)| system::says(self, key, value));
+        let switches = says(&wanted.switches).into_iter();
         let programs = wanted.programs.iter().map(|(name, wish)| {
             let what = match &wish.line {
                 None => "removed",

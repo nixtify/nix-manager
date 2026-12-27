@@ -5,7 +5,7 @@ use std::{
     rc::Rc,
 };
 
-use gtk::{Align, prelude::*};
+use gtk::{Align, pango::EllipsizeMode, prelude::*};
 
 use super::{
     super::{
@@ -13,26 +13,26 @@ use super::{
         pane::Pane,
         sheets,
         widgets::{
-            Slot, Wrap, badge, button, column, label, line, paragraph, px, separator, set_text,
-            whole_on_hover,
+            Wrap, badge, button, column, label, line, paragraph, px, separator, set_text, whole_on_hover,
         },
     },
     choose, chosen,
 };
 use crate::{
     engine::switches::Value,
-    view::system::{Group, Item, Kind, Known, turned},
+    view::system::{Group, Item, Kind, Known},
 };
 
-/// How long the parts of a feature take to come, in milliseconds.
+/// How many letters of a text there is room for beside the words.
+const WIDEST: i32 = 24;
+/// How long the parts of a switch take to come, in milliseconds.
 const OPENING: u32 = 160;
 
-/// A pane with rows in groups. It is written anew only when there are other things to choose from.
+/// The pane of one category.
 pub struct Rows {
     pub pane: Pane,
     app: Rc<App>,
-    groups: Slot<Vec<Group>>,
-    rows: RefCell<Vec<Row>>,
+    rows: Vec<Row>,
 }
 
 struct Row {
@@ -50,37 +50,26 @@ enum Control {
     Switch(gtk::Switch),
     One(gtk::DropDown, Rc<RefCell<Vec<String>>>),
     Several(Wrap, RefCell<Vec<(String, gtk::ToggleButton)>>),
+    Fixed(gtk::Label),
     Preview,
 }
 
 impl Rows {
-    pub fn new(app: &Rc<App>, title: &str) -> Self {
-        let (pane, groups) = (Pane::new(title), Slot::new());
-        groups.place.add_css_class("switches");
-        pane.set_content(&groups.place);
-        Self { pane, app: Rc::clone(app), groups, rows: RefCell::default() }
+    pub fn new(app: &Rc<App>, group: &Group) -> Self {
+        let (pane, place) = (Pane::new(&group.name), column(0.0));
+        let rows: Vec<Row> = group.items.iter().map(|item| Row::new(app, item)).collect();
+        for (at, row) in rows.iter().enumerate() {
+            if at > 0 {
+                place.append(&separator());
+            }
+            place.append(&row.whole);
+        }
+        pane.set_content(&place);
+        Self { pane, app: Rc::clone(app), rows }
     }
 
-    pub fn update(&self, groups: Vec<Group>, known: &Known) {
-        self.pane.set_visible(!groups.is_empty());
-        self.groups.show(groups, |place, groups| {
-            let mut rows = Vec::new();
-            for group in groups {
-                if let Some(name) = &group.name {
-                    place.append(&label(name, &["caption", "group"]));
-                }
-                for (at, item) in group.items.iter().enumerate() {
-                    if at > 0 {
-                        place.append(&separator());
-                    }
-                    let row = Row::new(&self.app, item);
-                    place.append(&row.whole);
-                    rows.push(row);
-                }
-            }
-            self.rows.replace(rows);
-        });
-        self.rows.borrow().iter().for_each(|row| row.update(&self.app, known));
+    pub fn update(&self, known: &Known) {
+        self.rows.iter().for_each(|row| row.update(&self.app, known));
     }
 }
 
@@ -109,6 +98,7 @@ impl Row {
                 place.set_margin_top(px(8.0));
                 whole.append(place);
             }
+            Control::Fixed(text) => first.append(text),
             Control::Preview => first.append(&preview(app, &item.key)),
         }
 
@@ -168,6 +158,13 @@ impl Control {
                 Self::One(list, options)
             }
             Kind::Several => Self::Several(Wrap::new(8.0), RefCell::default()),
+            Kind::Fixed => {
+                let text = label("", &["dim"]);
+                text.set_ellipsize(EllipsizeMode::End);
+                text.set_max_width_chars(WIDEST);
+                whole_on_hover(&text);
+                Self::Fixed(text)
+            }
             Kind::Preview => Self::Preview,
         }
     }
@@ -200,6 +197,9 @@ impl Control {
                     button.set_active(known.list(key).contains(name));
                 }
             }
+            Self::Fixed(text) => {
+                set_text(text, &known.values.get(key).map(Value::text).unwrap_or_default());
+            }
             Self::Preview => {}
         }
     }
@@ -210,8 +210,9 @@ fn several(app: &Rc<App>, key: &str, name: &str) -> gtk::ToggleButton {
     let button = gtk::ToggleButton::with_label(name);
     let (app, key, name) = (Rc::clone(app), key.to_string(), name.to_string());
     button.connect_clicked(move |button| {
-        let Some(Value::List(list)) = chosen(&app).remove(&key) else { return };
-        match turned(&list, &name) {
+        let values = chosen(&app);
+        let turned = Known { switches: &app.data.borrow().switches, values: &values }.turned(&key, &name);
+        match turned {
             Some(list) => choose(&app, &key, Value::List(list)),
             None => {
                 button.set_active(true);
