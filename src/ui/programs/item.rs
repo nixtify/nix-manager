@@ -86,8 +86,6 @@ pub enum Sign {
     NotBuilt,
     /// The next build takes it out.
     Leaves,
-    /// It is on but not in the system, and why.
-    LeftOut(String),
     /// There is something newer, with its version if that is known.
     News(Option<String>),
     /// It stays at one revision for ever.
@@ -185,18 +183,18 @@ pub enum Filter {
     All,
     Mine,
     News,
-    LeftOut,
+    Broken,
 }
 
 impl Filter {
-    pub const ALL: [Self; 4] = [Self::All, Self::Mine, Self::News, Self::LeftOut];
+    pub const ALL: [Self; 4] = [Self::All, Self::Mine, Self::News, Self::Broken];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::All => "All",
             Self::Mine => "Only for you",
             Self::News => "Updates",
-            Self::LeftOut => "Left out",
+            Self::Broken => "Broken",
         }
     }
 
@@ -205,7 +203,7 @@ impl Filter {
             Self::All => "Everything that you have chosen",
             Self::Mine => "Programs that are not in the configuration of the system",
             Self::News => "Programs of yours that have something new",
-            Self::LeftOut => "Programs that are on, but could not be built",
+            Self::Broken => "Programs that Nix does not build right now",
         }
     }
 
@@ -214,7 +212,7 @@ impl Filter {
             Self::All => true,
             Self::Mine => matches!(item.key, Key::Mine(_)),
             Self::News => matches!(item.sign, Sign::News(_)),
-            Self::LeftOut => matches!(item.sign, Sign::LeftOut(_)),
+            Self::Broken => item.sign == Sign::Broken,
         }
     }
 }
@@ -294,6 +292,7 @@ impl Sources<'_> {
 
     fn package(&self, name: &str) -> Item {
         let (known, wish) = (self.program(name), self.wanted.programs.get(name));
+        let is_blocked = self.known.get(name).is_some_and(|found| found.entry().is_blocked);
         let item = self.known(Item::new(Key::Package(name.into()), name), self.known.get(name), true);
         let line = wish.and_then(|wish| wish.line.as_ref()).or(known.map(|program| &program.line));
         let Some(line) = line else { return item };
@@ -301,7 +300,8 @@ impl Sources<'_> {
         let sign = match (wish, known.map(|program| &program.state)) {
             (Some(wish), _) if wish.line.is_none() => Sign::Leaves,
             (Some(_), _) | (None, Some(State::NotBuilt)) => Sign::NotBuilt,
-            (None, Some(State::LeftOut(reason))) => Sign::LeftOut(reason.clone()),
+            // An update cannot bring it.
+            _ if is_blocked && line.is_on => Sign::Broken,
             _ => Sign::None,
         };
         Item { group: Group::Category(line.category.clone()), switch, sign, ..item }
@@ -363,10 +363,15 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::engine::{draft::Wish, index::Index, lists::Line, store::Package};
+    use crate::engine::{
+        draft::Wish,
+        index::Index,
+        lists::{Form, Line},
+        store::Package,
+    };
 
     fn line(category: &str, is_on: bool) -> Line {
-        Line { list: "packages.toml".into(), category: category.into(), is_on }
+        Line { list: "programs.nix".into(), category: category.into(), is_on, form: Form::default() }
     }
 
     fn lists() -> Lists {
@@ -379,7 +384,7 @@ mod tests {
             program("mpv", "Media", true, State::Built),
             program("vlc", "Media", false, State::Built),
             program("fd", "Tools", true, State::NotBuilt),
-            program("gone", "Tools", true, State::LeftOut("is not in Nixpkgs".into())),
+            program("xapp", "Tools", true, State::Unknown),
         ];
         lists.leaving = vec!["gimp".into()];
         lists
@@ -462,7 +467,7 @@ mod tests {
             "- vlc  Leaves [Keep]",
             "Tools 2",
             "- fd  NotBuilt [Off]",
-            "- gone  LeftOut(\"is not in Nixpkgs\") [Off]",
+            "- xapp  [Off]",
             "Taken out 1",
             "- gimp  Leaves [Keep]",
             "Only for you 2",
@@ -472,11 +477,13 @@ mod tests {
         let items = sources(&known).chosen();
         assert_eq!(told(&items), wanted_rows);
         let count = |filter: Filter| items.iter().filter(|item| filter.takes(item)).count();
-        assert_eq!(Filter::ALL.map(count), [9, 3, 1, 1]);
+        assert_eq!(Filter::ALL.map(count), [9, 3, 1, 0]);
         // What the system has says more than the newest version.
-        let known = HashMap::from([("mpv".to_string(), known_mpv)]);
+        let broken = index().find("xapp").remove(0);
+        let known = HashMap::from([("mpv".to_string(), known_mpv), ("xapp".to_string(), broken)]);
         let items = sources(&known).chosen();
         assert_eq!((told(&items)[5].as_str(), items[2].about.as_str()), ("- mpv 0.9 [Off]", "About mpv app"));
+        assert_eq!(told(&items)[9], "- xapp 1 Broken [Off]");
     }
 
     #[test]
@@ -496,16 +503,16 @@ mod tests {
         assert_eq!(
             told(&sources.found(&found, 500)),
             [
-                "On this computer 4",
+                "On this computer 5",
                 "- fd 2.0 NotBuilt [Off]",
                 "- mpv 2.0 Here(\"installed\") [Off]",
                 "- hello 1.0 Locked",
                 "- ripgrep 2.0 Here(\"in your system\")",
-                "In Nixpkgs 4",
+                "- xapp 1 Here(\"installed\") [Off]",
+                "In Nixpkgs 3",
                 "- jq 2.0 [Install]",
                 "- gimp 2.0 [Install]",
                 "- steam 1 NotFree",
-                "- xapp 1 Broken",
             ]
         );
         assert_eq!(sources.found(&found, 2).len(), 2);

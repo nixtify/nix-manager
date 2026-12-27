@@ -12,21 +12,16 @@ use super::{
         App,
         page::{Page, What},
         sheets,
-        widgets::{Slot, Wrap, clear, column, icon, label, line, set_class, set_text},
+        widgets::{Wrap, clear, column, icon, label, line, set_class, set_text},
     },
     choose,
     facts::Facts,
     item::Key,
     known::Knowledge,
     places::Places,
-    selected::to_copy,
     subject::{Standing, Subject},
 };
-use crate::engine::{
-    index::Found,
-    listfile::plain_name,
-    lists::{Home, line_to_copy},
-};
+use crate::engine::{index::Found, listfile::plain_name};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Act {
@@ -155,8 +150,6 @@ pub struct Acts {
     known: Rc<Knowledge>,
     places: Rc<Places>,
     buttons: [Button; 3],
-    /// The line for those without the module.
-    copy: Slot<Option<String>>,
     subject: RefCell<Option<Subject>>,
     /// Somebody came here from the list with the keyboard.
     is_led: Cell<bool>,
@@ -179,16 +172,13 @@ impl Acts {
                 });
                 row.append(&button.widget);
             }
-            let copy = Slot::new();
             widget.append(&row);
-            widget.append(&copy.place);
             Self {
                 widget,
                 app: Rc::clone(app),
                 known: Rc::clone(known),
                 places: Rc::clone(places),
                 buttons,
-                copy,
                 subject: RefCell::default(),
                 is_led: Cell::default(),
             }
@@ -197,22 +187,13 @@ impl Acts {
 
     pub fn show(&self, subject: &Subject, facts: &Facts) {
         self.subject.replace(Some(subject.clone()));
-        let data = self.app.data.borrow();
         let is_working = self.app.is_working();
-        let acts = acts(subject, facts, data.home.lists().is_some());
+        let acts = acts(subject, facts, self.app.data.borrow().home.lists().is_some());
         for (at, button) in self.buttons.iter().enumerate() {
             let act = acts.get(at).copied();
             let is_ready = |act: Act| !(act.is_job() && is_working || act.needs_it() && subject.is_blocked());
             button.show(act, act.is_none_or(is_ready));
         }
-        let is_without =
-            data.home == Home::NoModule && subject.standing == Standing::Free && !subject.is_blocked();
-        let attribute = subject.found.as_ref().map(|found| found.entry().attribute.to_string());
-        self.copy.show(attribute.filter(|_| is_without), |place, attribute| {
-            if let Some(attribute) = attribute {
-                place.append(&to_copy(&self.app, &line_to_copy(attribute)));
-            }
-        });
     }
 
     fn has_focus(&self) -> bool {
@@ -254,7 +235,7 @@ impl Acts {
                 let Some(entry) = entry else { return };
                 let name = plain_name(entry.attribute).unwrap_or_else(|| entry.attribute.into());
                 let allow = (!subject.is_allowed).then(|| entry.name.to_string());
-                let line = self.places.proposal();
+                let line = self.places.proposal(&name);
                 app.choices.borrow_mut().programs.chosen = Some(Key::Package(name.clone()));
                 app.wish(&name, Some(line), allow);
             }
@@ -312,11 +293,10 @@ mod tests {
     #[test]
     fn what_can_be_done() {
         let acts = |mark, standing, has_lists| acts(&subject(mark, standing), &Facts::default(), has_lists);
-        let left_out = || State::LeftOut("is not free".into());
         assert_eq!(acts("", listed(true, State::Built), true), [Act::Off, Act::Remove]);
         assert_eq!(acts("", listed(false, State::Built), true), [Act::On, Act::Remove]);
-        assert_eq!(acts("u", listed(true, left_out()), true), [Act::Allow, Act::Off, Act::Remove]);
-        assert_eq!(acts("b", listed(true, left_out()), true), [Act::Off, Act::Remove]);
+        assert_eq!(acts("u", listed(true, State::Built), true), [Act::Allow, Act::Off, Act::Remove]);
+        assert_eq!(acts("b", listed(true, State::Built), true), [Act::Off, Act::Remove]);
         assert_eq!(acts("", mine(Some(None)), true), [Act::Update, Act::Uninstall, Act::AddAsWell]);
         assert_eq!(acts("", mine(None), false), [Act::Uninstall]);
         assert_eq!(acts("", Standing::Free, true), [Act::Add, Act::Alone]);

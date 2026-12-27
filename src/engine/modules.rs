@@ -9,6 +9,48 @@ use serde::Deserialize;
 /// Where a module has the same name as its package.
 const NAMESAKES: [&str; 4] = ["programs", "services", "virtualisation", "hardware"];
 
+/// Programs that are not complete without their module, because it gives them rights, rules for devices or an open port.
+/// All of them are switched on by `programs.<name>.enable`.
+const NEEDED: [&str; 32] = [
+    "ausweisapp",
+    "bandwhich",
+    "bazecor",
+    "chrysalis",
+    "droidcam",
+    "firejail",
+    "flashrom",
+    "gamemode",
+    "gphoto2",
+    "gpu-screen-recorder",
+    "iftop",
+    "iotop",
+    "k3b",
+    "localsend",
+    "minipro",
+    "mtr",
+    "nexttrace",
+    "noisetorch",
+    "projecteur",
+    "qdmr",
+    "rpcs3",
+    "sniffnet",
+    "solaar",
+    "steam",
+    "streamdeck-ui",
+    "tcpdump",
+    "traceroute",
+    "trippy",
+    "wavemon",
+    "weylus",
+    "wireshark",
+    "ydotool",
+];
+
+/// Whether a package does only half of its work on its own.
+pub fn is_needed(package: &str) -> bool {
+    NEEDED.contains(&package)
+}
+
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Choice {

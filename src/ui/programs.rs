@@ -41,7 +41,7 @@ use super::{
 };
 use crate::engine::{
     listfile::plain_name,
-    lists::{Home, State},
+    lists::{Form, Home, State},
     pictures,
 };
 use acts::Acts;
@@ -76,6 +76,8 @@ pub struct Choice {
     /// Where the next program goes.
     category: Option<String>,
     list: Option<String>,
+    /// How the program with this name would be written down.
+    form: Option<(String, Form)>,
     /// Which screenshot of the chosen program. It goes on after the last one.
     picture: isize,
     /// What is open in the details, by its name. It stays so for the next program.
@@ -341,8 +343,8 @@ impl Living for Programs {
             return Bar::new(title, detail).action(update.best().ready(!app.is_working()));
         }
         let (title, detail) = if let Home::Lists(lists) = &data.home {
-            let is_here = |state: &State| *state == State::Built;
-            let built = lists.programs.iter().filter(|one| one.line.is_on && is_here(&one.state)).count();
+            let is_here = |state: State| state != State::NotBuilt;
+            let built = lists.programs.iter().filter(|one| one.line.is_on && is_here(one.state)).count();
             let files: Vec<&str> = lists.files.iter().map(|list| list.name.as_str()).collect();
             (format!("{} in your system", words::count(built, "program")), files.join(", "))
         } else if data.is_loaded {

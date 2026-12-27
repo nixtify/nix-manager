@@ -1,10 +1,14 @@
 {
   description = "Graphical manager for NixOS systems that are built from a flake";
 
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    # Only for programs that somebody wants from there. Nothing is downloaded without one.
+    nixpkgs-stable.url = "https://channels.nixos.org/nixos-26.11/nixexprs.tar.xz";
+  };
 
   outputs =
-    { self, nixpkgs }:
+    { self, nixpkgs, ... }:
     let
       inherit (nixpkgs) lib;
       eachSystem =

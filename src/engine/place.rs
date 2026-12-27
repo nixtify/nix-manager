@@ -85,7 +85,7 @@ impl Place {
 
     /// Files that Nix will not see until Git knows about them.
     pub fn unknown_files(&self) -> Vec<String> {
-        let list = ["ls-files", "--others", "--exclude-standard", "--", "*.nix", "*.toml"];
+        let list = ["ls-files", "--others", "--exclude-standard", "--", "*.nix"];
         run::read(git(&self.folder, &list)).unwrap_or_default().lines().map(str::to_string).collect()
     }
 
@@ -111,6 +111,22 @@ impl Place {
         let missing: BTreeSet<PathBuf> = wanted.filter(|path| path.is_file() && !is_known(path)).collect();
         let name = |path: &PathBuf| Some(path.strip_prefix(&self.folder).ok()?.display().to_string());
         missing.iter().filter_map(name).collect()
+    }
+
+    /// All files of the configuration that hold Nix, by their places in it. New ones that Git does not know yet are
+    /// among them.
+    pub fn nix_files(&self) -> Vec<String> {
+        if !self.is_git() {
+            let files = newest(&self.folder, 0).into_iter().map(|(path, _)| path);
+            let files = files.filter(|path| path.extension().is_some_and(|end| end == "nix"));
+            let name = |path: PathBuf| Some(path.strip_prefix(&self.folder).ok()?.to_str()?.to_string());
+            return files.filter_map(name).collect();
+        }
+        let list = ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.nix"];
+        let list = run::read(git(&self.folder, &list)).unwrap_or_default();
+        // Git also names those that somebody has just deleted.
+        let is_there = |name: &&str| self.folder.join(name).exists();
+        list.split_terminator('\0').filter(is_there).map(str::to_string).collect()
     }
 
     pub fn check_conflicts(&self) -> Result<()> {

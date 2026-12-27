@@ -143,7 +143,7 @@ impl Line {
             sign => words(sign),
         };
         set_text(&self.sign, &text);
-        set_class(&self.sign, "bad", matches!(item.sign, Sign::LeftOut(_) | Sign::Broken));
+        set_class(&self.sign, "bad", item.sign == Sign::Broken);
         self.sign.set_tooltip_text((!hint.is_empty()).then_some(&hint));
 
         let offer = item.offer();
@@ -213,7 +213,6 @@ fn words(sign: &Sign) -> (String, String) {
         Sign::None | Sign::News(_) => ("", ""),
         Sign::NotBuilt => ("not here yet", "It comes with the next system that you build and switch to"),
         Sign::Leaves => ("goes away", "The next rebuild takes it out of your system"),
-        Sign::LeftOut(reason) => return ("left out".into(), format!("It {reason}")),
         Sign::Locked => ("locked", "It is installed from one fixed revision, so it never gets an update"),
         Sign::Here(place) => (*place, ""),
         Sign::NotFree => ("not free", "Its licence has to be allowed first"),

@@ -68,35 +68,45 @@ nix run github:nixtify/nix-manager
 
 </details>
 
-## Programs in lists
+## Your programs
 
-The module for NixOS can take the programs of a system from TOML files. This works without
-`programs.nix-manager.enable` too:
+Nix Manager shows the programs that you have chosen, and leaves everything else in your configuration alone. They stand in
+a file of their own, `programs.nix`:
 
 ```nix
-programs.nix-manager.packageLists = [ ./packages.toml ];
+# nix-manager: programs
+{ pkgs, ... }:
+{
+  environment.systemPackages = with pkgs; [
+    # Browser
+    firefox
+
+    # Gaming
+    stable.lutris
+    # off: bottles
+  ];
+
+  # Gaming
+  programs.steam.enable = true;
+
+  # Not free, but allowed
+  nixpkgs.config.allowUnfreePackages = [ "steam" "steam-unwrapped" ];
+}
 ```
 
-Each table is a category, and each line in it a package that is on or off:
+That is a module for NixOS like any other. It works without Nix Manager too, and you can change it by hand at any time.
 
-```toml
-[Media]
-mpv = true
-"kdePackages.kdenlive" = false
+- The first line tells Nix Manager that this file is a list. It changes no other.
+- A remark such as `# Gaming` below an empty line is a category.
+- `# off:` before a program leaves it out. It stays in the file, and is gone after the next rebuild.
+- `stable.` before a program takes it from the stable release of NixOS. This needs `programs.nix-manager.enable`.
+- Some programs need a module of NixOS in place of a package, such as Steam. They stand below the list.
 
-[Work]
-obsidian = true
+To start, put the file into your configuration and import it: `imports = [ ./programs.nix ];`. The page Programs makes an
+empty one for you and shows this line. What belongs into it is up to you: a browser does, `ffmpeg` probably not.
 
-# Not free, so they need a permission. The names are without versions.
-[allow-unfree]
-obsidian = true
-```
-
-If a package is in several lists, the last one counts. So one list can be for all computers, and a second one for one of
-them. A package that is unknown, broken, unsafe or not allowed is left out with a warning, and the rest of the system is
-built as always.
-
-The page Programs changes these lists. Without a list it makes the first one, and shows the line that you have to paste.
+There can be one list for all computers and one for each. A list in `hosts/desk/` is only for the computer `desk`. A program
+is in the system if it is on in one of them.
 
 ## Use
 

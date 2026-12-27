@@ -25,8 +25,8 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
   - `generations.rs`, `storage.rs`, `profiles.rs`, `switches.rs`, `splash.rs`: one page each.
   - `history.rs`: the record that every job leaves, so that no result is lost. `recorder.rs` writes it while the job
     runs, `redact.rs` takes out what is secret or private, `report.rs` makes a text for somebody who helps.
-  - `lists.rs`: programs in the configuration of the system, and what the running system says about them.
-    `listfile.rs` changes one line in the text of a list, and `linediff.rs` marks it. `draft.rs` keeps what somebody wants
+  - `lists.rs`: finds the lists of programs in the configuration, such as `programs.nix`, and says what the running
+    system was built from. `listfile.rs` changes one line in the text of a list, and `linediff.rs` marks it. `draft.rs` keeps what somebody wants
     to change until it is built, together with the switches. `edit.rs` writes files of the configuration and takes that
     back, also after a crash.
   - `details.rs`: what there is to know about one package, and what to know before it goes into a list. `modules.rs` finds
@@ -94,8 +94,8 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
 - `src/theme.rs`: colors and shape from Noctalia.
 - `src/config.rs`: settings in `~/.config/nix-manager/config.toml`. Each value is read on its own, and the page
   Settings says which of them mean nothing.
-- `nix/`, `data/`: packages. `nix/packages.nix` is the part of the module that reads the lists of programs,
-  `nix/lists-test/` proves that nothing in a list stops a system.
+- `nix/`, `data/`: packages. `nix/programs.nix` is the part of the module that adds other releases and writes down which
+  lists a system was built from, and `nix/lists-test/` builds a system from two of them.
 - `noctalia/nix-manager/`: plugin for Noctalia, in Luau. It only runs commands of `nix-manager`. `logo-font.py` makes its font
   from the logo.
 
@@ -125,8 +125,11 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
   somebody gets them, and one that is in no commit stays. Nothing is ever committed or pushed, except for the dots
   after somebody has asked for it.
 - Two things in the configuration are written: `features.nix`, one value at a time and only values that the catalog of
-  nxctl knows, and the lists of programs that the running system names, one line at a time. No other `.nix` file is.
-  Everything that is written goes through `Edit`. A new list is made known with `git add`, never with `-N`.
+  nxctl knows, and lists of programs, one line at a time. A list is a file with `# nix-manager: programs` at its top, and
+  no other `.nix` file is touched. A changed list is read again, and nothing is written if more than this line is
+  different. Everything that is written goes through `Edit`. A new list is made known with `git add`, never with `-N`.
+- The page Programs shows what stands in the lists, and nothing else of the configuration. Whoever writes the
+  configuration decides what is a program.
 - The repository of the dots also has other things in it: what lies outside of `config/` only changes with the commits of
   others, which the page says, and is never sent without a yes. No commit is ever rewritten, and what is replaced goes into the copies. Git replaces what it ignores
   without a word, so every merge says `--no-overwrite-ignore`.
@@ -189,4 +192,4 @@ After a change to the plugin: `noctalia plugins lint noctalia/nix-manager`. New 
 `translations/`.
 
 Run the last command above after every change to `src/helper.rs` or `nix/nixos.nix`.
-After one to `nix/packages.nix`: `nix build .#checks.x86_64-linux.lists`.
+After one to `nix/programs.nix`: `nix build .#checks.x86_64-linux.lists`.

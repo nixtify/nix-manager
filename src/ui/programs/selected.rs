@@ -140,8 +140,9 @@ impl Selected {
         let links = links.filter(|(_, page)| page.starts_with("http")).collect();
         self.links.show(links, |place, links| self.write_links(place, links));
 
-        self.places.show(subject);
-        let line = subject.module(facts);
+        let is_choice = subject.has_module(facts) && self.app.data.borrow().home.lists().is_some();
+        self.places.show(subject, is_choice);
+        let line = subject.module(facts).filter(|_| !is_choice);
         self.module.widget.set_visible(line.is_some());
         self.module.show(&self.app, "NixOS can set it up, which does more than the package alone", false);
         self.line.show(line, |place, line| {

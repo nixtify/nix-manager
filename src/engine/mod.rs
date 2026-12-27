@@ -32,7 +32,7 @@ pub mod live;
 pub mod lock;
 pub mod login;
 pub mod memory;
-mod modules;
+pub mod modules;
 pub mod nixlog;
 pub mod nvml;
 pub mod origin;

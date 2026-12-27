@@ -15,6 +15,7 @@ use super::super::{
 use crate::engine::{
     explain::Problem,
     linediff::{Side, compare},
+    listfile::program_of,
     lists::{self, Change},
 };
 
@@ -99,10 +100,7 @@ impl File {
 
 /// The text with its changes marked, and the number of the first line that matters.
 fn markup(lines: &[(Side, String)], program: &str) -> (String, usize) {
-    let is_own = |line: &str| {
-        let name = line.split('=').next().unwrap_or_default();
-        line.contains('=') && name.trim().trim_matches('"') == program
-    };
+    let is_own = |line: &str| program_of(line).as_deref() == Some(program);
     let changed = lines.iter().position(|(side, line)| *side != Side::Both && is_own(line));
     let place = changed.or_else(|| lines.iter().position(|(_, line)| is_own(line))).unwrap_or(0);
     let mark = |(side, line): &(Side, String)| {
@@ -138,11 +136,11 @@ mod tests {
 
     #[test]
     fn the_changed_line_is_marked() {
-        let lines = compare("[Me & you]\nmpv = true\nvlc = true\n", "[Me & you]\nmpv = false\nvlc = true\n");
+        let lines = compare("# Me & you\nmpv\nvlc # not mpv\n", "# Me & you\n# off: mpv\nvlc # not mpv\n");
         let (text, place) = markup(&lines, "mpv");
         assert_eq!(place, 1);
-        assert!(text.contains("  [Me &amp; you]") && text.contains("<b>+ mpv = false</b>"));
-        assert!(text.contains("− <s>mpv = true</s>"));
+        assert!(text.contains("  # Me &amp; you") && text.contains("<b>+ # off: mpv</b>"));
+        assert!(text.contains("− <s>mpv</s>"));
         // Not every line with the name in it is about this program.
         assert_eq!(markup(&lines, "vlc").1, 3);
         assert_eq!(markup(&lines, "me").1, 0);

@@ -15,7 +15,8 @@ use crate::engine::{
     generations,
     index::Found,
     listfile::plain_name,
-    lists::{self, Home, Line, Lists, State},
+    lists::{Form, Home, Line, Lists, State},
+    modules,
     pictures::Look,
     profiles::Entry,
     store::split_name,
@@ -127,9 +128,7 @@ fn standing(lists: Option<&Lists>, name: &str, wish: Option<&Wish>) -> Standing 
             (None, Some(program)) => Standing::Leaving(program.line.clone()),
             (None, None) => Standing::Free,
         },
-        (None, Some(program)) => {
-            Standing::Listed { line: program.line.clone(), state: program.state.clone() }
-        }
+        (None, Some(program)) => Standing::Listed { line: program.line.clone(), state: program.state },
         (None, None) => Standing::Free,
     }
 }
@@ -163,12 +162,14 @@ impl Subject {
             _ => String::new(),
         };
         match &self.standing {
-            Standing::Listed { state: State::LeftOut(_), .. } => "left out of your system".into(),
             Standing::Listed { line: Line { is_on: false, .. }, state } => match state {
                 State::NotBuilt => "off after the next rebuild".into(),
                 _ => "switched off".into(),
             },
             Standing::Listed { state: State::NotBuilt, .. } => "comes with the next rebuild".into(),
+            Standing::Listed { state: State::Unknown, .. } if self.version.is_none() => {
+                "in your configuration".into()
+            }
             Standing::Listed { .. } => format!("in your system{later}"),
             Standing::Leaving(_) => "goes away with the next rebuild".into(),
             Standing::Mine { news, source, .. } => {
@@ -234,14 +235,6 @@ impl Subject {
     /// What somebody should know about it here.
     pub fn warnings(&self, facts: &Facts) -> Vec<Warning> {
         let mut warnings = Vec::new();
-        let left_out = match &self.standing {
-            Standing::Listed { state: State::LeftOut(reason), .. } => Some(reason),
-            _ => None,
-        };
-        if let Some(reason) = left_out {
-            let text = format!("Left out of your system, because it {reason}.");
-            warnings.push(Warning { advice: lists::way_on(reason), ..Warning::bad(text) });
-        }
         if self.is_twice {
             let text =
                 "It is in your configuration and once more only for you. The one only for you is used.";
@@ -254,8 +247,12 @@ impl Subject {
             warnings.extend(bad);
             warnings.extend(details.problems.iter().map(Warning::new));
         }
-        if left_out.is_none() && entry.is_blocked && details.is_some_and(|details| details.holes.is_empty()) {
-            warnings.push(Warning::bad("It is marked as broken, so Nix does not build it."));
+        if entry.is_blocked && details.is_some_and(|details| details.holes.is_empty()) {
+            let is_on = matches!(&self.standing, Standing::Listed { line, .. } if line.is_on);
+            let advice =
+                if is_on { "Switch it off before you update, or the update stops there." } else { "" };
+            let text = "It is marked as broken, so Nix does not build it.";
+            warnings.push(Warning { advice, ..Warning::bad(text) });
         }
         let is_new = matches!(self.standing, Standing::Free | Standing::Mine { .. });
         if !self.is_allowed && !entry.is_blocked && is_new {
@@ -274,6 +271,13 @@ impl Subject {
         let (entry, details) = self.found.as_ref().map(Found::entry).zip(facts.details.known())?;
         let cautions = details.cautions(&entry);
         cautions.iter().find(|one| matches!(one, Caution::Module(_)))?.line(entry.attribute)
+    }
+
+    /// Whether a list can hold this module in place of the package.
+    pub fn has_module(&self, facts: &Facts) -> bool {
+        let is_module = matches!(&self.standing, Standing::Listed { line, .. } if line.form == Form::Module);
+        let own = format!("programs.{}.enable = true;", self.name);
+        is_module || modules::is_needed(&self.name) || self.module(facts) == Some(own)
     }
 
     /// Whether adding it does what somebody hopes for.
@@ -340,7 +344,12 @@ pub mod tests {
 
     pub fn listed(is_on: bool, state: State) -> Standing {
         Standing::Listed {
-            line: Line { list: "packages.toml".into(), category: "Media".into(), is_on },
+            line: Line {
+                list: "programs.nix".into(),
+                category: "Media".into(),
+                is_on,
+                form: Form::default(),
+            },
             state,
         }
     }
@@ -361,6 +370,8 @@ pub mod tests {
             says(listed(true, State::Built), Some("2.0")),
             says(listed(true, State::NotBuilt), None),
             says(listed(false, State::Built), None),
+            says(listed(true, State::Unknown), None),
+            says(listed(true, State::Unknown), Some("2.0")),
             says(listed(false, State::NotBuilt), Some("1.0")),
             says(mine(Some(Some("2.0"))), Some("1.0")),
             says(mine(Some(None)), Some("1.0")),
@@ -373,6 +384,8 @@ pub mod tests {
             "2.0, in your system",
             "2.0, comes with the next rebuild",
             "2.0, switched off",
+            "2.0, in your configuration",
+            "2.0, in your system",
             "1.0, off after the next rebuild",
             "1.0 → 2.0, only for you",
             "1.0, only for you, its source has something newer",

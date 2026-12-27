@@ -445,7 +445,6 @@ fn build(
     for (name, path) in [("Running", &running), ("New", &system)] {
         live.line(name, store::split_name(path).1);
     }
-    warnings.extend(lists::left_out(&system));
     warnings.extend(worked.notes.iter().take(NOTES).cloned());
     if worked.notes.len() > NOTES {
         warnings.push(format!("The configuration warns about {} more things", worked.notes.len() - NOTES));
@@ -686,7 +685,7 @@ mod tests {
             edit::Rewrite,
             history::{End, History},
         },
-        lists::Action,
+        lists::{Action, Form},
         switches::Value,
         *,
     };
@@ -726,8 +725,9 @@ mod tests {
 
     #[test]
     fn a_new_system_includes_the_one_that_waits() {
-        let change = |name: &str, action| Change { list: "packages.toml".into(), name: name.into(), action };
-        let add = |name| change(name, Action::Add { category: "Media".into(), is_on: true });
+        let change = |name: &str, action| Change { list: "programs.nix".into(), name: name.into(), action };
+        let add =
+            |name| change(name, Action::Add { category: "Media".into(), is_on: true, form: Form::default() });
         let switches = |list: &[(&str, bool)]| -> Values {
             list.iter().map(|(name, is_on)| (name.to_string(), Value::Switch(*is_on))).collect()
         };
@@ -790,7 +790,8 @@ mod tests {
         assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"), "{text}");
     }
 
-    const LIST: &str = "[Media]\nmpv = true\n";
+    const LIST: &str =
+        "{ pkgs, ... }:\n{\n  environment.systemPackages = with pkgs; [\n    # Media\n    mpv\n  ];\n}\n";
     const FEATURES: &str =
         "{\n  my.features.steam.enable = false;\n  my.features.podman.enable = false;\n}\n";
 
@@ -799,7 +800,7 @@ mod tests {
         let place = Place { folder: paths::state_dir().join("nixos"), host: "desk".into() };
         fs::create_dir_all(place.folder.join("hosts/desk")).unwrap();
         fs::write(place.folder.join("flake.nix"), "{ }").unwrap();
-        fs::write(place.folder.join("packages.toml"), LIST).unwrap();
+        fs::write(place.folder.join("programs.nix"), LIST).unwrap();
         fs::write(place.lock(), lock("old")).unwrap();
         fs::write(switches::file(&place), FEATURES).unwrap();
         place
@@ -827,27 +828,27 @@ mod tests {
             return;
         }
         let place = configuration();
-        let list = place.folder.join("packages.toml");
-        let (with_vlc, by_hand) =
-            ("[Media]\nmpv = true\nvlc = true\n", "# Mine\n[Media]\nmpv = true\nvlc = true\n");
+        let list = place.folder.join("programs.nix");
+        let with_vlc = LIST.replace("mpv\n", "mpv\n    vlc\n");
+        let by_hand = with_vlc.replace("mpv\n", "mpv # mine\n");
         let files = vec![
-            Rewrite { path: list.clone(), before: LIST.into(), after: with_vlc.into() },
+            Rewrite { path: list.clone(), before: LIST.into(), after: with_vlc },
             switches::plan(&place, &turn_on("steam")).unwrap(),
         ];
-        let action = Action::Add { category: "Media".into(), is_on: true };
+        let action = Action::Add { category: "Media".into(), is_on: true, form: Form::default() };
         let waiting = Prepared {
             system: "/".into(),
             folder: place.folder.clone(),
             host: place.host.clone(),
             switches: turn_on("steam"),
-            programs: vec![Change { list: "packages.toml".into(), name: "vlc".into(), action }],
+            programs: vec![Change { list: "programs.nix".into(), name: "vlc".into(), action }],
             edit: Edit::make(files).unwrap(),
             ..Prepared::default()
         };
         place::remember(&prepared_file(), &waiting).unwrap();
         let features = fs::read_to_string(switches::file(&place)).unwrap();
         assert_ne!(features, FEATURES);
-        fs::write(&list, by_hand).unwrap();
+        fs::write(&list, &by_hand).unwrap();
 
         // The list says it already, so it is not written once more.
         let mut order = Order { place: place.clone(), switches: turn_on("podman"), ..Order::default() };
@@ -861,7 +862,7 @@ mod tests {
 
         // Nothing can be built here, and everything is as it was before.
         let (problem, changed) = fail(&order);
-        assert!(!problem.title.contains("packages.toml"), "{problem:?}");
+        assert!(!problem.title.contains("programs.nix"), "{problem:?}");
         assert_eq!(changed, Changed::Nothing);
         assert_eq!(fs::read_to_string(&list).unwrap(), by_hand);
         assert_eq!(fs::read_to_string(switches::file(&place)).unwrap(), features);

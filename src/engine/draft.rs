@@ -119,27 +119,36 @@ impl Wish {
     fn changes(&self, name: &str, lists: &Lists) -> Vec<Change> {
         let change = |list: &str, action| Change { list: list.into(), name: name.into(), action };
         let known = lists.programs.iter().find(|program| program.name == name);
-        let lines = known.into_iter().flat_map(|program| iter::once(&program.line).chain(&program.others));
+        let lines = || known.into_iter().flat_map(|program| iter::once(&program.line).chain(&program.others));
         let Some(wanted) = &self.line else {
-            let files: BTreeSet<&str> = lines.map(|line| line.list.as_str()).collect();
+            let files: BTreeSet<&str> = lines().map(|line| line.list.as_str()).collect();
             return files.into_iter().map(|list| change(list, Action::Remove)).collect();
         };
         let mut changes = Vec::new();
         if let Some(program) = known.filter(|program| program.line.list != wanted.list) {
             changes.push(change(&program.line.list, Action::Remove));
         }
-        let (category, is_on) = (wanted.category.clone(), wanted.is_on);
-        match lines.into_iter().find(|line| line.list == wanted.list) {
-            None => changes.push(change(&wanted.list, Action::Add { category, is_on })),
+        let (category, is_on, form) = (wanted.category.clone(), wanted.is_on, wanted.form.clone());
+        match lines().find(|line| line.list == wanted.list) {
+            None => changes.push(change(&wanted.list, Action::Add { category, is_on, form })),
             Some(line) => {
                 if line.category != category {
                     changes.push(change(&wanted.list, Action::Move { category }));
+                }
+                if line.form != form {
+                    changes.push(change(&wanted.list, Action::Turn(form)));
                 }
                 if line.is_on != is_on {
                     changes.push(change(&wanted.list, Action::Switch(is_on)));
                 }
             }
         }
+        // One line that is on is enough, so a program is only off if it is off everywhere.
+        let gone = known.map(|program| &program.line.list);
+        let other = lines().filter(|line| line.is_on && !is_on && line.list != wanted.list);
+        let other: BTreeSet<&String> =
+            other.map(|line| &line.list).filter(|list| Some(*list) != gone).collect();
+        changes.extend(other.into_iter().map(|list| change(list, Action::Switch(false))));
         if let Some(allow) = self.allow.as_ref().filter(|name| !lists.allows_name(name)) {
             changes.push(Change { list: wanted.list.clone(), name: allow.clone(), action: Action::Allow });
         }
@@ -151,15 +160,15 @@ impl Wish {
 mod tests {
     use super::*;
     use crate::engine::{
-        lists::{List, Program, State},
+        lists::{Form, List, Program, Release, State},
         switches::Value,
     };
 
-    const SHARED: &str = "packages.toml";
-    const OWN: &str = "desk/packages.toml";
+    const SHARED: &str = "programs.nix";
+    const OWN: &str = "desk/programs.nix";
 
     fn line(list: &str, category: &str, is_on: bool) -> Line {
-        Line { list: list.into(), category: category.into(), is_on }
+        Line { list: list.into(), category: category.into(), is_on, form: Form::default() }
     }
 
     fn lists() -> Lists {
@@ -174,7 +183,8 @@ mod tests {
         lists.files = vec![list(SHARED), list(OWN)];
         lists.programs = vec![
             program("mpv", line(SHARED, "Media", true), Vec::new()),
-            program("vlc", line(OWN, "Media", false), vec![line(SHARED, "Media", true)]),
+            program("vlc", line(OWN, "Media", false), vec![line(SHARED, "Media", false)]),
+            program("both", line(SHARED, "", true), vec![line(OWN, "", true)]),
         ];
         lists
     }
@@ -186,7 +196,8 @@ mod tests {
 
     #[test]
     fn what_has_to_be_written() {
-        let add = |category: &str| Action::Add { category: category.into(), is_on: true };
+        let form = Form::default;
+        let add = |category: &str| Action::Add { category: category.into(), is_on: true, form: form() };
         let to = |category: &str| Action::Move { category: category.into() };
         let (own, shared) = (OWN.to_string(), SHARED.to_string());
         assert_eq!(changes("mpv", Some(line(SHARED, "Media", true)), None), []);
@@ -195,12 +206,24 @@ mod tests {
             changes("mpv", Some(line(SHARED, "Players", false)), None),
             [(shared.clone(), to("Players")), (shared.clone(), Action::Switch(false))]
         );
+        let stable = Form::Package(Some(Release::Stable));
+        assert_eq!(
+            changes("mpv", Some(Line { form: stable.clone(), ..line(SHARED, "Media", true) }), None),
+            [(shared.clone(), Action::Turn(stable))]
+        );
+        assert_eq!(
+            changes("both", Some(line(SHARED, "", false)), None),
+            [(shared.clone(), Action::Switch(false)), (own.clone(), Action::Switch(false))]
+        );
         assert_eq!(
             changes("mpv", Some(line(OWN, "Media", true)), None),
             [(shared.clone(), Action::Remove), (own.clone(), add("Media"))]
         );
         // A line of the other list is used again.
-        assert_eq!(changes("vlc", Some(line(SHARED, "Media", true)), None), [(own.clone(), Action::Remove)]);
+        assert_eq!(
+            changes("vlc", Some(line(SHARED, "Media", true)), None),
+            [(own.clone(), Action::Remove), (shared.clone(), Action::Switch(true))]
+        );
         assert_eq!(changes("vlc", None, None), [(own.clone(), Action::Remove), (shared, Action::Remove)]);
         assert_eq!(
             changes("obsidian", Some(line(OWN, "Work", true)), Some("obsidian")),

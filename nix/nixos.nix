@@ -10,7 +10,7 @@ let
   cfg = config.programs.nix-manager;
 in
 {
-  imports = [ ./packages.nix ];
+  imports = [ (import ./programs.nix self) ];
 
   options.programs.nix-manager = {
     enable = lib.mkEnableOption "nix-manager";
