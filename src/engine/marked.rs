@@ -241,7 +241,7 @@ mod tests {
         let scratch = Scratch::new("outside");
         let place = Place { folder: scratch.0.clone(), host: "desk".into() };
         fs::create_dir(place.folder.join("hosts")).unwrap();
-        symlink("/etc/hostname", place.folder.join("link.nix")).unwrap();
+        symlink("/etc/passwd", place.folder.join("link.nix")).unwrap();
         for (name, text) in [
             ("/etc/passwd", "outside of the configuration"),
             ("link.nix", "outside of the configuration"),
