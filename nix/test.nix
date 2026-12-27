@@ -94,13 +94,15 @@ pkgs.testers.runNixOSTest {
 
       with subtest("In a terminal, without a desktop"):
           def see(text):
-              machine.wait_until_tty_matches("1", text, timeout=60)
+              machine.wait_until_tty_matches("1", text)
 
           def press(*keys):
               for key in keys:
                   machine.send_key(key)
                   machine.sleep(1)
 
+          # On a slow computer, the driver of the screen comes after the first question and wipes it away.
+          press("ret")
           see("login: ")
           machine.send_chars("carol\n")
           see("Password: ")

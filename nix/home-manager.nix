@@ -15,9 +15,16 @@ in
     package = lib.mkOption {
       type = lib.types.package;
       # Built with the system's own packages, so nothing is downloaded twice.
-      default = pkgs.callPackage "${self}/nix/package.nix" { };
+      default = pkgs.callPackage "${self}/nix/package.nix" { withWindow = cfg.window; };
       defaultText = lib.literalMD "nix-manager, built with the system's packages";
       description = "The nix-manager package to install.";
+    };
+    window = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = ''
+        Whether to install the window. Without it, there is only `nix-manager-tui`, for a computer without a desktop.
+      '';
     };
     settings = lib.mkOption {
       inherit (toml) type;
@@ -43,8 +50,9 @@ in
     };
     xdg.dataFile = {
       # Without this, a notification only leads back to the program while that still runs.
-      "dbus-1/services/io.github.nixtify.nix_manager.service".source =
-        "${cfg.package}/share/dbus-1/services/io.github.nixtify.nix_manager.service";
+      "dbus-1/services/io.github.nixtify.nix_manager.service" = lib.mkIf cfg.window {
+        source = "${cfg.package}/share/dbus-1/services/io.github.nixtify.nix_manager.service";
+      };
       "noctalia/plugins/nix-manager" = lib.mkIf cfg.noctalia.enable {
         source = "${cfg.package}/share/noctalia/plugins/nix-manager";
       };

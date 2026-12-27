@@ -22,9 +22,16 @@ in
     package = lib.mkOption {
       type = lib.types.package;
       # Built with the system's own packages, so nothing is downloaded twice.
-      default = pkgs.callPackage "${self}/nix/package.nix" { };
+      default = pkgs.callPackage "${self}/nix/package.nix" { withWindow = cfg.window; };
       defaultText = lib.literalMD "nix-manager, built with the system's packages";
       description = "The nix-manager package to install.";
+    };
+    window = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = ''
+        Whether to install the window. Without it, there is only `nix-manager-tui`, for a computer without a desktop.
+      '';
     };
     flake = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
@@ -59,7 +66,7 @@ in
         environment.systemPackages = [ cfg.package ];
         security.polkit.enable = true;
         # Without this, a notification only leads back to the program while that still runs.
-        services.dbus.packages = [ cfg.package ];
+        services.dbus.packages = lib.optional cfg.window cfg.package;
         environment.etc = {
           "nix-manager/after-update" = lib.mkIf (cfg.afterUpdate != "") { text = cfg.afterUpdate; };
           "nix-manager/place" = lib.mkIf (cfg.flake != null) {

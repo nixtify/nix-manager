@@ -385,6 +385,21 @@ pub fn plan(place: &Place, programs: &[Change], switches: &Values) -> Result<Vec
     Ok(texts.files())
 }
 
+/// Writes these changes into the configuration, and builds nothing.
+pub fn write(place: &Place, programs: &[Change], switches: &Values) -> Result<()> {
+    if Prepared::recall().is_some() {
+        // It has changes of its own, and discarding it takes these back.
+        let problem = Problem::new("A new system still waits", "Switch to it or discard it first.");
+        return Err(problem.into());
+    }
+    let others = put_back(None)?;
+    if !others.is_empty() {
+        bail!(left_alone(&others));
+    }
+    Edit::make(plan(place, programs, switches)?)?;
+    Edit::keep()
+}
+
 /// What to say about files that were not put back.
 fn left_alone(files: &[String]) -> String {
     format!("Somebody has changed {} in the meantime, and that stays as it is.", known::names(files))
@@ -890,6 +905,31 @@ mod tests {
         assert_eq!(fs::read_to_string(features(&place)).unwrap(), with_steam);
         assert_eq!(waiting.discard().unwrap(), [paths::display(&list)]);
         assert_eq!(fs::read_to_string(features(&place)).unwrap(), FEATURES);
+    }
+
+    #[test]
+    fn changes_can_be_written_without_a_build() {
+        alone("a_change_that_is_only_written");
+    }
+
+    #[test]
+    fn a_change_that_is_only_written() {
+        if !is_alone() {
+            return;
+        }
+        let place = configuration();
+        // Something from a build that has no end is taken back first.
+        Edit::make(turned_on(&place, "podman")).unwrap();
+        write(&place, &[], &turn_on("steam")).unwrap();
+        let written = fs::read_to_string(features(&place)).unwrap();
+        assert_eq!(written, FEATURES.replace("steam.enable = false", "steam.enable = true"));
+        clean_up().unwrap();
+        assert_eq!(fs::read_to_string(features(&place)).unwrap(), written);
+
+        place::remember(&prepared_file(), &Prepared { system: "/".into(), ..Prepared::default() }).unwrap();
+        let error = write(&place, &[], &turn_on("podman")).unwrap_err();
+        assert_eq!(Problem::of(&error).title, "A new system still waits");
+        assert_eq!(fs::read_to_string(features(&place)).unwrap(), written);
     }
 
     #[test]

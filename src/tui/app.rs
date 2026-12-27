@@ -37,6 +37,7 @@ use crate::{
         history::Task,
         prepare, root,
         store::Packages,
+        turn::Turn,
         without::Detour,
     },
     paths,
@@ -318,6 +319,33 @@ impl App {
         self.order(task);
     }
 
+    /// Asks, then writes the changes without building anything, such as for a system that is about to be installed.
+    fn write(&mut self) {
+        let count = self.draft.now().count();
+        if count == 0 {
+            return self.tell("There is nothing to write", false);
+        }
+        let write = |app: &mut Self| {
+            let Some(place) = app.data.place.clone() else { return };
+            let Some(_turn) = Turn::take().filter(|_| !app.job.is_running()) else {
+                return app.tell("Wait until the other job is done", true);
+            };
+            let wanted = app.draft.now();
+            let programs = app.data.home.lists().map(|lists| wanted.changes(lists)).unwrap_or_default();
+            match prepare::write(&place, &programs, &wanted.switches) {
+                Ok(()) => app.tell("Written. The next build brings it", false),
+                Err(error) => {
+                    let problem = Problem::of(&error);
+                    app.tell(format!("{problem}. {}", problem.text()), true);
+                }
+            }
+            app.load(false);
+        };
+        let title = format!("Write {} without a build?", words::count(count, "change"));
+        let text = "They stand in your configuration then, and come with whatever builds it next.";
+        self.menu = Some(Menu::confirm(title, text, "Write", write));
+    }
+
     /// Does the same job without the programs that it stopped at, and keeps in mind that nobody wants them right now.
     pub fn go_around(&mut self, detour: Detour) {
         if let Some(lists) = self.data.home.lists() {
@@ -404,6 +432,7 @@ impl App {
             KeyCode::Char('q') => self.leave(),
             KeyCode::Char('u') => self.undo(),
             KeyCode::Char('b') => self.build(),
+            KeyCode::Char('w') => self.write(),
             KeyCode::Char('?') => self.help(),
             _ => {}
         }
@@ -445,6 +474,7 @@ impl App {
             ("i", "details, where there is no room for both"),
             ("J K", "scroll in the details"),
             ("b", "build the system with all changes"),
+            ("w", "only write the changes, and build nothing"),
             ("u", "take the last change back"),
             ("q, Ctrl+C", "leave. Changes that are not built are kept"),
         ];
@@ -571,7 +601,7 @@ impl App {
         };
         if !self.programs.is_typing() {
             if self.draft.now().count() > 0 {
-                hints.splice(0..0, [("b", "build"), ("u", "undo")]);
+                hints.splice(0..0, [("b", "build"), ("w", "write"), ("u", "undo")]);
             }
             if self.is_narrow {
                 hints.insert(0, ("i", if self.shows_details { "the list" } else { "details" }));
@@ -658,7 +688,7 @@ mod tests {
         app.draft.change(|wanted| wanted.wish("lutris", Wish { line: Some(line), allow: None }));
         let text = picture(&mut app, 80, 24);
         assert!(text.contains("1 change, not built. lutris off"), "{text}");
-        assert!(text.contains(" b build   u undo "), "{text}");
+        assert!(text.contains(" b build   w write   u undo "), "{text}");
         app.draft.undo();
         assert!(!picture(&mut app, 80, 24).contains("not built"));
     }

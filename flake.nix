@@ -14,6 +14,23 @@
       eachSystem =
         build:
         lib.genAttrs [ "x86_64-linux" "aarch64-linux" ] (system: build nixpkgs.legacyPackages.${system});
+      # A small one that has the program, with its window or without.
+      computer =
+        pkgs: window:
+        lib.nixosSystem {
+          modules = [
+            self.nixosModules.default
+            {
+              nixpkgs.pkgs = pkgs;
+              boot.isContainer = true;
+              system.stateVersion = lib.trivial.release;
+              programs.nix-manager = {
+                enable = true;
+                inherit window;
+              };
+            }
+          ];
+        };
     in
     {
       packages = eachSystem (pkgs: rec {
@@ -33,18 +50,8 @@
       checks = eachSystem (pkgs: {
         package = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
         terminal = self.packages.${pkgs.stdenv.hostPlatform.system}.nix-manager-tui;
-        nixos =
-          (lib.nixosSystem {
-            modules = [
-              self.nixosModules.default
-              {
-                nixpkgs.pkgs = pkgs;
-                boot.isContainer = true;
-                system.stateVersion = lib.trivial.release;
-                programs.nix-manager.enable = true;
-              }
-            ];
-          }).config.system.path;
+        nixos = (computer pkgs true).config.system.path;
+        nixos-terminal = (computer pkgs false).config.system.path;
         lists = import ./nix/lists-test { inherit self pkgs; };
       });
 
