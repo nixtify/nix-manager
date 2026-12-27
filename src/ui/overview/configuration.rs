@@ -79,7 +79,7 @@ fn leads_to(known: &Data) -> Page {
     match () {
         () if known.place.is_none() => Page::Settings,
         () if is_behind => Page::Updates,
-        () if known.catalog.is_some() => Page::System,
+        () if !known.switches.list.is_empty() => Page::System,
         () => Page::Settings,
     }
 }
@@ -117,7 +117,7 @@ fn reading(has_commits: bool) -> Story {
 /// What waits for somebody comes first, and what is only good to know fills the rest.
 fn lines(known: &Data, has_last_commit: bool) -> Vec<(&'static str, String)> {
     let (mut waiting, mut calm) = (Vec::new(), Vec::new());
-    let pending = known.pending().count();
+    let pending = known.switches.pending().count();
     if pending > 0 {
         waiting.push(("Switches", format!("{pending} not in use yet")));
     }

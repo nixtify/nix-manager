@@ -18,7 +18,10 @@ use super::{
 };
 use crate::{paths, util::Fingerprint};
 
-const CONF: &str = "/etc/nxctl.conf";
+/// Where the module for NixOS writes down the place, and where other programs do that.
+const TOLD: [&str; 2] = ["/etc/nix-manager/place", "/etc/nxctl.conf"];
+/// Where `nh` and others look for a flake.
+const VARIABLES: [&str; 2] = ["NH_FLAKE", "FLAKE"];
 
 /// The folder with `flake.nix`, and which of its computers this one is.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -30,7 +33,9 @@ pub struct Place {
 impl Place {
     /// What the settings say, else what the system says about itself, else the usual folder.
     pub fn find(folder: &str, host: &str) -> Option<Self> {
-        let (told_folder, told_host) = fs::read_to_string(CONF).map(|text| parse(&text)).unwrap_or_default();
+        let told = TOLD.iter().find_map(|file| fs::read_to_string(file).ok()).map(|text| parse(&text));
+        let named = || VARIABLES.iter().find_map(|name| flake(&std::env::var(name).ok()?));
+        let (told_folder, told_host) = told.or_else(named).unwrap_or_default();
         let given = |text: &str| (!text.trim().is_empty()).then(|| text.trim().to_string());
         let folder = given(folder).or(told_folder).map(|folder| paths::expand(&folder)).or_else(|| {
             Path::new("/etc/nixos/flake.nix").exists().then(|| fs::canonicalize("/etc/nixos").ok())?
@@ -172,6 +177,16 @@ fn parse(text: &str) -> (Option<String>, Option<String>) {
     (value(text, "REPO"), value(text, "HOST"))
 }
 
+/// The same from a flake that somebody has named, such as `/home/me/nixos#desk`. It can also be one on a server, and then
+/// it says nothing about this computer.
+fn flake(text: &str) -> Option<(Option<String>, Option<String>)> {
+    let (folder, host) = text.trim().split_once('#').unwrap_or((text.trim(), ""));
+    let folder = folder.strip_prefix("path:").unwrap_or(folder);
+    let path = paths::expand(folder);
+    let is_here = path.is_absolute() && path.join("flake.nix").is_file();
+    is_here.then(|| (Some(folder.into()), (!host.is_empty()).then(|| host.into())))
+}
+
 /// Reads `KEY=value` as a shell would. These files are generated, so nothing else is in them.
 pub fn value(text: &str, key: &str) -> Option<String> {
     let line = text.lines().rev().find_map(|line| line.trim().strip_prefix(key)?.strip_prefix('='))?;
@@ -208,6 +223,22 @@ mod tests {
         let some = |text: &str| Some(text.to_string());
         assert_eq!(parse("REPO='/home/a b/it'\\''s'\nHOST=desk\n"), (some("/home/a b/it's"), some("desk")));
         assert_eq!(parse("REPO=\"/x\"\n"), (some("/x"), None));
+        assert_eq!(parse("HOST=''\nREPO=/x\n"), (some("/x"), None));
+    }
+
+    #[test]
+    fn a_flake_with_a_name() {
+        let scratch = Scratch::new("named-flake");
+        let folder = scratch.0.display().to_string();
+        assert_eq!(flake(&folder), None);
+        fs::write(scratch.0.join("flake.nix"), "{ }").unwrap();
+        assert_eq!(flake(&folder), Some((Some(folder.clone()), None)));
+        let named = Some((Some(folder.clone()), Some("desk".to_string())));
+        assert_eq!(
+            (flake(&format!("{folder}#desk")), flake(&format!("path:{folder}#desk"))),
+            (named.clone(), named)
+        );
+        assert_eq!((flake("github:somebody/nixos#desk"), flake("")), (None, None));
     }
 
     #[test]

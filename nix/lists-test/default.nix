@@ -1,5 +1,5 @@
-# Lists of programs in a real system. The packages are made here, so that the answers are the same with every version of
-# Nixpkgs.
+# Lists of programs and files with switches in a real system. The packages and most options are made here, so that the
+# answers are the same with every version of Nixpkgs.
 { self, pkgs }:
 let
   inherit (pkgs) lib;
@@ -35,13 +35,20 @@ let
 
   computer = configure [
     ./programs.nix
+    ./options.nix
+    ./hosts/desk
     ./hosts/desk/programs.nix
+    ./hosts/desk/strange.nix
     {
       nixpkgs.hostPlatform = pkgs.stdenv.hostPlatform.system;
       nixpkgs.overlays = [ overlay ];
-      programs.nix-manager.releases = {
-        stable = release;
-        unstable = release;
+      programs.nix-manager = {
+        releases = {
+          stable = release;
+          unstable = release;
+        };
+        flake = "/home/me/it's nixos#desk";
+        sourceGroups.desktop = [ "stylix" ];
       };
       # Neither a list, nor something that this has to do with.
       environment.systemPackages = [ pkgs.hello ];
@@ -68,7 +75,9 @@ let
         }
       ]).assertions;
 
-  read = config: builtins.fromJSON config.environment.etc."nix-manager/programs.json".text;
+  text = config: name: config.environment.etc."nix-manager/${name}".text;
+  read = config: builtins.fromJSON (text config "programs.json");
+  switches = config: (builtins.fromJSON (text config "switches.json")).files;
   names = config: map lib.getName config.environment.systemPackages;
 
   failures = lib.runTests {
@@ -114,6 +123,61 @@ let
         gamemode = true;
       };
     };
+    # The file of the other computer is not there.
+    testSwitches = {
+      expr = lib.mapAttrs (_: file: file.options) (switches computer);
+      expected = {
+        "nix/lists-test/hosts/desk/default.nix" = {
+          "my.desktops" = {
+            description = "What the login screen offers.";
+            choices = [
+              "niri"
+              "sway"
+            ];
+          };
+          "my.kernel" = {
+            description = "";
+            choices = [
+              "latest"
+              "lts"
+            ];
+          };
+          "my.games.enable" = {
+            description = "Whether to enable everything for games.";
+            choices = [ ];
+          };
+          "my.games.steam.enable" = {
+            description = "Whether to enable Steam.";
+            choices = [ ];
+          };
+        };
+        "nix/lists-test/hosts/desk/strange.nix"."my.word" = {
+          description = "";
+          choices = [ ];
+        };
+      };
+    };
+    testTexts = {
+      expr = lib.mapAttrsToList (_: file: file.text) (switches computer);
+      expected = map builtins.readFile [
+        ./hosts/desk/default.nix
+        ./hosts/desk/strange.nix
+      ];
+    };
+    testNothingToSwitch = {
+      expr = switches foreign;
+      expected = { };
+    };
+    testPlace = {
+      expr = [
+        (text computer "place")
+        (text computer "source-groups.json")
+      ];
+      expected = [
+        "HOST=desk\nREPO='/home/me/it'\\''s nixos'"
+        ''{"desktop":["stylix"]}''
+      ];
+    };
     testOutdated = {
       expr = map outdated [
         "# Nothing"
@@ -127,7 +191,9 @@ let
   };
 in
 if failures != [ ] then
-  throw "The lists of programs do not work as they should: ${lib.generators.toPretty { } failures}"
+  throw "The files for Nix Manager do not work as they should: ${
+    lib.generators.toPretty { } failures
+  }"
 else
   pkgs.runCommand "lists" {
     # Only worked out and not built.

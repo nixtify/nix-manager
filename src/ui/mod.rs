@@ -11,6 +11,7 @@ mod drawings;
 #[cfg(debug_assertions)]
 mod film;
 mod generations;
+mod halves;
 mod head;
 mod jobs;
 mod keys;
@@ -34,6 +35,7 @@ mod settings;
 mod sheets;
 mod sidebar;
 mod spot;
+mod start;
 mod storage;
 mod style;
 mod system;

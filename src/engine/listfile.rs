@@ -8,7 +8,10 @@ use std::{collections::BTreeSet, ops::Range};
 use rnix::{NodeOrToken, Root, SyntaxKind, SyntaxNode, SyntaxToken};
 use serde::{Deserialize, Serialize};
 
-use super::explain::Problem;
+use super::{
+    explain::Problem,
+    syntax::{LONGEST, heading, is_binding, mistake, part, range},
+};
 
 /// The line that makes a file a list of this program. Nothing else is ever changed.
 pub const MARK: &str = "# nix-manager: programs";
@@ -18,8 +21,6 @@ const OFF: &str = "off:";
 const PLACES: [&str; 2] = ["environment.systemPackages", "home.packages"];
 /// Holds names of packages that are allowed although they are not free.
 const ALLOWANCE: &str = "nixpkgs.config.allowUnfreePackages";
-/// A remark that is longer is no name of a category.
-const LONGEST: usize = 40;
 const STEP: &str = "  ";
 /// Modules of NixOS for programs start with it, and `.enable` switches them on.
 const MODULES: &str = "programs.";
@@ -150,14 +151,6 @@ pub fn program_of(line: &str) -> Option<String> {
     plain_name(split_release(name.strip_prefix("pkgs.").unwrap_or(name)).1)
 }
 
-/// Whether a text wants to be a list of this program.
-pub fn is_marked(text: &str) -> bool {
-    text.lines()
-        .map(str::trim)
-        .take_while(|line| line.is_empty() || line.starts_with('#'))
-        .any(|line| line == MARK)
-}
-
 /// An empty list.
 pub fn empty() -> String {
     format!(
@@ -210,10 +203,6 @@ struct Meaning {
     rest: String,
 }
 
-fn range(node: &SyntaxNode) -> Range<usize> {
-    node.text_range().into()
-}
-
 /// Goes through brackets and `with`, and says which set of packages counts inside.
 fn inner(value: SyntaxNode) -> Option<SyntaxNode> {
     match value.kind() {
@@ -226,7 +215,6 @@ fn inner(value: SyntaxNode) -> Option<SyntaxNode> {
 
 /// The name of an option, with all sets that it stands in.
 fn option(binding: &SyntaxNode) -> String {
-    let is_binding = |node: &SyntaxNode| node.kind() == SyntaxKind::NODE_ATTRPATH_VALUE;
     let own = |node: SyntaxNode| Some(node.first_child()?.text().to_string());
     let mut parts: Vec<String> = binding.ancestors().filter(is_binding).filter_map(own).collect();
     parts.reverse();
@@ -248,7 +236,7 @@ impl Layout {
         let root = tree.syntax();
         let mut layout = Self::default();
         let (mut list, mut allowance) = (None, None);
-        for binding in root.descendants().filter(|node| node.kind() == SyntaxKind::NODE_ATTRPATH_VALUE) {
+        for binding in root.descendants().filter(is_binding) {
             let option = option(&binding);
             let is_list = is_place(&option);
             if !is_list && option != ALLOWANCE {
@@ -314,7 +302,6 @@ impl Layout {
 
     /// Finds what is switched on by a module next to the list, and says which lines that are.
     fn read_modules(&mut self, text: &str, list: &SyntaxNode) -> Vec<SyntaxNode> {
-        let is_binding = |node: &SyntaxNode| node.kind() == SyntaxKind::NODE_ATTRPATH_VALUE;
         let is_config = |node: &SyntaxNode| node.first_child().is_some_and(|name| name.text() == "config");
         let outer = list.ancestors().filter(|node| is_binding(node) && !is_config(node)).last();
         let Some(all) = outer.and_then(|outer| outer.parent()) else { return Vec::new() };
@@ -384,15 +371,6 @@ fn switched_off(remark: &str) -> Option<(usize, &str)> {
     (!name.is_empty()).then_some((remark.len() - words.len(), name))
 }
 
-/// A short remark is the name of a category if there is an empty line above it, or the start of the list.
-fn heading<'a>(text: &'a str, place: &Range<usize>) -> Option<&'a str> {
-    let name = text[place.clone()].trim_start_matches('#').trim();
-    let above = text[..place.start].trim_end();
-    let breaks = text[above.len()..place.start].matches('\n').count();
-    let is_name = !name.is_empty() && name.chars().count() <= LONGEST;
-    (is_name && (breaks > 1 || breaks == 1 && above.ends_with(['[', '{']))).then_some(name)
-}
-
 pub fn read(list: &str, text: &str) -> Result<Content, Problem> {
     let layout = Layout::of(list, text)?;
     let mut categories: Vec<String> = Vec::new();
@@ -404,21 +382,6 @@ pub fn read(list: &str, text: &str) -> Result<Content, Problem> {
     let (allowed, is_of_user) = (layout.allowed(), layout.is_of_user);
     let entries = layout.items.into_iter().map(|item| item.entry).collect();
     Ok(Content { categories, entries, allowed, is_of_user })
-}
-
-fn mistake(list: &str, text: &str, error: &str) -> Problem {
-    // The parser names the place by its distance from the start: "unexpected token at 12..13".
-    let digits = |word: &str| word.split("..").next().and_then(|start| start.parse::<usize>().ok());
-    let start = error.split([' ', ',']).find_map(digits);
-    let number = start.map(|start| text.bytes().take(start).filter(|byte| *byte == b'\n').count());
-    let problem = Problem::new(format!("{list} has a mistake"), "Correct the file, then try again.");
-    let problem = match number {
-        Some(number) => problem
-            .because(format!("Line {} cannot be read.", number + 1))
-            .showing(text.lines().nth(number).unwrap_or_default().trim()),
-        None => problem.because("It ends too early, or a bracket is missing."),
-    };
-    problem.after_change()
 }
 
 fn no_plain_list(list: &str) -> Problem {
@@ -763,15 +726,6 @@ pub fn plain_name(name: &str) -> Option<String> {
     Some(name.split('.').map(plain).collect::<Option<Vec<_>>>()?.join("."))
 }
 
-/// One part of a name the way Nix reads it. What needs quotes gets them.
-fn part(name: &str) -> String {
-    const WORDS: [&str; 10] = ["if", "then", "else", "assert", "with", "let", "in", "rec", "inherit", "or"];
-    let starts_well = name.starts_with(|letter: char| letter.is_ascii_alphabetic() || letter == '_');
-    let is_plain = |letter: char| letter.is_ascii_alphanumeric() || "_-'".contains(letter);
-    let is_word = starts_well && name.chars().all(is_plain) && !WORDS.contains(&name);
-    if is_word { name.into() } else { format!("\"{name}\"") }
-}
-
 fn prefix(form: &Form) -> String {
     match form {
         Form::Package(Some(release)) => format!("{}.", release.name()),
@@ -816,6 +770,7 @@ fn refusal(change: &Change) -> Problem {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::syntax::has_mark;
 
     const LIST: &str = r#"# nix-manager: programs
 { pkgs, ... }:
@@ -906,7 +861,9 @@ mod tests {
         let wanted = wanted.map(|(category, name, is_on, form)| (category.into(), name.into(), is_on, form));
         assert_eq!(content.entries.iter().map(entry).collect::<Vec<_>>(), wanted);
         assert_eq!(read("programs.nix", &empty()).unwrap(), Content::default());
-        assert!(is_marked(LIST) && is_marked(&empty()) && !is_marked("{ }\n# nix-manager: programs\n"));
+        assert!(
+            has_mark(MARK, LIST) && has_mark(MARK, &empty()) && !has_mark(MARK, &format!("{{ }}\n{MARK}\n"))
+        );
     }
 
     #[test]

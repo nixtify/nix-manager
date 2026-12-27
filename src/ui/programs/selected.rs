@@ -8,9 +8,9 @@ use gtk::prelude::*;
 use super::{
     super::{
         App,
+        start::to_copy,
         widgets::{
-            Slot, Wrap, column, copy_text, icon, icon_button, label, line, paragraph, remark, set_text,
-            whole_on_hover,
+            Slot, Wrap, column, icon, icon_button, label, line, paragraph, remark, set_text, whole_on_hover,
         },
         words,
     },
@@ -216,23 +216,6 @@ impl Selected {
             place.append(&remark(&whole, warning.is_bad));
         }
     }
-}
-
-/// A line for a file of the configuration, with a button that copies it.
-pub fn to_copy(app: &Rc<App>, text: &str) -> gtk::Box {
-    let row = line(8.0);
-    let words = paragraph(text, &["mono"]);
-    words.set_wrap_mode(gtk::pango::WrapMode::WordChar);
-    words.set_selectable(true);
-    row.append(&words);
-    let (app, copied) = (Rc::clone(app), text.to_string());
-    let copy = icon_button("copy", "Copy this line", move || {
-        copy_text(&copied);
-        app.tell("Copied", false);
-    });
-    copy.add_css_class("small");
-    row.append(&copy);
-    row
 }
 
 fn is_unfree(licence: &str) -> bool {

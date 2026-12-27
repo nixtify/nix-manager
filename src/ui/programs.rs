@@ -15,7 +15,6 @@ mod pixels;
 mod places;
 mod rows;
 mod selected;
-mod start;
 mod subject;
 mod top;
 
@@ -35,6 +34,7 @@ use super::{
     page::{Living, Page, What},
     pane::Pane,
     sheets,
+    start::{self, Start},
     widgets::{Slot, column, label, line},
     words,
 };
@@ -52,7 +52,6 @@ use known::Knowledge;
 use listing::Listing;
 use places::Places;
 use selected::Selected;
-use start::Start;
 use subject::{Standing, Subject};
 use top::Top;
 
@@ -62,6 +61,17 @@ const LIST: char = 'p';
 const DETAILS: char = 'd';
 /// Room for the names in front of what somebody can open or choose in the details.
 const NAMES: f32 = 92.0;
+
+/// How to get a first list.
+const START: start::Words = start::Words {
+    title: "One file, then you add programs here",
+    text: "The file lists your programs, and only those are shown here. Whatever else your configuration installs stays \
+           where it is. You can always change the file by hand as well.",
+    file: "An empty list",
+    make: "Make the list",
+    end: "The list is here as soon as both are there",
+    shows_text: false,
+};
 
 /// What somebody has chosen on this page. It stays while the window is closed.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -140,7 +150,7 @@ impl Programs {
         let again = Rc::clone(&asking);
         let top = Top::new(&album, &acts);
         let selected = Selected::new(app, &album, &places, move || again.retry());
-        let (file, start, hint) = (File::new(app), Start::new(app), Slot::new());
+        let (file, start, hint) = (File::new(app), Start::new(app, START), Slot::new());
         let content = column(0.0);
         for part in [&selected.widget, &start.widget, &hint.place] {
             content.append(part);
@@ -259,8 +269,10 @@ impl Programs {
         self.file.widget.set_visible(shows_file);
         self.selected.widget.set_visible(subject.is_some() && !shows_file);
         self.top.widget.set_visible(subject.is_some());
-        if shows_start {
-            self.start.show(&home);
+        if let Home::NoList(proposal) = &home
+            && shows_start
+        {
+            self.start.show(proposal);
         }
         self.hint.place.set_visible(subject.is_none() && !shows_start);
         self.hint.show("Choose a program to see more about it", |place, text| {

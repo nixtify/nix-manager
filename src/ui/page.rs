@@ -59,7 +59,7 @@ impl Page {
             Self::Programs => Some("Search, install and remove programs"),
             Self::Dots => Some("Folders of ~/.config that dots keeps"),
             Self::Performance => Some("What keeps the computer busy"),
-            Self::System => Some("Switches, desktop and start"),
+            Self::System => Some("Switches of your configuration"),
             _ => None,
         }
     }

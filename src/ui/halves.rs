@@ -1,13 +1,10 @@
 //! Panes in two columns, or below each other where two would be too narrow.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use gtk::{Orientation, gdk, glib, prelude::*, subclass::prelude::*};
 
-use super::super::{style, widgets::px};
-
-/// How wide the whole has to be at 100% for two columns.
-const TWO: f32 = 980.0;
+use super::{style, widgets::px};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
@@ -19,7 +16,11 @@ mod imp {
     use super::*;
 
     #[derive(Default)]
-    pub struct Halves(pub(super) RefCell<Vec<(gtk::Widget, Side)>>);
+    pub struct Halves {
+        pub(super) panes: RefCell<Vec<(gtk::Widget, Side)>>,
+        /// How wide the whole has to be at 100% for two columns.
+        pub(super) two: Cell<f32>,
+    }
 
     #[glib::object_subclass]
     impl ObjectSubclass for Halves {
@@ -30,7 +31,7 @@ mod imp {
 
     impl ObjectImpl for Halves {
         fn dispose(&self) {
-            self.0.take().into_iter().for_each(|(pane, _)| pane.unparent());
+            self.obj().clear();
         }
     }
 
@@ -41,12 +42,12 @@ mod imp {
 
         fn measure(&self, orientation: Orientation, size: i32) -> (i32, i32, i32, i32) {
             let wide = |(pane, _): &(gtk::Widget, Side)| pane.measure(Orientation::Horizontal, -1).0;
-            let least = self.0.borrow().iter().map(wide).max().unwrap_or(0);
+            let least = self.panes.borrow().iter().map(wide).max().unwrap_or(0);
             if orientation == Orientation::Horizontal {
                 return (least, least, -1, -1);
             }
             // Without a width, the question is how low it can get.
-            let places = self.places(if size < 0 { 2 * px(TWO) } else { size.max(least) });
+            let places = self.places(if size < 0 { 2 * px(self.two.get()) } else { size.max(least) });
             let tall = places.iter().map(|(_, place)| place.y() + place.height()).max().unwrap_or(0);
             (tall, tall, -1, -1)
         }
@@ -63,7 +64,8 @@ mod imp {
         /// grows.
         fn places(&self, width: i32) -> Vec<(gtk::Widget, gdk::Rectangle)> {
             let gap = px(style::GAP);
-            let is_two = width >= px(TWO);
+            let has_right = self.panes.borrow().iter().any(|(_, side)| *side == Side::Right);
+            let is_two = has_right && width >= px(self.two.get());
             let wide = if is_two { (width - gap) / 2 } else { width };
             let (mut left, mut right) = (0, 0);
             let place = |(pane, side): &(gtk::Widget, Side)| {
@@ -74,7 +76,7 @@ mod imp {
                 *top += tall + gap;
                 (pane.clone(), place)
             };
-            self.0.borrow().iter().map(place).collect()
+            self.panes.borrow().iter().map(place).collect()
         }
     }
 }
@@ -86,14 +88,21 @@ glib::wrapper! {
 }
 
 impl Halves {
-    pub fn new() -> Self {
-        glib::Object::new()
+    /// Two columns, if the whole is at least this wide at 100%.
+    pub fn new(two: f32) -> Self {
+        let halves: Self = glib::Object::new();
+        halves.imp().two.set(two);
+        halves
+    }
+
+    pub fn clear(&self) {
+        self.imp().panes.take().into_iter().for_each(|(pane, _)| pane.unparent());
     }
 
     /// Adds a pane below the others. In a single column they stand in the order of these calls, and the keyboard always
     /// goes through them in that order.
     pub fn add(&self, side: Side, pane: &impl IsA<gtk::Widget>) {
         pane.set_parent(self);
-        self.imp().0.borrow_mut().push((pane.clone().upcast(), side));
+        self.imp().panes.borrow_mut().push((pane.clone().upcast(), side));
     }
 }

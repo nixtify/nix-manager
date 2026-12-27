@@ -1,6 +1,5 @@
 //! All settings on one page. Every change applies and is saved at once.
 
-mod halves;
 mod rows;
 
 use std::{cell::Cell, mem::take, rc::Rc};
@@ -11,6 +10,7 @@ use super::{
     App,
     bar::Bar,
     drawings,
+    halves::{self, Halves},
     head::Head,
     logo::Logo,
     narrow,
@@ -26,8 +26,10 @@ use crate::{
     paths,
     theme::{self, Source},
 };
-use halves::Halves;
 use rows::{Field, Group, Rows, Tone, Value, Words, value};
+
+/// How wide the page has to be for two columns.
+const TWO: f32 = 980.0;
 
 pub struct SettingsPage {
     app: Rc<App>,
@@ -61,7 +63,7 @@ impl SettingsPage {
         let (configuration, [folder, host, source]) = configuration(&rows);
         let (updates, jobs) = (updates(&rows, &app.settings.borrow()), jobs(&rows, &app.settings.borrow()));
 
-        let panes = Halves::new();
+        let panes = Halves::new(TWO);
         panes.add(halves::Side::Left, &look.pane);
         panes.add(halves::Side::Left, &pages(app, &rows).pane);
         panes.add(halves::Side::Right, &window.pane);
