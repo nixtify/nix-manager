@@ -127,28 +127,7 @@ pub fn run(place: Option<String>) -> Result<()> {
     }
     root::ask_here();
     let (sender, receiver) = mpsc::channel();
-    let mut app = App {
-        settings,
-        sender,
-        data: Data::default(),
-        draft: Draft::default(),
-        installed: None,
-        page: Page::default(),
-        menu: None,
-        programs: programs::State::default(),
-        system: system::State::default(),
-        updates: updates::State::default(),
-        generations: generations::State::default(),
-        job: job::State::default(),
-        is_narrow: false,
-        shows_details: false,
-        beat: 0,
-        asks: None,
-        said: None,
-        pending: 0,
-        is_loading: false,
-        is_over: false,
-    };
+    let mut app = App::new(settings, sender);
     if !mistakes.is_empty() {
         app.tell("Some settings mean nothing. The window shows which, on the page Settings", true);
     }
@@ -160,6 +139,31 @@ pub fn run(place: Option<String>) -> Result<()> {
 }
 
 impl App {
+    fn new(settings: Settings, sender: Sender<Message>) -> Self {
+        Self {
+            settings,
+            sender,
+            data: Data::default(),
+            draft: Draft::default(),
+            installed: None,
+            page: Page::default(),
+            menu: None,
+            programs: programs::State::default(),
+            system: system::State::default(),
+            updates: updates::State::default(),
+            generations: generations::State::default(),
+            job: job::State::default(),
+            is_narrow: false,
+            shows_details: false,
+            beat: 0,
+            asks: None,
+            said: None,
+            pending: 0,
+            is_loading: false,
+            is_over: false,
+        }
+    }
+
     fn go(&mut self, terminal: &mut DefaultTerminal, receiver: &Receiver<Message>) -> Result<()> {
         let mut is_new = true;
         while !self.is_over {
@@ -582,4 +586,88 @@ fn draw_hints(frame: &mut Frame, area: Rect, hints: &[(&str, &str)]) {
         spans.extend([Span::styled(format!(" {key} "), STRONG), Span::styled(format!("{text}  "), DIM)]);
     }
     frame.render_widget(Line::from(spans), area);
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::{Terminal, backend::TestBackend};
+
+    use super::*;
+    use crate::engine::{
+        draft::Wish,
+        lists::{Form, Line as Place},
+    };
+
+    /// What stands on the screen, one line below the other.
+    fn picture(app: &mut App, width: u16, height: u16) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        let cells = terminal.backend().buffer().content().chunks(width.into());
+        cells.map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>() + "\n").collect()
+    }
+
+    fn app() -> App {
+        let mut app = App::new(Settings::default(), mpsc::channel().0);
+        app.data.is_loaded = true;
+        app
+    }
+
+    #[test]
+    fn every_page_fits_every_terminal() {
+        let mut app = app();
+        for (width, height) in [(1, 1), (40, 10), (60, 11), (80, 24), (300, 90)] {
+            for page in Page::ALL {
+                app.page = page;
+                for side in [false, true] {
+                    app.shows_details = side;
+                    let text = picture(&mut app, width, height);
+                    assert_eq!(text.contains("1 Programs"), width >= 40, "{width}\n{text}");
+                    app.help();
+                    picture(&mut app, width, height);
+                    app.menu = None;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_change_is_named_until_it_is_built() {
+        let mut app = app();
+        let line = Place {
+            list: "programs.nix".into(),
+            category: "Games".into(),
+            is_on: false,
+            form: Form::default(),
+        };
+        app.draft.change(|wanted| wanted.wish("lutris", Wish { line: Some(line), allow: None }));
+        let text = picture(&mut app, 80, 24);
+        assert!(text.contains("1 change, not built. lutris off"), "{text}");
+        assert!(text.contains(" b build   u undo "), "{text}");
+        app.draft.undo();
+        assert!(!picture(&mut app, 80, 24).contains("not built"));
+    }
+
+    #[test]
+    fn keys_reach_what_is_in_front() {
+        let mut app = app();
+        let press = |app: &mut App, key| app.key(KeyEvent::from(key));
+        press(&mut app, KeyCode::Char('?'));
+        assert!(picture(&mut app, 80, 24).contains("take the last change back"));
+        press(&mut app, KeyCode::Char('3'));
+        assert!(app.page == Page::Programs);
+        press(&mut app, KeyCode::Esc);
+        press(&mut app, KeyCode::Char('3'));
+        assert!(app.page == Page::Updates);
+        press(&mut app, KeyCode::BackTab);
+        assert!(app.page == Page::System);
+        // While somebody types, a letter is a letter. Nobody asks for the list of packages here.
+        app.programs.is_fetching = true;
+        press(&mut app, KeyCode::Char('1'));
+        press(&mut app, KeyCode::Char('/'));
+        press(&mut app, KeyCode::Char('q'));
+        assert!(!app.is_over);
+        press(&mut app, KeyCode::Esc);
+        press(&mut app, KeyCode::Char('q'));
+        assert!(app.is_over);
+    }
 }

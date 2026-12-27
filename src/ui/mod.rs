@@ -45,6 +45,9 @@ mod window;
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
+    io::IsTerminal,
+    os::unix::process::CommandExt,
+    path::Path,
     process::ExitCode,
     rc::Rc,
     time::{Duration, Instant},
@@ -57,7 +60,7 @@ use signal_hook::{
 };
 
 use crate::{
-    ID, NAME,
+    ID, NAME, TERMINAL,
     config::{Emblem, Mistakes, Settings, Style, Ui, WindowMode},
     engine::{
         draft::Draft, explain::Problem, links::Removed, preview::Preview, status, status::Status, usage::Part,
@@ -250,7 +253,8 @@ fn help() -> String {
         "{NAME} [PAGE]        Open the window\n\
          {NAME} panel [PAGE]  Open the side panel, or close it\n\
          {NAME} status        Print what is known as JSON, without asking anybody\n\
-         {NAME} check         Look for updates, then print the same\n\n\
+         {NAME} check         Look for updates, then print the same\n\
+         {TERMINAL}           The same as the window, in a terminal\n\n\
          Pages: {pages}"
     )
 }
@@ -278,6 +282,9 @@ pub fn run() -> ExitCode {
             eprintln!("{problem}\n\n{}", help());
             return ExitCode::FAILURE;
         }
+    }
+    if !has_display() {
+        return open_in_terminal();
     }
     let application = gtk::Application::builder()
         .application_id(ID)
@@ -309,6 +316,29 @@ pub fn run() -> ExitCode {
         glib::ExitCode::SUCCESS
     });
     application.run().into()
+}
+
+/// Whether there is a desktop that can show a window.
+fn has_display() -> bool {
+    let is_set = |name| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+    // Without a name, a program for Wayland looks for this one.
+    let usual = std::env::var_os("XDG_RUNTIME_DIR").map(|folder| Path::new(&folder).join("wayland-0"));
+    ["WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DISPLAY"].into_iter().any(is_set)
+        || usual.is_some_and(|socket| socket.exists())
+}
+
+/// Without a desktop, the other program shows the same.
+fn open_in_terminal() -> ExitCode {
+    let is_terminal = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+    let program = std::env::current_exe().ok().map(|path| path.with_file_name(TERMINAL));
+    if let Some(program) = program.filter(|path| is_terminal && path.exists()) {
+        // Only comes back if that did not work.
+        let error = std::process::Command::new(program).exec();
+        eprintln!("{TERMINAL} does not start: {error}");
+    } else {
+        eprintln!("There is no desktop to show a window. {TERMINAL} does the same in a terminal.");
+    }
+    ExitCode::FAILURE
 }
 
 /// GTK reserves room for letters as they are without hinting, but draws them hinted, which can make them a pixel

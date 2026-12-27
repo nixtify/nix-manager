@@ -14,6 +14,12 @@ pkgs.testers.runNixOSTest {
       users.users = {
         alice.isNormalUser = true;
         bob.isNormalUser = true;
+        # Types the password.
+        carol = {
+          isNormalUser = true;
+          extraGroups = [ "wheel" ];
+          password = "secret";
+        };
       };
       # The disk of the test has no place for one.
       boot.loader.grub.enable = false;
@@ -85,6 +91,43 @@ pkgs.testers.runNixOSTest {
           machine.succeed(ask("generation 1 switch"))
           assert running() == first
           machine.fail("test -e /etc/other")
+
+      with subtest("In a terminal, without a desktop"):
+          def see(text):
+              machine.wait_until_tty_matches("1", text, timeout=60)
+
+          def press(*keys):
+              for key in keys:
+                  machine.send_key(key)
+                  machine.sleep(1)
+
+          see("login: ")
+          machine.send_chars("carol\n")
+          see("Password: ")
+          machine.send_chars("secret\n")
+          see(r"carol@.*\$")
+          # There is nothing that can show the window.
+          machine.send_chars("nix-manager\n")
+          see("4 Generations")
+          press("4")
+          see("running")
+          press("ret")
+          see("Switch to it now")
+          press("ret")
+          see("Password: ")
+          machine.send_chars("secret\n")
+          see("Your new system is running")
+          assert running() == other
+          # Some systems have no pkexec.
+          machine.succeed("mv /run/wrappers/bin/pkexec /run/wrappers/bin/away")
+          press("esc", "4", "down", "ret", "ret")
+          see("password for carol")
+          machine.send_chars("secret\n")
+          see("Your new system is running")
+          assert running() == first
+          machine.succeed("mv /run/wrappers/bin/away /run/wrappers/bin/pkexec")
+          press("esc", "q")
+          machine.send_chars("exit\n")
 
       with subtest("A switch goes on when nobody listens"):
           machine.execute(ask(f"activate {other} switch") + " | head -n 1")

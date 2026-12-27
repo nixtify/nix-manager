@@ -18,6 +18,8 @@
     {
       packages = eachSystem (pkgs: rec {
         nix-manager = pkgs.callPackage ./nix/package.nix { };
+        # Only what runs in a terminal, for a computer without a desktop.
+        nix-manager-tui = nix-manager.override { withWindow = false; };
         default = nix-manager;
       });
 
@@ -30,6 +32,7 @@
 
       checks = eachSystem (pkgs: {
         package = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
+        terminal = self.packages.${pkgs.stdenv.hostPlatform.system}.nix-manager-tui;
         nixos =
           (lib.nixosSystem {
             modules = [

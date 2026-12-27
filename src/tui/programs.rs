@@ -59,7 +59,8 @@ pub struct State {
     sought: String,
     is_typing: bool,
     index: Option<Arc<Index>>,
-    is_fetching: bool,
+    /// The list of packages is on its way.
+    pub is_fetching: bool,
     /// Why there is no list of packages.
     problem: Option<Problem>,
     /// What the index says about the programs that somebody has, by their name in a list.
