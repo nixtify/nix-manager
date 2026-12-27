@@ -2,11 +2,12 @@
 //! so it never stands in the way.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashSet},
     ffi::CString,
     fs,
     os::unix::{ffi::OsStrExt, fs::MetadataExt},
     path::{Component, Path, PathBuf},
+    sync::Arc,
 };
 
 use serde::{Deserialize, Serialize};
@@ -14,10 +15,14 @@ use serde::{Deserialize, Serialize};
 use super::{
     explain::{Again, Problem},
     generations,
+    index::{self, Index},
     known::{self, Known},
+    lists::{Change, Form, Home, Lists, State},
+    lock,
     place::Place,
     prepare::Order,
     storage, store,
+    without::Culprit,
 };
 use crate::paths;
 
@@ -29,6 +34,9 @@ const LITTLE: u64 = 300 << 20;
 const NOTES: u64 = 5 << 20;
 /// Building that many packages takes long enough to ask first.
 const MANY: usize = 5;
+/// Whoever writes one of these lets Nix build what it refuses otherwise.
+const ALLOWS: [&str; 5] =
+    ["permittedInsecurePackages", "allowInsecure", "allowBroken", "config.problems", "problems.handlers"];
 
 /// Something that speaks against going on, although it can work. Somebody has to decide that.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,6 +49,8 @@ pub enum Doubt {
     Boot,
     /// A server with packages does not answer, so all of them would be built here.
     Cache,
+    /// Nixpkgs does not let anybody build a program of the lists any more.
+    Programs,
 }
 
 /// A doubt in words. The answer is whether to go on anyway.
@@ -77,7 +87,7 @@ pub fn look(order: &Order, ask: Ask) -> Result<(), Problem> {
         // Most updates bring a kernel, and it is about as large as the one before.
         updates.then(|| boot_is_full(size_of(&boot_files(running)), true)).flatten()
     };
-    let questions = [files(&order.place), little_room(), boot()];
+    let questions = [files(&order.place), little_room(), boot(), blocked(order)];
     questions.into_iter().flatten().try_for_each(|question| question.put(ask))
 }
 
@@ -139,6 +149,55 @@ fn files(place: &Place) -> Option<Question> {
         "The configuration needs {names}, and Nix only sees what Git knows. Without {it} the build most likely fails."
     );
     Some(Question::new(Doubt::Files, Problem::new(title, advice).because(reason)))
+}
+
+/// Programs of the lists that Nix refuses to build with these sources, as far as the list of packages says that already.
+fn blocked(order: &Order) -> Option<Question> {
+    let inputs = lock::read(&order.place.lock()).ok()?;
+    let sources = || inputs.iter().filter(|input| input.origin.is_nixpkgs());
+    let input = sources().find(|input| input.name == "nixpkgs").or_else(|| sources().next())?;
+    let update = order.updates.get(&input.name);
+    let index = Index::recall(input.origin.branch().filter(|branch| index::is_channel(branch))?)?;
+    // Another list can only guess.
+    if index.revision != *update.unwrap_or(&input.revision) {
+        return None;
+    }
+    let Home::Lists(lists) = Home::find(&order.place) else { return None };
+    let programs = refused(&lists, &order.programs, update.is_some(), &index);
+    let files = order.place.nix_files().into_iter();
+    let mut texts = files.filter_map(|name| fs::read_to_string(order.place.folder.join(name)).ok());
+    if programs.is_empty() || texts.any(|text| ALLOWS.iter().any(|word| text.contains(word))) {
+        return None;
+    }
+    let names: Vec<String> = programs.iter().map(|one| one.name.clone()).collect();
+    let (title, them) = match names.as_slice() {
+        [name] => (format!("Nix does not build {name} right now"), "it"),
+        names => (format!("Nix does not build {} of your programs right now", names.len()), "them"),
+    };
+    let names = known::names(&names);
+    let problem = Problem {
+        programs: programs.into(),
+        ..Problem::new(title, format!("Until that is repaired, everything else can go on without {them}."))
+    };
+    let reason =
+        format!("Nixpkgs marks {names} as broken or as not safe, so the whole system would not build.");
+    Some(Question::new(Doubt::Programs, problem.because(reason)))
+}
+
+/// The programs that are on after these changes, although this list of packages says that Nix refuses them. With the same
+/// sources as before, what is in the system already has shown that it works.
+fn refused(lists: &Lists, changes: &[Change], is_update: bool, index: &Arc<Index>) -> Vec<Culprit> {
+    let known = lists.programs.iter().filter(|program| is_update || program.state != State::Built);
+    let names = known.map(|program| &program.name).chain(changes.iter().map(|change| &change.name));
+    let is_plain = |name: &&String| {
+        let mut lines = lists.standing(name, changes).into_values();
+        lines.any(|line| line.is_on && line.form == Form::default())
+    };
+    let names: HashSet<String> = names.filter(is_plain).cloned().collect();
+    let found = index.pick(&names).into_iter().filter(|(_, found)| found.entry().is_blocked);
+    let mut names: Vec<String> = found.map(|(name, _)| name).collect();
+    names.sort();
+    names.iter().map(|name| Culprit::new(name)).collect()
 }
 
 fn little_room() -> Option<Question> {
@@ -310,7 +369,10 @@ mod tests {
     use std::{cell::Cell, os::unix::fs::PermissionsExt};
 
     use super::*;
-    use crate::util::Scratch;
+    use crate::{
+        engine::lists::{Action, Line, Program, Release},
+        util::Scratch,
+    };
 
     #[test]
     fn a_switch_holds_its_file() {
@@ -344,6 +406,34 @@ mod tests {
         assert_eq!(answer(false).unwrap_err().again, Again::Despite(Doubt::Disk));
         assert_eq!(room(0), None);
         assert!(room(u64::MAX).is_some());
+    }
+
+    #[test]
+    fn programs_that_nix_refuses() {
+        let text = "nix-manager packages 1\tabc\nholey\tholey\t1\tb\t\tA\nmpv\tmpv\t2\t-\t\tB\nold\told\t1\tb\t\tC\n";
+        let index = Arc::new(Index::parse(text.into()).unwrap());
+        let line = |is_on, form| Line { list: "programs.nix".into(), is_on, form, ..Line::default() };
+        let program =
+            |name: &str, line: Line, state| Program { name: name.into(), line, others: Vec::new(), state };
+        let mut lists = Lists::default();
+        lists.programs = vec![
+            program("holey", line(true, Form::default()), State::Built),
+            program("mpv", line(true, Form::default()), State::NotBuilt),
+            program("old", line(false, Form::default()), State::Built),
+        ];
+        let refused = |lists: &Lists, changes: &[Change], is_update| {
+            let programs = refused(lists, changes, is_update, &index);
+            programs.into_iter().map(|one| one.name).collect::<Vec<_>>()
+        };
+        let old = |action| [Change { list: "programs.nix".into(), name: "old".into(), action }];
+        // What is in the system already works with these sources, and nobody knows that about others.
+        assert_eq!(refused(&lists, &[], false), Vec::<String>::new());
+        assert_eq!(refused(&lists, &[], true), ["holey"]);
+        assert_eq!(refused(&lists, &old(Action::Switch(true)), false), ["old"]);
+        assert_eq!(refused(&lists, &old(Action::Switch(true)), true), ["holey", "old"]);
+        // The list of packages is only about the main release.
+        lists.programs[0].line.form = Form::Package(Some(Release::Stable));
+        assert_eq!(refused(&lists, &[], true), Vec::<String>::new());
     }
 
     #[test]

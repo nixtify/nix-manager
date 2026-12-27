@@ -59,7 +59,7 @@ pub fn output(path: &str) -> &str {
 }
 
 /// Whether something is a collection of what people chose.
-fn is_choice(name: &str) -> bool {
+pub(super) fn is_choice(name: &str) -> bool {
     matches!(name, "system-path" | "home-manager-path" | "user-environment")
 }
 
@@ -83,6 +83,20 @@ pub fn package_of(path: &str) -> (String, &str) {
 /// Whether a version ends like something that was downloaded to build from.
 pub fn is_archive(version: &str) -> bool {
     ARCHIVES.iter().any(|end| version.ends_with(end))
+}
+
+/// What each of these recipes needs directly.
+pub(super) type Needs = BTreeMap<String, Vec<String>>;
+
+/// Asks for it. Only about these recipes, because everything below a system would take seconds.
+pub(super) fn needs(recipes: &[String]) -> Result<Needs> {
+    let answer = Graph::ask(&["--stdin"], &recipes.join("\n"))?;
+    let whole = |name: &str| [STORE, name].concat();
+    let infos = Graph::parse(&answer)?.into_iter();
+    let node = |(name, info): (&str, Option<Info>)| {
+        Some((whole(name), info?.needs.into_iter().map(whole).collect()))
+    };
+    Ok(infos.filter_map(node).collect())
 }
 
 struct Node {

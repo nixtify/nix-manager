@@ -165,6 +165,6 @@ mod tests {
             assert!(!problem.reason.is_empty() && !problem.advice.is_empty(), "{problem:?}");
         }
         let excerpt = explain("error: a\nhint: b\n\n\tother.nix\n").excerpt;
-        assert_eq!(excerpt, "error: a\n\tother.nix");
+        assert_eq!(&*excerpt, "error: a\n\tother.nix");
     }
 }

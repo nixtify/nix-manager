@@ -19,6 +19,7 @@ use super::{
     reasons, redact,
     rules::{self, Facts, Rule, find, fits, value},
     run,
+    without::Culprit,
 };
 
 /// Something that went wrong: what, why, what to do about it, and the lines that show it.
@@ -27,11 +28,24 @@ use super::{
 pub struct Problem {
     pub title: String,
     pub reason: String,
-    pub advice: String,
-    pub excerpt: String,
+    pub advice: Box<str>,
+    pub excerpt: Box<str>,
     pub again: Again,
     /// The source that most likely brought it. The others can be updated without this one.
     pub source: Option<Box<str>>,
+    /// The programs of the lists that it comes from. Everything else can go on without them.
+    pub programs: Box<[Culprit]>,
+}
+
+/// What a failure leaves behind for those who look for the programs that brought it. It is empty if no program did.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Clues {
+    /// The recipes that could not be built.
+    pub recipes: Vec<String>,
+    /// What Nix said, with its way there.
+    pub message: String,
+    /// What the reason says about others that wait. Whoever knows their names knows more.
+    pub waiting: String,
 }
 
 /// Whether it makes sense to try the same thing once more.
@@ -55,7 +69,7 @@ impl fmt::Display for Problem {
 impl std::error::Error for Problem {}
 
 impl Problem {
-    pub fn new(title: impl Into<String>, advice: impl Into<String>) -> Self {
+    pub fn new(title: impl Into<String>, advice: impl Into<Box<str>>) -> Self {
         Self { title: title.into(), advice: advice.into(), ..Self::default() }
     }
 
@@ -64,7 +78,7 @@ impl Problem {
         self
     }
 
-    pub fn showing(mut self, excerpt: impl Into<String>) -> Self {
+    pub fn showing(mut self, excerpt: impl Into<Box<str>>) -> Self {
         self.excerpt = excerpt.into();
         self
     }
@@ -79,8 +93,8 @@ impl Problem {
         Self {
             title: change(&self.title),
             reason: change(&self.reason),
-            advice: change(&self.advice),
-            excerpt: change(&self.excerpt),
+            advice: change(&self.advice).into(),
+            excerpt: change(&self.excerpt).into(),
             ..self
         }
     }
@@ -160,6 +174,15 @@ const FOLLOWERS: [&str; 7] = [
     "some substitutes for the outputs of derivation '{path}' failed",
     "is required, but there is no substituter",
     "Reason: local builds are disabled",
+];
+
+/// How Nix and Lix name what they cannot build, for whatever reason.
+const STUCK: [&str; 5] = [
+    "Cannot build '{path}'",
+    "builder for '{path}'",
+    "fixed-output derivation '{path}'",
+    "to build '{path}'",
+    "building of '{path}'",
 ];
 
 /// How Nix and Lix say that a build ended with an error.
@@ -250,15 +273,21 @@ impl Failure {
         self.builds.push(build);
     }
 
-    pub fn explain(self) -> Problem {
+    pub fn explain(&self) -> Problem {
+        self.explain_with_clues().0
+    }
+
+    /// The same, for somebody who can find out more.
+    pub fn explain_with_clues(&self) -> (Problem, Clues) {
         let all = [&self.messages[..], &self.others[..]].concat().join("\n");
         self.by_signal()
-            .or_else(|| self.by_message(reasons::COMPUTER, &all))
+            .or_else(|| Some(self.by_message(reasons::COMPUTER, &all)?.0))
+            .map(|problem| (problem, Clues::default()))
             .or_else(|| self.by_build(&all))
             .or_else(|| self.by_message(reasons::MESSAGES, &all))
             .or_else(|| self.by_warning(&all))
             .or_else(|| self.by_message(reasons::LATE, &all))
-            .unwrap_or_else(|| self.in_words_of_nix())
+            .unwrap_or_else(|| (self.in_words_of_nix(), self.clues()))
     }
 
     fn by_signal(&self) -> Option<Problem> {
@@ -276,6 +305,19 @@ impl Failure {
     /// Messages that say something themselves.
     fn causes(&self) -> impl Iterator<Item = &String> {
         self.messages.iter().filter(|text| !FOLLOWERS.iter().any(|pattern| fits(pattern, text)))
+    }
+
+    fn clues(&self) -> Clues {
+        let stuck = |text: &String| STUCK.iter().find_map(|pattern| value(pattern, cause(text).1));
+        let mut recipes: Vec<String> = self.causes().filter_map(stuck).collect();
+        // Nix does not say what took too long.
+        if self.causes().any(|text| text.starts_with("error: timed out after")) {
+            recipes.extend(self.builds.last().map(|build| build.path.clone()));
+        }
+        recipes.iter_mut().for_each(|path| path.truncate(path.trim_end_matches("^out").len()));
+        recipes.retain(|path| path.ends_with(".drv"));
+        let message = self.causes().next().cloned().unwrap_or_default();
+        Clues { recipes, message, waiting: String::new() }
     }
 
     /// What is known before a rule has looked.
@@ -305,7 +347,7 @@ impl Failure {
         paths.next_back().map(|path| path.split(".nix").next().unwrap_or(path).to_string() + ".nix")
     }
 
-    fn by_message(&self, rules: &[Rule], all: &str) -> Option<Problem> {
+    fn by_message(&self, rules: &[Rule], all: &str) -> Option<(Problem, Clues)> {
         // Those that only follow say more than nothing, but not to every rule.
         let messages: Vec<&String> = if std::ptr::eq(rules, reasons::LATE) {
             self.messages.iter().collect()
@@ -321,7 +363,7 @@ impl Failure {
             let (rule, mut problem) =
                 rules::first(rules, whole.trim(), all, &self.facts(trace), &self.known)?;
             if !git.is_empty() {
-                problem.excerpt = self.known.text(&git);
+                problem.excerpt = self.known.text(&git).into();
             }
             Some(self.finish(rule, problem, cause, None))
         })
@@ -341,7 +383,7 @@ impl Failure {
     }
 
     /// A warning is only the reason if nothing else is.
-    fn by_warning(&self, all: &str) -> Option<Problem> {
+    fn by_warning(&self, all: &str) -> Option<(Problem, Clues)> {
         if self.causes().next().is_some() {
             return None;
         }
@@ -352,7 +394,7 @@ impl Failure {
         })
     }
 
-    fn by_build(&self, all: &str) -> Option<Problem> {
+    fn by_build(&self, all: &str) -> Option<(Problem, Clues)> {
         let failed: Vec<(&String, (String, String))> =
             self.messages.iter().filter_map(|text| Some((text, broken(cause(text).1)?))).collect();
         let (message, (path, how)) = failed.first()?;
@@ -374,21 +416,22 @@ impl Failure {
         facts.set("how", how);
         let text = format!("{how}\nphase: {phase}\n{}", lines.join("\n"));
         let (rule, problem) = rules::first(reasons::BUILDS, &text, all, &facts, &self.known)?;
-        let mut problem = self.finish(rule, problem, "", Some(path));
+        let (mut problem, mut clues) = self.finish(rule, problem, "", Some(path));
         if rule.shows_rest() {
-            problem.excerpt = lines[lines.len().saturating_sub(LINES)..].join("\n").trim().to_string();
+            problem.excerpt = lines[lines.len().saturating_sub(LINES)..].join("\n").trim().into();
         }
         let mut others: Vec<String> = failed[1..].iter().map(|(_, (path, _))| known::package(path)).collect();
         others.dedup();
         if !others.is_empty() {
             problem.reason += &format!(" {} failed as well.", known::names(&others));
         }
-        match self.waiting() {
-            0 => {}
-            1 => problem.reason += " Another package waits for it.",
-            count => problem.reason += &format!(" {count} other packages wait for it."),
-        }
-        Some(problem)
+        clues.waiting = match self.waiting() {
+            0 => String::new(),
+            1 => " Another package waits for it.".into(),
+            count => format!(" {count} other packages wait for it."),
+        };
+        problem.reason += &clues.waiting;
+        Some((problem, clues))
     }
 
     /// How many packages could not be built because of others. The system itself always is one of them.
@@ -399,13 +442,19 @@ impl Failure {
         self.messages.iter().filter(is_package).count()
     }
 
-    fn finish(&self, rule: &Rule, mut problem: Problem, message: &str, package: Option<&str>) -> Problem {
+    fn finish(
+        &self,
+        rule: &Rule,
+        mut problem: Problem,
+        message: &str,
+        package: Option<&str>,
+    ) -> (Problem, Clues) {
         if problem.source.is_none() {
             let is_new = |input: &&Input| self.updated.contains(&input.name);
             let updated: Vec<Input> = self.inputs.iter().filter(is_new).cloned().collect();
             problem.source = blame::source(&updated, message, package, rule.is_nixpkgs).map(Into::into);
         }
-        problem
+        (problem, if rule.is_outside { Clues::default() } else { self.clues() })
     }
 
     /// The best line that there is, for everything that nobody has thought of.
@@ -440,7 +489,7 @@ fn keep(list: &mut Vec<String>, text: String) {
 }
 
 /// The last "error:" is the cause. Everything before it only says how Nix got there. "curl error:" is only a note.
-fn cause(message: &str) -> (&str, &str) {
+pub(super) fn cause(message: &str) -> (&str, &str) {
     let is_start = |at: &usize| {
         let before = message[..*at].trim_end_matches(' ');
         before.is_empty() || before.ends_with(['\n', ':'])

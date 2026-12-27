@@ -20,9 +20,14 @@ use crate::{
 impl App {
     /// Takes one more step. Nothing is written before a build, but whether it can be written is found out at once.
     pub(super) fn want(self: &Rc<Self>, change: impl FnOnce(&mut Wanted)) {
+        self.want_for_job(change);
+        self.try_files();
+    }
+
+    /// The same for a job that starts now, which finds that out itself.
+    pub(super) fn want_for_job(self: &Rc<Self>, change: impl FnOnce(&mut Wanted)) {
         self.choices.borrow_mut().draft.change(change);
         self.draft_changed();
-        self.try_files();
     }
 
     fn undo(self: &Rc<Self>) {

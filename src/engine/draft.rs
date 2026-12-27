@@ -3,7 +3,6 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    iter,
     path::PathBuf,
 };
 
@@ -11,7 +10,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    lists::{Action, Change, Line, Lists},
+    lists::{Action, Change, Line, Lists, Program},
     place::{self, Place},
     switches::{Switches, Values},
 };
@@ -131,7 +130,7 @@ impl Wish {
     fn changes(&self, name: &str, lists: &Lists) -> Vec<Change> {
         let change = |list: &str, action| Change { list: list.into(), name: name.into(), action };
         let known = lists.programs.iter().find(|program| program.name == name);
-        let lines = || known.into_iter().flat_map(|program| iter::once(&program.line).chain(&program.others));
+        let lines = || known.into_iter().flat_map(Program::lines);
         let Some(wanted) = &self.line else {
             let files: BTreeSet<&str> = lines().map(|line| line.list.as_str()).collect();
             return files.into_iter().map(|list| change(list, Action::Remove)).collect();

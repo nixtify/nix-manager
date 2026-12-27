@@ -31,7 +31,7 @@ use crate::{
     },
     util::Cancel,
     view::{
-        jobs::{self, Job, Outcome},
+        jobs::{self, Job, Outcome, Way},
         system, words,
     },
 };
@@ -312,7 +312,7 @@ fn lane(item: &Item, width: usize) -> Line<'static> {
 
 fn failed(problem: &Problem, changed: Changed, width: usize) -> Vec<Line<'static>> {
     let mut lines = menu::remark(&problem.title, width, true);
-    for text in [&problem.reason, &problem.advice] {
+    for text in [&*problem.reason, &*problem.advice] {
         if !text.is_empty() {
             lines.push(Line::default());
             lines.extend(look::wrap(text, width).into_iter().map(Line::raw));
@@ -445,31 +445,30 @@ fn difference(
 }
 
 /// The ways to go on after a failure.
-fn ways(app: &App) -> Vec<(&'static str, Task)> {
+fn ways(app: &App) -> Vec<Way> {
     match &app.job.ended {
-        Some(Ended::Failed { task, problem, .. }) => jobs::ways(task, problem),
+        Some(Ended::Failed { task, problem, .. }) => jobs::ways(task, problem, app.data.home.lists()),
         _ => Vec::new(),
     }
 }
 
-pub fn hints(app: &App) -> Vec<(&'static str, &'static str)> {
-    if app.job.is_running() {
-        return if app.job.is_critical() { Vec::new() } else { vec![("s", "stop")] };
-    }
-    if app.job.ended.is_some() {
-        let ways = ways(app);
-        let keys = ["Enter", "2", "3"];
-        let hints = keys.into_iter().zip(ways.into_iter().map(|(text, _)| text));
-        return hints.chain([("Esc", "close")]).collect();
-    }
-    let Some(prepared) = &app.data.prepared else { return Vec::new() };
-    if !app.data.is_current {
-        return vec![("Enter", "build again"), ("x", "discard")];
-    }
-    if prepared.is_same {
-        return vec![("Enter", "keep the new sources"), ("x", "discard")];
-    }
-    vec![("Enter", "switch now"), ("n", "use it after a restart"), ("x", "discard"), ("↑↓", "more")]
+pub fn hints(app: &App) -> Vec<(&'static str, String)> {
+    let hints: &[(&'static str, &str)] = match &app.data.prepared {
+        _ if app.job.is_running() && app.job.is_critical() => &[],
+        _ if app.job.is_running() => &[("s", "stop")],
+        _ if app.job.ended.is_some() => {
+            let ways = ways(app);
+            let hints = ["Enter", "2", "3", "4"].into_iter().zip(ways.iter().map(Way::text));
+            return hints.chain([("Esc", "close".into())]).collect();
+        }
+        None => &[],
+        Some(_) if !app.data.is_current => &[("Enter", "build again"), ("x", "discard")],
+        Some(prepared) if prepared.is_same => &[("Enter", "keep the new sources"), ("x", "discard")],
+        Some(_) => {
+            &[("Enter", "switch now"), ("n", "use it after a restart"), ("x", "discard"), ("↑↓", "more")]
+        }
+    };
+    hints.iter().map(|(key, text)| (*key, (*text).into())).collect()
 }
 
 pub fn key(app: &mut App, key: KeyEvent) -> bool {
@@ -498,7 +497,7 @@ fn after(app: &mut App, key: KeyEvent) -> bool {
     let way = match key.code {
         KeyCode::Esc => None,
         KeyCode::Enter => ways.into_iter().next(),
-        KeyCode::Char(number @ '2'..='3') => match ways.into_iter().nth(number as usize - '1' as usize) {
+        KeyCode::Char(number @ '2'..='4') => match ways.into_iter().nth(number as usize - '1' as usize) {
             None => return false,
             way => way,
         },
@@ -506,7 +505,8 @@ fn after(app: &mut App, key: KeyEvent) -> bool {
     };
     app.job.ended = None;
     match way {
-        Some((_, task)) => app.order(task),
+        Some(Way::Around(detour)) => app.go_around(detour),
+        Some(Way::Others(task) | Way::Anyway(task) | Way::Again(task)) => app.order(task),
         None => app.go_to(Page::Programs),
     }
     true

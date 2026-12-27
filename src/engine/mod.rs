@@ -71,6 +71,7 @@ pub mod turn;
 pub mod usage;
 pub mod vitals;
 pub mod weight;
+pub mod without;
 
 /// Puts in order what was in the middle of something when the program or the computer stopped. That happens once and
 /// before a job can begin, and everybody who asks waits for it. The answer is what could not be put in order.
@@ -199,6 +200,38 @@ mod real {
         assert_eq!((&next.switches, read()), (&virtualisation(changed.clone()), changed));
         next.discard().unwrap();
         assert_eq!((prepare::Prepared::recall(), read()), (None, before));
+    }
+
+    #[test]
+    #[ignore = "needs Nix and a configuration with a list in which one program does not work"]
+    fn a_program_that_stops_everything() {
+        let place = place();
+        let prepare = |task: &history::Task| {
+            let history::Task::Prepare { programs, .. } = task else { unreachable!() };
+            let order =
+                prepare::Order { place: place.clone(), programs: programs.clone(), ..Default::default() };
+            let (live, start) = (live::Live::new(&prepare::STEPS), Instant::now());
+            let result = prepare::prepare(&order, &|_| true, &live, &Cancel::default());
+            eprintln!("{:?}, at the end: {}", start.elapsed(), live.lock().now);
+            result
+        };
+        let read = || {
+            let text = |name: &String| std::fs::read_to_string(place.folder.join(name)).unwrap();
+            place.nix_files().iter().map(text).collect::<Vec<_>>()
+        };
+        let before = read();
+        let (updates, switches) = Default::default();
+        let task = history::Task::Prepare { updates, switches, programs: Vec::new(), despite: Vec::new() };
+        let problem = explain::Problem::of(&prepare(&task).unwrap_err());
+        eprintln!("{problem:#?}");
+        let lists = lists::Home::find(&place);
+        let detour = without::Detour::of(&problem, &task, lists.lists().unwrap()).unwrap();
+        eprintln!("{} {:?}", detour.text(), detour.programs);
+        assert_eq!(read(), before);
+        let prepared = prepare(&detour.task).unwrap();
+        assert_ne!(read(), before);
+        prepared.discard().unwrap();
+        assert_eq!(read(), before);
     }
 
     #[test]

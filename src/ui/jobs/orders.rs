@@ -24,6 +24,7 @@ use crate::engine::{
     root::{self, Done},
     storage,
     switches::Values,
+    without::Detour,
 };
 
 impl App {
@@ -48,6 +49,16 @@ impl App {
             Task::SignIn => self.sign_in(),
             Task::Unknown => {}
         }
+    }
+
+    /// Does the same job without the programs that it stopped at, and keeps in mind that nobody wants them right now.
+    pub(in crate::ui) fn go_around(self: &Rc<Self>, detour: Detour) {
+        self.want_for_job(|wanted| {
+            if let Some(lists) = self.data.borrow().home.lists() {
+                detour.choose(wanted, lists);
+            }
+        });
+        self.again(detour.task);
     }
 
     /// A system that did not take over completely is a generation already and does not wait any more.

@@ -12,12 +12,14 @@ use crate::{
         explain::{Again, Problem},
         generations,
         history::{End, Subject, Task},
+        lists::Lists,
         live::Live,
         prepare::{self, Order, Prepared},
         profiles, pull,
         recorder::Ending,
         root::{self, Done},
         storage,
+        without::Detour,
     },
     util::{Cancel, Cancelled},
 };
@@ -214,21 +216,45 @@ pub fn preparing(
     Task::Prepare { updates, switches: wanted.switches.clone(), programs, despite: Vec::new() }
 }
 
-/// What can be tried after a job that did not work, the best one first. Nothing of it makes sense for one that nobody knows.
-pub fn ways(task: &Task, problem: &Problem) -> Vec<(&'static str, Task)> {
+/// What can be tried after a job that did not work.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Way {
+    /// Without the programs that it stopped at.
+    Around(Detour),
+    /// Without the source that has a problem.
+    Others(Task),
+    Anyway(Task),
+    Again(Task),
+}
+
+/// All of them, the best one first. Nothing makes sense for a job that nobody knows.
+pub fn ways(task: &Task, problem: &Problem, lists: Option<&Lists>) -> Vec<Way> {
     if *task == Task::Unknown {
         return Vec::new();
     }
-    let again = ("Try again", task.clone());
-    let others = problem.source.as_ref().and_then(|source| task.without(source));
-    let others = others.map(|others| ("Update the others", others));
-    match problem.again {
-        Again::AfterChange => others.into_iter().chain([again]).collect(),
-        Again::Despite(doubt) => {
-            let anyway = task.despite(doubt).map(|task| ("Go on anyway", task));
-            [again].into_iter().chain(anyway).chain(others).collect()
+    let around = lists.and_then(|lists| Detour::of(problem, task, lists)).map(Way::Around);
+    let again = Way::Again(task.clone());
+    let others = problem.source.as_ref().and_then(|source| task.without(source)).map(Way::Others);
+    let anyway = match problem.again {
+        Again::Despite(doubt) => task.despite(doubt).map(Way::Anyway),
+        Again::AfterChange | Again::Helps => None,
+    };
+    let rest = if problem.again == Again::AfterChange && around.is_none() {
+        [others, Some(again), None]
+    } else {
+        [Some(again), anyway, others]
+    };
+    around.into_iter().chain(rest.into_iter().flatten()).collect()
+}
+
+impl Way {
+    pub fn text(&self) -> String {
+        match self {
+            Self::Around(detour) => detour.text(),
+            Self::Others(_) => "Update the others".into(),
+            Self::Anyway(_) => "Go on anyway".into(),
+            Self::Again(_) => "Try again".into(),
         }
-        Again::Helps => [again].into_iter().chain(others).collect(),
     }
 }
 

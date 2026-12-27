@@ -37,6 +37,7 @@ use crate::{
         history::Task,
         prepare, root,
         store::Packages,
+        without::Detour,
     },
     paths,
     view::{
@@ -317,6 +318,15 @@ impl App {
         self.order(task);
     }
 
+    /// Does the same job without the programs that it stopped at, and keeps in mind that nobody wants them right now.
+    pub fn go_around(&mut self, detour: Detour) {
+        if let Some(lists) = self.data.home.lists() {
+            self.draft.change(|wanted| detour.choose(wanted, lists));
+        }
+        self.keep_draft();
+        self.order(detour.task);
+    }
+
     /// Starts what somebody asked for.
     pub fn order(&mut self, task: Task) {
         if self.job.is_running() {
@@ -475,8 +485,10 @@ impl App {
             Page::Job => job::draw(self, frame, inside),
         }
         self.draw_state(frame, row(area.bottom() - 2));
-        let hints = self.menu.as_ref().map_or_else(|| self.hints(), |menu| menu.hints().to_vec());
-        draw_hints(frame, row(area.bottom() - 1), &hints);
+        match &self.menu {
+            Some(menu) => draw_hints(frame, row(area.bottom() - 1), menu.hints()),
+            None => draw_hints(frame, row(area.bottom() - 1), &self.hints()),
+        }
         if let Some(mut menu) = self.menu.take() {
             menu.draw(frame, inside);
             self.menu = Some(menu);
@@ -553,15 +565,15 @@ impl App {
         switches.chain(programs).collect()
     }
 
-    fn hints(&self) -> Vec<(&'static str, &'static str)> {
+    fn hints(&self) -> Vec<(&'static str, String)> {
         let mut hints = match self.page {
             Page::Programs => programs::hints(self),
             Page::System => system::hints(self),
             Page::Updates => updates::hints(self),
             Page::Generations => generations::hints(self),
-            Page::Job => job::hints(self),
+            Page::Job => return job::hints(self),
         };
-        if self.page != Page::Job && !self.programs.is_typing() {
+        if !self.programs.is_typing() {
             if self.draft.now().count() > 0 {
                 hints.splice(0..0, [("b", "build"), ("u", "undo")]);
             }
@@ -570,14 +582,14 @@ impl App {
             }
             hints.extend([("?", "keys"), ("q", "leave")]);
         }
-        hints
+        hints.into_iter().map(|(key, text)| (key, text.into())).collect()
     }
 }
 
-fn draw_hints(frame: &mut Frame, area: Rect, hints: &[(&str, &str)]) {
-    let wide = |(key, text): &(&str, &str)| look::wide(key) + look::wide(text) + 4;
+fn draw_hints<T: AsRef<str>>(frame: &mut Frame, area: Rect, hints: &[(&str, T)]) {
+    let wide = |(key, text): &(&str, T)| look::wide(key) + look::wide(text.as_ref()) + 4;
     // Where the others are found is said in any case.
-    let is_last = |hint: &&(&str, &str)| hint.0 == "?";
+    let is_last = |hint: &&(&str, T)| hint.0 == "?";
     let mut left = usize::from(area.width).saturating_sub(hints.iter().find(is_last).map_or(0, wide));
     let mut spans = Vec::new();
     for hint @ (key, text) in hints {
@@ -588,7 +600,10 @@ fn draw_hints(frame: &mut Frame, area: Rect, hints: &[(&str, &str)]) {
             };
             left = rest;
         }
-        spans.extend([Span::styled(format!(" {key} "), STRONG), Span::styled(format!("{text}  "), DIM)]);
+        spans.extend([
+            Span::styled(format!(" {key} "), STRONG),
+            Span::styled(format!("{}  ", text.as_ref()), DIM),
+        ]);
     }
     frame.render_widget(Line::from(spans), area);
 }

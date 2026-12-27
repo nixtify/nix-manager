@@ -663,6 +663,13 @@ advice: Remove it from the configuration, or take something else.
 again: AfterChange
 @nix {"action":"msg","level":0,"msg":"error:\n       … while evaluating definitions from `/nix/store/h7gsvdsacjr4mir3bk1zjqq89p1szmz7-source/host.nix':\n\n       error: 'neofetch' has been removed because it was unmaintained upstream. Consider using the updated fork 'neowofetch' provided by the 'hyfetch' package or the alternative 'fastfetch' instead."}
 
+== nixos-removed-from-a-list
+title: electron_38 is gone from nixpkgs
+reason: It was removed in favor of newer versions.
+advice: Remove it from the configuration, or take something else.
+again: AfterChange
+@nix {"action":"msg","level":0,"msg":"error:\n       … while evaluating the option `environment.systemPackages':\n\n       … while evaluating definitions from `/nix/store/h7gsvdsacjr4mir3bk1zjqq89p1szmz7-source/programs.nix':\n\n       error: electron_38 has been removed in favor of newer versions"}
+
 == nixos-assertion
 title: NixOS refuses this configuration
 reason: You have set services.power-profiles-daemon.enable = true; which conflicts with services.tlp.enable = true.
@@ -849,6 +856,13 @@ reason: mpv 0.42.0 is gone, although it was needed.
 advice: Try again. What is missing is downloaded once more.
 again: Helps
 @nix {"action":"msg","level":0,"msg":"error: path '/nix/store/2a9ndycl5khjjxsbb9dyflq4q9382rsi-mpv-0.42.0' is not valid"}
+
+== more-removed-package
+title: ansible_2_16 is gone from nixpkgs
+reason: It was removed as it is EOL.
+advice: Remove it from the configuration, or take something else.
+again: AfterChange
+@nix {"action":"msg","level":0,"msg":"error: ansible_2_16 has been removed, as it is EOL"}
 
 == more-renamed-package
 title: libsForQt5.kate has a new name

@@ -151,6 +151,15 @@ pub fn program_of(line: &str) -> Option<String> {
     plain_name(split_release(name.strip_prefix("pkgs.").unwrap_or(name)).1)
 }
 
+/// The program that stands at a place in the text of a list, counted from 1 as Nix does. It has to be on.
+pub fn program_at(list: &str, text: &str, line: usize, column: usize) -> Option<String> {
+    let above: usize = text.split_inclusive('\n').take(line.checked_sub(1)?).map(str::len).sum();
+    let at = above + column.checked_sub(1)?;
+    let items = Layout::of(list, text).ok()?.items;
+    let item = items.into_iter().find(|item| item.entry.is_on && item.word.contains(&at))?;
+    Some(item.entry.name)
+}
+
 /// An empty list.
 pub fn empty() -> String {
     format!(
@@ -979,6 +988,24 @@ mod tests {
         let lines = ["  mpv # x", "# off: stable.mpv", "pkgs.mpv", "programs.mpv.enable = false;"];
         assert!(lines.iter().all(|line| program_of(line).as_deref() == Some("mpv")));
         assert!(["# mpv", "", "a = 1;", "];"].iter().all(|line| program_of(line).as_deref() != Some("mpv")));
+    }
+
+    #[test]
+    fn what_stands_at_a_place() {
+        let at = |line: usize, column: usize| program_at("programs.nix", LIST, line, column);
+        let start = |word: &str| {
+            let (line, text) = LIST.lines().enumerate().find(|(_, line)| line.contains(word)).unwrap();
+            (line + 1, text.find(word).unwrap() + 1)
+        };
+        for (word, name) in
+            [("mpv", "mpv"), ("kdePackages.kate", "kdePackages.kate"), ("stable.lutris", "lutris")]
+        {
+            let (line, column) = start(word);
+            assert_eq!(at(line, column).as_deref(), Some(name));
+            assert_eq!(at(line, column - 1), None);
+        }
+        let (line, column) = start("vlc");
+        assert_eq!((at(line, column), at(0, 0), at(900, 1)), (None, None, None));
     }
 
     #[test]

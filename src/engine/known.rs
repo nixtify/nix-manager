@@ -35,7 +35,7 @@ fn has_way_out(routes: &str) -> bool {
 }
 
 /// The part of a path after the source that it belongs to: "/nix/store/2a9n…-source/hosts/desk.nix" → "hosts/desk.nix"
-fn inside_source(path: &str) -> Option<&str> {
+pub(super) fn inside_source(path: &str) -> Option<&str> {
     let (source, rest) = path
         .strip_prefix(store::STORE)
         .and_then(|rest| rest.split_once('/'))

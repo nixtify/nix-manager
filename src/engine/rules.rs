@@ -26,6 +26,8 @@ pub struct Rule {
     shows: Shows,
     /// Whether it comes from nixpkgs, whatever the message names.
     pub is_nixpkgs: bool,
+    /// Whether no package is to blame, but the computer or its connection.
+    pub is_outside: bool,
 }
 
 /// Which lines go below the explanation.
@@ -50,6 +52,7 @@ pub const fn when(texts: &'static [&'static str], title: &'static str) -> Rule {
         again: Again::Helps,
         shows: Shows::Rest,
         is_nixpkgs: false,
+        is_outside: false,
     }
 }
 
@@ -95,6 +98,11 @@ impl Rule {
         self
     }
 
+    pub const fn blames_no_package(mut self) -> Self {
+        self.is_outside = true;
+        self
+    }
+
     /// Whether what goes below the explanation is not named here.
     pub fn shows_rest(&self) -> bool {
         self.shows == Shows::Rest
@@ -127,10 +135,11 @@ impl Rule {
             Some(Problem {
                 title: fill(self.title)?,
                 reason: fill(self.reason)?,
-                advice: fill(self.advice)?,
-                excerpt: known.text(&excerpt),
+                advice: fill(self.advice)?.into(),
+                excerpt: known.text(&excerpt).into(),
                 again: self.again,
                 source: facts.get("input").map(Into::into),
+                ..Problem::default()
             })
         })
     }
@@ -188,7 +197,7 @@ impl Facts {
 }
 
 /// A message without its indentation and its empty lines, which are different everywhere.
-fn flat(text: &str) -> String {
+pub fn flat(text: &str) -> String {
     text.lines().map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n")
 }
 
@@ -364,7 +373,7 @@ mod tests {
         let mut facts = Facts::default();
         let (_, problem) = tell(&facts).unwrap();
         assert_eq!((&*problem.title, problem.again), ("a.nix has a problem", Again::Helps));
-        assert_eq!(problem.excerpt, "x\n  y");
+        assert_eq!(&*problem.excerpt, "x\n  y");
         facts.set("input", "thing");
         let (_, problem) = tell(&facts).unwrap();
         assert_eq!((&*problem.title, problem.again), ("a.nix has a problem in thing", Again::AfterChange));

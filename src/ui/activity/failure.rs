@@ -15,7 +15,10 @@ use super::{
     },
     stage::Stage,
 };
-use crate::engine::{explain::Again, history::Task, live::StepState};
+use crate::{
+    engine::{explain::Again, live::StepState},
+    view::jobs::{Way, ways},
+};
 
 /// Says why, below the step where it stopped.
 pub fn show(app: &App, stage: &Stage, finished: &Finished) {
@@ -58,26 +61,45 @@ pub fn answers(app: &Rc<App>, finished: &Finished) -> Bar {
         .action(Action::new("", "Close", move || closing.dismiss(page)).quiet());
     let copying = Rc::clone(app);
     let copy = Action::new("copy", "Copy", move || copying.copy_report()).hint(app.about_report());
-    if *task == Task::Unknown {
-        return bar.action(copy.best());
+    let ways = ways(task, problem, app.data.borrow().home.lists());
+    // Where it is narrow, the others keep their symbols, so that this one has room for words.
+    let is_long = matches!(ways.first(), Some(Way::Around(_)));
+    let short = |action: Action| if is_long { action.short("") } else { action };
+    let mut actions: Vec<Action> = ways.into_iter().map(|way| action(app, way)).collect();
+    // Another try is no use while everything is as it was. Then somebody else may know more.
+    let is_no_use = problem.again == Again::AfterChange && actions.len() == 1 && !is_long;
+    if actions.is_empty() || is_no_use {
+        return actions.into_iter().fold(bar, Bar::action).action(copy.best());
     }
+    let best = actions.remove(0).best();
+    let rest = [copy].into_iter().chain(actions.into_iter().rev()).map(short);
+    rest.fold(bar, Bar::action).action(best)
+}
+
+fn action(app: &Rc<App>, way: Way) -> Action {
     // A moment after the start, the program does not know yet what there is to try.
     let is_ready = app.data.borrow().is_loaded;
-    let once_more = |symbol: &'static str, text: &str, task: Task| {
-        let trying = Rc::clone(app);
-        Action::new(symbol, text, move || trying.again(task.clone())).ready(is_ready)
+    let (app, text) = (Rc::clone(app), way.text());
+    let symbol = match way {
+        Way::Around(_) => "",
+        Way::Others(_) => "download",
+        Way::Anyway(_) => "next",
+        Way::Again(_) => "refresh",
     };
-    let again = once_more("refresh", "Try again", task.clone());
-    let others = problem.source.as_ref().and_then(|source| task.without(source));
-    let others = others.map(|others| once_more("download", "Update the others", others));
-    match (problem.again, others) {
-        (Again::AfterChange, None) => bar.action(again).action(copy.best()),
-        (Again::AfterChange, Some(others)) => bar.action(copy).action(again).action(others.best()),
-        (Again::Despite(doubt), others) => {
-            let anyway = task.despite(doubt).map(|task| once_more("next", "Go on anyway", task));
-            let bar = others.into_iter().chain(anyway).fold(bar.action(copy), Bar::action);
-            bar.action(again.best())
+    let hints = match &way {
+        Way::Around(detour) => {
+            let them = if detour.programs.len() == 1 { "it" } else { "them" };
+            Some((format!("Go on without {them}"), detour.hint()))
         }
-        (Again::Helps, others) => others.into_iter().fold(bar.action(copy), Bar::action).action(again.best()),
+        _ => None,
+    };
+    let action = Action::new(symbol, text, move || match way.clone() {
+        Way::Around(detour) => app.go_around(detour),
+        Way::Others(task) | Way::Anyway(task) | Way::Again(task) => app.again(task),
+    });
+    let action = action.ready(is_ready);
+    match hints {
+        Some((short, hint)) => action.short(short).hint(hint),
+        None => action,
     }
 }

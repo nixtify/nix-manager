@@ -438,7 +438,9 @@ mod tests {
             {
                 let advice = Server::read(address).unwrap().advice(&answer);
                 assert!(!format!("{advice:?}").contains("abc"), "{advice:?}");
-                assert!([&advice.title, &advice.reason, &advice.advice].iter().all(|text| !text.is_empty()));
+                assert!(
+                    [&*advice.title, &*advice.reason, &*advice.advice].iter().all(|text| !text.is_empty())
+                );
             }
         }
     }
