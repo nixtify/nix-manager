@@ -214,6 +214,7 @@ fn words(sign: &Sign) -> (String, String) {
         Sign::NotBuilt => ("not here yet", "It comes with the next system that you build and switch to"),
         Sign::Leaves => ("goes away", "The next rebuild takes it out of your system"),
         Sign::Locked => ("locked", "It is installed from one fixed revision, so it never gets an update"),
+        Sign::From(release) => (release.name(), "It comes from another release than the rest of your system"),
         Sign::Here(place) => (*place, ""),
         Sign::NotFree => ("not free", "Its licence has to be allowed first"),
         Sign::Broken => ("broken", "Nix does not build it right now"),

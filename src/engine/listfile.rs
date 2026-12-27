@@ -52,6 +52,15 @@ pub enum Form {
     Module,
 }
 
+impl Form {
+    pub fn release(&self) -> Option<Release> {
+        match self {
+            Self::Package(release) => *release,
+            Self::Module => None,
+        }
+    }
+}
+
 impl Default for Form {
     fn default() -> Self {
         Self::Package(None)

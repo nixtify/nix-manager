@@ -7,7 +7,7 @@ use crate::engine::{
     draft::Wanted,
     index::Found,
     listfile::plain_name,
-    lists::{Lists, Program, State},
+    lists::{Lists, Program, Release, State},
     lock::Origin,
     pictures::{self, Pictures},
     profiles::Entry,
@@ -90,6 +90,8 @@ pub enum Sign {
     News(Option<String>),
     /// It stays at one revision for ever.
     Locked,
+    /// It comes from another release than the rest of the system.
+    From(Release),
     /// A search has found something that is here already, and where that is.
     Here(&'static str),
     NotFree,
@@ -261,7 +263,8 @@ impl Sources<'_> {
         let entry = found.entry();
         let name = plain_name(entry.attribute).unwrap_or_else(|| entry.attribute.into());
         let here = |item: Item, place: &'static str| {
-            let sign = if item.sign == Sign::None { Sign::Here(place) } else { item.sign };
+            let is_quiet = matches!(item.sign, Sign::None | Sign::From(_));
+            let sign = if is_quiet { Sign::Here(place) } else { item.sign };
             Item { group: Group::Here, sign, ..item }
         };
         if self.program(&name).is_some() || self.wanted.programs.contains_key(&name) {
@@ -296,15 +299,23 @@ impl Sources<'_> {
         let item = self.known(Item::new(Key::Package(name.into()), name), self.known.get(name), true);
         let line = wish.and_then(|wish| wish.line.as_ref()).or(known.map(|program| &program.line));
         let Some(line) = line else { return item };
+        let release = line.form.release();
+        // The index is that of the system, and does not know what another release has.
+        let version = if release.is_some() { self.here(name).unwrap_or_default() } else { item.version };
         let switch = if line.is_on { Switch::On } else { Switch::Off };
         let sign = match (wish, known.map(|program| &program.state)) {
             (Some(wish), _) if wish.line.is_none() => Sign::Leaves,
             (Some(_), _) | (None, Some(State::NotBuilt)) => Sign::NotBuilt,
             // An update cannot bring it.
-            _ if is_blocked && line.is_on => Sign::Broken,
-            _ => Sign::None,
+            _ if is_blocked && line.is_on && release.is_none() => Sign::Broken,
+            _ => release.map_or(Sign::None, Sign::From),
         };
-        Item { group: Group::Category(line.category.clone()), switch, sign, ..item }
+        Item { group: Group::Category(line.category.clone()), version, switch, sign, ..item }
+    }
+
+    /// The version of a package in the system.
+    fn here(&self, name: &str) -> Option<String> {
+        version(self.installed?, self.known.get(name)?.entry().name)
     }
 
     fn mine(&self, entry: &Entry) -> Item {
@@ -476,6 +487,12 @@ mod tests {
         ];
         let items = sources(&known).chosen();
         assert_eq!(told(&items), wanted_rows);
+        let mut stable = Wanted::default();
+        let line = Line { form: Form::Package(Some(Release::Stable)), ..line("Media", true) };
+        stable.programs.insert("jq".into(), Wish { line: Some(line), allow: None });
+        let jq = HashMap::from([("jq".to_string(), index().find("jq").remove(0))]);
+        let item = Sources { wanted: &stable, ..sources(&jq) }.package("jq");
+        assert_eq!((item.version.as_str(), item.about.as_str()), ("", "About jq app"));
         let count = |filter: Filter| items.iter().filter(|item| filter.takes(item)).count();
         assert_eq!(Filter::ALL.map(count), [9, 3, 1, 0]);
         // What the system has says more than the newest version.

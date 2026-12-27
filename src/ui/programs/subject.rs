@@ -139,7 +139,11 @@ impl Subject {
         self.found.as_ref().is_none_or(|found| found.entry().is_blocked)
     }
 
+    /// Empty if it is not known, as for a program from another release.
     fn newest(&self) -> &str {
+        if matches!(&self.standing, Standing::Listed { line, .. } if line.form.release().is_some()) {
+            return "";
+        }
         self.found.as_ref().map(|found| found.entry().version).unwrap_or_default()
     }
 
