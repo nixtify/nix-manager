@@ -138,7 +138,8 @@ pkgs.testers.runNixOSTest {
           machine.send_chars("secret\n")
           see("Your new system is running")
           assert running() == first
-          machine.succeed("mv /run/wrappers/bin/away /run/wrappers/bin/pkexec")
+          # The switch has made it again.
+          machine.succeed("test -e /run/wrappers/bin/pkexec")
           press("esc", "q")
           machine.send_chars("exit\n")
 
