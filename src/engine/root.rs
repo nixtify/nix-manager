@@ -2,9 +2,10 @@
 
 use std::{
     env,
+    io::Read,
     os::unix::process::CommandExt,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Child, Command, Stdio},
     sync::atomic::{AtomicBool, Ordering},
 };
 
@@ -24,6 +25,7 @@ use crate::util::Cancel;
 
 const PKEXEC: &str = "/run/wrappers/bin/pkexec";
 const SUDO: &str = "/run/wrappers/bin/sudo";
+const AGENT: &str = "/run/current-system/sw/bin/pkttyagent";
 
 /// Whether the password can be typed into the terminal that this program runs in.
 static ASKS_HERE: AtomicBool = AtomicBool::new(false);
@@ -52,6 +54,49 @@ fn to_front(group: libc::pid_t) {
             libc::close(terminal);
         }
         libc::signal(libc::SIGTTOU, before);
+    }
+}
+
+/// The program is in front as soon as it starts, and does not stay there without this one.
+fn in_front(command: &mut Command) {
+    // SAFETY: See `to_front`. The program has a group of its own by then.
+    unsafe {
+        command.process_group(0).pre_exec(|| {
+            to_front(libc::getpid());
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+            Ok(())
+        });
+    }
+}
+
+/// Asks for the password in the terminal, unless a desktop has a window for that. `pkexec` has a part that could do the
+/// same, but it asks as root, and since Polkit 127 the answer then belongs to nobody.
+struct Agent(Child);
+
+impl Agent {
+    fn start() -> Option<Self> {
+        let mut command = Command::new(AGENT);
+        // It closes its output when it is ready.
+        command.args(["--fallback", "--notify-fd", "1"]);
+        in_front(command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()));
+        let mut child = command.spawn().ok()?;
+        let _ = child.stdout.take()?.read_to_end(&mut Vec::new());
+        Some(Self(child))
+    }
+
+    /// Somebody has closed the question.
+    fn is_gone(&mut self) -> bool {
+        self.0.try_wait().is_ok_and(|status| status.is_some())
+    }
+}
+
+impl Drop for Agent {
+    fn drop(&mut self) {
+        if !self.is_gone() {
+            // SAFETY: Only takes numbers. It shows again what somebody types before it ends.
+            unsafe { libc::kill(self.0.id() as i32, libc::SIGTERM) };
+        }
+        let _ = self.0.wait();
     }
 }
 
@@ -117,31 +162,22 @@ pub fn run(
         return Err(ahead::another_switch().into());
     }
     let (program, asks_here) = (helper(), ASKS_HERE.load(Ordering::Relaxed));
-    let through = |wrapper: &str| {
-        let mut command = Command::new(wrapper);
-        if asks_here {
-            // SAFETY: See `to_front`. The program has a group of its own by then.
-            unsafe {
-                command.pre_exec(|| {
-                    to_front(libc::getpid());
-                    Ok(())
-                });
-            }
-        }
-        command
-    };
+    let has_sudo = asks_here && Path::new(SUDO).exists();
+    let can_ask = !asks_here || Path::new(AGENT).exists();
+    let mut agent = None;
     let mut command = if is_root() {
         Command::new(&program)
-    } else if Path::new(PKEXEC).exists() {
-        let mut command = through(PKEXEC);
-        if !asks_here {
-            // Nobody would see the question in a terminal, and the program would wait for ever.
-            command.arg("--disable-internal-agent");
+    } else if Path::new(PKEXEC).exists() && (can_ask || !has_sudo) {
+        if asks_here {
+            agent = Agent::start();
         }
-        command.arg(&program);
+        let mut command = Command::new(PKEXEC);
+        // From a desktop, nobody would see the question that it asks itself. In a terminal, see `Agent`.
+        command.arg("--disable-internal-agent").arg(&program);
         command
-    } else if asks_here && Path::new(SUDO).exists() {
-        let mut command = through(SUDO);
+    } else if has_sudo {
+        let mut command = Command::new(SUDO);
+        in_front(&mut command);
         command.arg("--").arg(&program);
         command
     } else {
@@ -168,7 +204,7 @@ pub fn run(
                 return;
             };
             if news.ready {
-                is_ready = true;
+                (is_ready, agent) = (true, None);
                 cancel_until_ready.end();
                 live.lock().is_critical = true;
                 on_ready();
@@ -211,8 +247,11 @@ pub fn run(
         let is_visible = arguments.first() != Some(&"splash") || code == Some(0);
         state.is_open &= !is_visible || (code.is_none() && error.is_empty());
     }
-    let outcome = outcome?;
+    let mut outcome = outcome?;
     if !is_ready {
+        if agent.as_mut().is_some_and(Agent::is_gone) {
+            outcome.code = Some(126);
+        }
         return Err(not_started(&outcome, &words).into());
     }
     set.map_err(|error| {

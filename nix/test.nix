@@ -116,8 +116,18 @@ pkgs.testers.runNixOSTest {
           press("ret")
           see("Switch to it now")
           press("ret")
-          # The question of the login is still there, above this one.
-          see(r"(?s)asks for the password.*Password: ")
+          # What was asked before is still there, above the question.
+          question = "asks for the password.*Password: .*"
+          see(f"(?s){question}")
+          press("ctrl-c")
+          see("The password was not given")
+          press("ret")
+          see(f"(?s)({question}){{2}}")
+          machine.send_chars("wrong\n")
+          see("The system said no")
+          assert running() == first
+          press("ret")
+          see(f"(?s)({question}){{3}}")
           machine.send_chars("secret\n")
           see("Your new system is running")
           assert running() == other
