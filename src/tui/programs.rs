@@ -321,8 +321,7 @@ fn draw_list(app: &mut App, frame: &mut Frame, area: Rect) {
     }
     if count == 0 {
         app.programs.list.set(&[]);
-        let lines = nothing(app).into_iter().flat_map(|text| look::wrap(&text, inside.width.into()));
-        look::text(frame, inside, lines.map(|line| Line::styled(line, DIM)).collect(), 0);
+        look::quiet(frame, inside, &nothing(app));
         return;
     }
     let mut rows = Vec::new();

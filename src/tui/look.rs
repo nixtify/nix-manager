@@ -48,6 +48,8 @@ pub const BAD: Style = Style::new().fg(Color::Red);
 pub const NEWS: Style = Style::new().fg(Color::Yellow);
 /// What the keyboard is on.
 pub const CHOSEN: Style = Style::new().add_modifier(Modifier::REVERSED);
+/// How wide a text in several lines becomes, because longer lines are hard to read.
+const QUIET: u16 = 72;
 
 /// Whether this is the terminal of the kernel.
 fn is_plain() -> bool {
@@ -117,6 +119,12 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
         lines.push(line);
     }
     lines
+}
+
+/// Says why there is nothing to see. An empty text is an empty line.
+pub fn quiet(frame: &mut Frame, area: Rect, texts: &[String]) {
+    let lines = wrap(&texts.join("\n"), area.width.min(QUIET).into()).into_iter();
+    text(frame, area, lines.map(|line| Line::styled(line, DIM)).collect(), 0);
 }
 
 /// How many columns a text takes.

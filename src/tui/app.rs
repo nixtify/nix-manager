@@ -339,8 +339,11 @@ impl App {
 
     pub fn go_to(&mut self, page: Page) {
         (self.page, self.shows_details) = (page, false);
-        if page == Page::Generations {
-            generations::open(self);
+        match page {
+            // Somebody may have changed a file in the meantime.
+            Page::Programs | Page::System => self.load(false),
+            Page::Generations => generations::open(self),
+            Page::Updates | Page::Job => {}
         }
     }
 

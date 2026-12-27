@@ -16,11 +16,12 @@ pub fn lines(proposal: &Proposal) -> Vec<String> {
     vec![first, String::new(), proposal.line.clone()]
 }
 
-/// Asks, then makes the file.
+/// Asks, then makes the file. If it is there already, somebody may have written the line in the meantime.
 pub fn make(app: &mut App, proposal: Proposal) {
-    let Some(place) = app.data.place.clone().filter(|_| !proposal.is_made) else {
-        return app.tell("The file is there. Now a line has to lead to it", false);
-    };
+    if proposal.is_made {
+        return app.load(false);
+    }
+    let Some(place) = app.data.place.clone() else { return };
     let title = format!("Make {}?", proposal.name);
     let text = format!("After that, the file next to it needs this line: {}", proposal.line);
     let make = move |app: &mut App| match proposal.make(&place) {

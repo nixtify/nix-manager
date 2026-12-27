@@ -55,6 +55,9 @@ fn item(app: &App) -> Option<Item> {
 }
 
 pub fn draw(app: &mut App, frame: &mut Frame, area: Rect) {
+    if app.data.switches.list.is_empty() {
+        return draw_list(app, frame, area);
+    }
     let [left, right] = look::sides(area, LIST, NARROW, app.shows_details);
     if let Some(left) = left {
         draw_list(app, frame, left);
@@ -81,8 +84,7 @@ fn draw_list(app: &mut App, frame: &mut Frame, area: Rect) {
         }
     });
     if rows.is_empty() {
-        let lines = nothing(app).into_iter().flat_map(|text| look::wrap(&text, inside.width.into()));
-        look::text(frame, inside, lines.map(|line| Line::styled(line, DIM)).collect(), 0);
+        look::quiet(frame, inside, &nothing(app));
     }
     app.system.list.draw(frame, inside, &rows);
 }
@@ -197,6 +199,7 @@ pub fn hints(app: &App) -> Vec<(&'static str, &'static str)> {
         None if app.data.switches.start.as_ref().is_some_and(|start| !start.is_made) => {
             vec![("Enter", "make the file")]
         }
+        None if app.data.is_loaded => vec![("Enter", "read it again")],
         _ => Vec::new(),
     }
 }
@@ -205,11 +208,10 @@ pub fn key(app: &mut App, key: KeyEvent) -> bool {
     match key.code {
         KeyCode::Char(' ') | KeyCode::Enter => match item(app) {
             Some(item) => turn(app, &item),
-            None if key.code == KeyCode::Enter => {
-                if let Some(proposal) = app.data.switches.start.clone() {
-                    start::make(app, proposal);
-                }
-            }
+            None if key.code == KeyCode::Enter => match app.data.switches.start.clone() {
+                Some(proposal) => start::make(app, proposal),
+                None => app.load(false),
+            },
             None => {}
         },
         KeyCode::Char('J') => app.system.from += 5,
