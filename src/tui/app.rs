@@ -342,7 +342,7 @@ impl App {
             app.load(false);
         };
         let title = format!("Write {} without a build?", words::count(count, "change"));
-        let text = "They stand in your configuration then, and come with whatever builds it next.";
+        let text = "Your configuration says it then, and whatever builds it next brings it.";
         self.menu = Some(Menu::confirm(title, text, "Write", write));
     }
 

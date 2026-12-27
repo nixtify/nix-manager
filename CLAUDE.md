@@ -1,11 +1,13 @@
 # nix-manager
 
-Graphical manager for NixOS systems that are built from a flake. Rust, GTK 4. The name in the interface is "Nix Manager".
+Graphical manager for NixOS systems that are built from a flake, also for a terminal. Rust, GTK 4, Ratatui. The name in
+the interface is "Nix Manager".
 
 ## Layout
 
-There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as the user. `nix-manager-helper`
-(`src/helper.rs`) runs as root, started through Polkit.
+There are three programs. `nix-manager` (`src/main.rs`) is the window and `nix-manager-tui` (`src/tui/main.rs`) the same for
+a terminal. Both run as the user, and everything that they have in common is the library (`src/lib.rs`).
+`nix-manager-helper` (`src/helper.rs`) runs as root, started through Polkit, or `sudo` in a terminal.
 
 - `src/engine/`: everything about Nix, without GTK.
   - `place.rs`, `lock.rs`, `check.rs`, `commits.rs`, `pull.rs`: the configuration, its sources, and
@@ -52,8 +54,17 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
     `heat.rs` know one thing each. A card that sleeps is never woken up.
   - `processes.rs`: what runs. `groups.rs` makes programs of it, `origin.rs` says which of them are older than the
     system, and `signals.rs` ends or halts one.
-  - `root.rs`: starts the helper. `run.rs`: starts everything else.
-- `src/ui/`: the window. `mod.rs` holds the state, `data.rs` what the pages show, `words.rs` writes numbers and times.
+  - `root.rs`: starts the helper. `run.rs`: starts everything else. `turn.rs`: one job at a time, also if the window and
+    the terminal are both open.
+- `src/view/`: what both of them show and in which words, without saying how it looks. `data.rs` has what the pages know.
+  `jobs.rs` has every job with its name, its steps, what is said about it afterwards, and the ways to go on after a
+  failure. `programs.rs` has the lines of the list, `subject.rs` what the chosen program is, `about.rs` what there is to
+  say about it, and `system.rs` the page System. `words.rs` writes numbers and times.
+- `src/tui/`: the terminal. `app.rs` has the state, the keys that work everywhere, and the loop that waits for keys and
+  answers. Each page has its own file. `job.rs` is the one of a job, from its start to the new system that waits. `list.rs`
+  is a list in which something is chosen, `menu.rs` a question, `look.rs` the colors and frames, and `start.rs` makes the
+  first file for a page.
+- `src/ui/`: the window. `mod.rs` holds the state.
   - The frame: `window.rs` builds the three forms (floating, window, side panel). `sidebar.rs` leads to the pages and
     `spot.rs` is the place for the job in it, `bar.rs` the bar at the bottom, `messages.rs` what is said in passing,
     `sheets.rs` questions, `keys.rs` the keyboard.
@@ -88,7 +99,7 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
     version, and `gains.rs` has the ways to get more room. `settings/`: `rows.rs` has rows that know their value in the
     file and say when it is wrong. `system/`: `rows.rs` has the pane of one category. What stands in it, in which order
     and in which words, comes from `src/view/system.rs`.
-  - `jobs.rs` runs a job from its start to its end. In `jobs/`, `orders.rs` has everything that somebody can ask for,
+  - `jobs.rs` runs a job from its start to its end. In `jobs/`, `orders.rs` starts one and puts in place what came out,
     `finding.rs` reads the system and looks for updates, `records.rs` shows jobs that are over. `outlook.rs` finds out
     what the chosen update would bring.
   - Drawing: `style.rs` writes the CSS, `widgets.rs` has the building blocks, `logo.rs` draws the logo of NixOS,
@@ -108,6 +119,10 @@ There are two programs. `nix-manager` (`src/main.rs`) is the window and runs as 
 
 ## Rules
 
+- What the window can do with programs, switches, updates and generations, the terminal can do as well. A new job goes into
+  `Job::of`, and a text that both need into `src/view/`. Nothing below `src/engine/` and `src/view/` knows GTK or Ratatui.
+- The terminal only uses the colors that it has itself. It works at 80 columns, and where there is no room for a list and
+  its details, `i` goes from one to the other. The bar at the bottom names the keys that do something right now.
 - Sizes and colors come from `style.rs`, `px()`, `look()` and the theme. No fixed values elsewhere.
 - The scale is always one at which text has whole pixels. The size of the window is a setting of its own and changes
   nothing about the size of text.
@@ -189,6 +204,7 @@ the answers with `NIX_MANAGER_BLESS=1 cargo test`, and read every line that has 
 
 ```bash
 nix develop
+cargo run --bin nix-manager-tui
 cargo test
 cargo clippy --all-targets -- -D warnings
 cargo fmt

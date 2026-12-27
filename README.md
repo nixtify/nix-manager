@@ -180,6 +180,36 @@ programs.nix-manager.sourceGroups.desktop = [ "niri" "stylix" ];
 
 A job goes on when you close the window. Open it again to see how far it is.
 
+## In a terminal
+
+`nix-manager-tui` is the same for a terminal, also over SSH or on a computer without a desktop. It has your programs, your
+switches, updates and generations, and writes the same files. `nix-manager` starts it when there is no desktop.
+
+<p align="center"><img src="data/terminal.png" alt="The programs by category in a terminal, with what is known about one of them"></p>
+
+```bash
+nix-manager-tui                # the configuration of this computer
+nix-manager-tui ~/nixos#desk   # another one
+```
+
+The keys stand at the bottom, and `?` shows all of them. Everything that you change is kept until you build it with `b`.
+
+`w` writes the changes into your configuration and builds nothing. So you can choose the programs of a computer before
+you install it, from the installer of NixOS and without Nix Manager in the configuration:
+
+```bash
+nix run --extra-experimental-features "nix-command flakes" github:nixtify/nix-manager#nix-manager-tui -- /mnt/etc/nixos#desk
+```
+
+For a system without a desktop, leave out the window and everything of GTK:
+
+```nix
+programs.nix-manager = {
+  enable = true;
+  window = false;
+};
+```
+
 ## Settings
 
 They are kept in `~/.config/nix-manager/config.toml` and apply at once.
@@ -256,7 +286,8 @@ configuration are shown, and fetched only when you ask.
 
 ## Admin rights
 
-The window runs as you. Only a small helper runs as root, started through Polkit, which asks for your password. It knows
+The window runs as you, and so does the program for the terminal. Only a small helper runs as root, started through
+Polkit, which asks for your password. In a terminal, `sudo` can do that too. It knows
 four commands: activate a system, go to a generation, remove generations, and set the boot splash. It takes nothing but
 systems from the Nix store.
 
