@@ -14,17 +14,14 @@ use super::{
     },
     Choice, choose,
     fold::Fold,
-    subject::{Standing, Subject, categories},
 };
-use crate::engine::{
-    lists::{Form, Line, List, Release},
-    modules,
+use crate::{
+    engine::lists::Line,
+    view::{
+        about,
+        subject::{self, Standing, Subject, categories},
+    },
 };
-
-/// Where a program goes if there is no category yet.
-const FIRST: &str = "Programs";
-/// How the choice of a module is called among the releases.
-const MODULE: &str = "module";
 
 /// One of several, as a row of small buttons that stay while they are used.
 struct Chips {
@@ -118,7 +115,9 @@ impl Places {
         let known = place.zip(data.home.lists());
         self.fold.widget.set_visible(known.is_some());
         let Some((place, lists)) = known else { return };
-        let mut names: Vec<String> = categories(&self.app).into_keys().collect();
+        let choices = self.app.choices.borrow();
+        let mut names: Vec<String> = categories(lists, choices.draft.now()).into_keys().collect();
+        drop(choices);
         if !place.category.is_empty() && !names.contains(&place.category) {
             names.push(place.category.clone());
         }
@@ -126,13 +125,13 @@ impl Places {
         let mut options: Vec<_> = names.into_iter().map(|name| (name.clone(), name, String::new())).collect();
         options.push((String::new(), "+".into(), "A new category".into()));
         self.categories.show(&options, &place.category);
-        let computers = computers(&lists.files);
+        let computers = about::computers(&lists.files);
         self.lists.widget.set_visible(computers.len() > 1);
         self.lists.show(&computers, &place.list);
-        let forms = forms(&lists.releases, has_module, &place.form);
+        let forms = about::forms(&lists.releases, has_module, &place.form);
         self.forms.widget.set_visible(forms.len() > 1);
-        self.forms.show(&forms, form_name(&place.form));
-        self.fold.show(&self.app, &short(&place, &computers), false);
+        self.forms.show(&forms, about::form_name(&place.form));
+        self.fold.show(&self.app, &about::place(&place, &computers), false);
     }
 
     /// Puts the keyboard here, if there is something to choose.
@@ -145,50 +144,38 @@ impl Places {
     /// Where something new goes: where the last one went, or where most programs are.
     pub fn proposal(&self, name: &str) -> Line {
         let (data, choices) = (self.app.data.borrow(), self.app.choices.borrow());
-        let files = data.home.lists().map(|lists| lists.files.as_slice()).unwrap_or_default();
-        let is_there = |name: &&String| files.iter().any(|list| list.name == **name);
-        let usable = files.iter().rev().find(|list| list.problem.is_none()).or(files.last());
-        let list = choices.programs.list.as_ref().filter(is_there).cloned();
-        let category = choices.programs.category.clone();
-        let form = choices.programs.form.as_ref().filter(|(program, _)| program == name);
-        let usual = || if modules::is_needed(name) { Form::Module } else { Form::default() };
-        let largest = || categories(&self.app).into_iter().max_by_key(|(_, count)| *count);
-        Line {
-            list: list.or(usable.map(|list| list.name.clone())).unwrap_or_default(),
-            category: category.or(largest().map(|(name, _)| name)).unwrap_or_else(|| FIRST.into()),
-            is_on: true,
-            form: form.map_or_else(usual, |(_, form)| form.clone()),
-        }
+        subject::proposal(data.home.lists(), choices.draft.now(), &choices.programs.next, name)
     }
 
     fn take_category(self: &Rc<Self>, name: &str) {
         if name.is_empty() {
             self.ask_category();
         } else {
-            let remember = |choice: &mut Choice| choice.category = Some(name.into());
+            let remember = |choice: &mut Choice| choice.next.category = Some(name.into());
             self.change(|line| line.category = name.into(), remember);
         }
     }
 
     fn take_list(self: &Rc<Self>, name: &str) {
-        self.change(|line| line.list = name.into(), |choice| choice.list = Some(name.into()));
+        self.change(|line| line.list = name.into(), |choice| choice.next.list = Some(name.into()));
     }
 
     fn take_form(self: &Rc<Self>, name: &str) {
-        let release = Release::ALL.into_iter().find(|release| release.name() == name);
-        let form = if name == MODULE { Form::Module } else { Form::Package(release) };
+        let form = about::form(name);
         let Some(program) = self.subject.borrow().as_ref().map(|subject| subject.name.clone()) else {
             return;
         };
         let chosen = form.clone();
-        self.change(|line| line.form = form, |choice| choice.form = Some((program, chosen)));
+        self.change(|line| line.form = form, |choice| choice.next.form = Some((program, chosen)));
     }
 
     /// Changes the line of the chosen program. Without one, it is remembered for the next line.
     fn change(&self, change: impl FnOnce(&mut Line), remember: impl FnOnce(&mut Choice)) {
         let subject = self.subject.borrow().clone();
-        if !subject.is_some_and(|subject| subject.change(&self.app, change)) {
-            choose(&self.app, remember);
+        let wish = subject.as_ref().and_then(|subject| subject.changed(change));
+        match (subject, wish) {
+            (Some(subject), Some(wish)) => self.app.wish(&subject.name, wish),
+            _ => choose(&self.app, remember),
         }
     }
 
@@ -219,89 +206,5 @@ impl Places {
         self.app.open_sheet(&sheet, 340.0);
         // What was chosen before is shown again if somebody thinks better of it.
         self.app.changed_on(&[Page::Programs], What::CHOICE);
-    }
-}
-
-/// The lists as somebody thinks of them: that of this computer, and those that others read as well.
-fn computers(files: &[List]) -> Vec<(String, String, String)> {
-    let is_only = |list: &List| files.iter().filter(|other| other.is_own == list.is_own).count() == 1;
-    let text = |list: &List| match list.is_own {
-        true if is_only(list) => "This one".to_string(),
-        false if is_only(list) => "All".into(),
-        _ => list.name.clone(),
-    };
-    files.iter().rev().map(|list| (list.name.clone(), text(list), list.name.clone())).collect()
-}
-
-fn form_name(form: &Form) -> &'static str {
-    match form {
-        Form::Package(release) => release.map(Release::name).unwrap_or_default(),
-        Form::Module => MODULE,
-    }
-}
-
-/// Everything that a program can come from. What is written down already is always one of them.
-fn forms(releases: &[Release], has_module: bool, now: &Form) -> Vec<(String, String, String)> {
-    let option = |name: &str, text: &str, hint: &str| (name.to_string(), text.to_string(), hint.to_string());
-    let mut forms = vec![option("", "Your release", "The same version of Nixpkgs as your system")];
-    let is_known = |release: &Release| releases.contains(release) || *now == Form::Package(Some(*release));
-    forms.extend(Release::ALL.into_iter().filter(is_known).map(|release| match release {
-        Release::Stable => option(release.name(), "Stable", "Older, and it changes only for corrections"),
-        Release::Unstable => option(release.name(), "Unstable", "The newest version that there is"),
-    }));
-    if has_module || *now == Form::Module {
-        let hint = "NixOS sets it up as well, which does more than the package alone";
-        forms.push(option(MODULE, "NixOS module", hint));
-    }
-    forms
-}
-
-/// A place in a few words.
-fn short(place: &Line, computers: &[(String, String, String)]) -> String {
-    let category = if place.category.is_empty() { "none" } else { &place.category };
-    let computer = computers.iter().find(|(name, ..)| computers.len() > 1 && *name == place.list);
-    let computer = match computer.map(|(_, text, _)| text.as_str()) {
-        Some("This one") => ", only on this computer".into(),
-        Some("All") => ", on all computers".into(),
-        Some(list) => format!(", in {list}"),
-        None => String::new(),
-    };
-    let form = match &place.form {
-        Form::Package(None) => String::new(),
-        Form::Package(Some(release)) => format!(", {}", release.name()),
-        Form::Module => ", set up by NixOS".into(),
-    };
-    format!("{category}{computer}{form}")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn places_in_words() {
-        let words = |files: &[&str], list: &str, form: Form| {
-            let list_of =
-                |name: &&str| List { name: name.to_string(), is_own: *name == "own", ..List::default() };
-            let place = Line { list: list.into(), category: "Media".into(), is_on: true, form };
-            short(&place, &computers(&files.iter().map(list_of).collect::<Vec<_>>()))
-        };
-        let usual = Form::default;
-        assert_eq!(words(&["a"], "a", usual()), "Media");
-        assert_eq!(words(&["a", "own"], "own", usual()), "Media, only on this computer");
-        assert_eq!(words(&["a", "own"], "a", Form::Module), "Media, on all computers, set up by NixOS");
-        assert_eq!(words(&["a", "b", "own"], "b", usual()), "Media, in b");
-        assert_eq!(words(&["a"], "a", Form::Package(Some(Release::Stable))), "Media, stable");
-    }
-
-    #[test]
-    fn where_it_can_come_from() {
-        let names = |releases: &[Release], has_module, now: Form| {
-            let forms = forms(releases, has_module, &now);
-            forms.into_iter().map(|(_, text, _)| text).collect::<Vec<_>>().join(", ")
-        };
-        assert_eq!(names(&[], false, Form::default()), "Your release");
-        assert_eq!(names(&[Release::Stable], true, Form::default()), "Your release, Stable, NixOS module");
-        assert_eq!(names(&[], false, Form::Package(Some(Release::Unstable))), "Your release, Unstable");
     }
 }

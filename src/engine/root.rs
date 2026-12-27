@@ -2,8 +2,10 @@
 
 use std::{
     env,
+    os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::Command,
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 use anyhow::Result;
@@ -21,6 +23,37 @@ use super::{
 use crate::util::Cancel;
 
 const PKEXEC: &str = "/run/wrappers/bin/pkexec";
+const SUDO: &str = "/run/wrappers/bin/sudo";
+
+/// Whether the password can be typed into the terminal that this program runs in.
+static ASKS_HERE: AtomicBool = AtomicBool::new(false);
+
+/// Lets the system ask for the password in this terminal if no desktop does that. Whoever asks for it has to leave the
+/// terminal alone until `run` says that it is ready, or has ended, and then calls `come_back`.
+pub fn ask_here() {
+    ASKS_HERE.store(true, Ordering::Relaxed);
+}
+
+/// Takes the terminal back from the program that has asked for the password.
+pub fn come_back() {
+    // SAFETY: Only asks for a number.
+    to_front(unsafe { libc::getpgrp() });
+}
+
+/// Only the group in front can read what somebody types. Everything here can be called between fork and exec.
+fn to_front(group: libc::pid_t) {
+    // SAFETY: All of these take numbers and a text that ends with a zero. Whoever is not in front is halted for wanting
+    // that, unless it does not listen to the signal.
+    unsafe {
+        let before = libc::signal(libc::SIGTTOU, libc::SIG_IGN);
+        let terminal = libc::open(c"/dev/tty".as_ptr(), libc::O_RDWR | libc::O_CLOEXEC);
+        if terminal >= 0 {
+            libc::tcsetpgrp(terminal, group);
+            libc::close(terminal);
+        }
+        libc::signal(libc::SIGTTOU, before);
+    }
+}
 
 /// What the helper says, one of these in every line.
 #[derive(Default, Deserialize)]
@@ -66,7 +99,7 @@ fn helper() -> PathBuf {
     }
 }
 
-fn is_root() -> bool {
+pub fn is_root() -> bool {
     // SAFETY: Only reads a number.
     unsafe { libc::geteuid() == 0 }
 }
@@ -83,12 +116,33 @@ pub fn run(
     if ahead::is_switching() {
         return Err(ahead::another_switch().into());
     }
-    let program = helper();
+    let (program, asks_here) = (helper(), ASKS_HERE.load(Ordering::Relaxed));
+    let through = |wrapper: &str| {
+        let mut command = Command::new(wrapper);
+        if asks_here {
+            // SAFETY: See `to_front`. The program has a group of its own by then.
+            unsafe {
+                command.pre_exec(|| {
+                    to_front(libc::getpid());
+                    Ok(())
+                });
+            }
+        }
+        command
+    };
     let mut command = if is_root() {
         Command::new(&program)
     } else if Path::new(PKEXEC).exists() {
-        let mut command = Command::new(PKEXEC);
+        let mut command = through(PKEXEC);
+        if !asks_here {
+            // Nobody would see the question in a terminal, and the program would wait for ever.
+            command.arg("--disable-internal-agent");
+        }
         command.arg(&program);
+        command
+    } else if asks_here && Path::new(SUDO).exists() {
+        let mut command = through(SUDO);
+        command.arg("--").arg(&program);
         command
     } else {
         return Err(Problem::new(

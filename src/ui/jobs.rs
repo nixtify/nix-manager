@@ -17,7 +17,6 @@ use super::{
     App, look,
     messages::Notice,
     page::{Page, What},
-    words,
 };
 use crate::{
     engine::{
@@ -30,8 +29,10 @@ use crate::{
         past::Past,
         prepare,
         recorder::{Ending, Recorder, Ticket},
+        turn::Turn,
     },
-    util::{Cancel, Cancelled},
+    util::Cancel,
+    view::jobs,
 };
 
 type Steps = [(&'static str, &'static str)];
@@ -57,6 +58,7 @@ pub struct Job {
     pub end: RefCell<Option<String>>,
     pub task: Task,
     recorder: Recorder,
+    _turn: Turn,
     /// The page to go back to.
     from: Page,
     /// Keeps the program alive without a window.
@@ -114,6 +116,9 @@ impl App {
         if self.is_working() {
             return;
         }
+        let Some(turn) = Turn::take() else {
+            return self.tell("Nix Manager is at work in a terminal. Wait until it is done there", true);
+        };
         self.stop_looking_ahead();
         let (cancel, live) = (Cancel::default(), Live::new(steps));
         self.hush_all();
@@ -133,6 +138,7 @@ impl App {
             end: RefCell::default(),
             task: subject.task,
             recorder,
+            _turn: turn,
             from,
             hold: self.gtk.hold(),
         }));
@@ -172,42 +178,16 @@ impl App {
 
     fn ending(&self, result: Result<Notice>) -> Ending {
         let job = self.job.borrow();
-        let changed = job.as_ref().map_or(Changed::Unknown, |job| job.recorder.changed());
-        let failed = |end: End, problem: Problem| Ending {
-            end,
-            text: problem.title.clone(),
-            is_bad: true,
-            problem: Some(problem),
-            changed,
-            is_seen: false,
-        };
-        match result {
-            Ok(notice) => Ending {
-                end: End::Worked,
-                text: notice.text,
-                is_bad: notice.bad,
-                problem: None,
-                changed,
-                is_seen: self.has_window() && !self.quitting.get(),
-            },
-            Err(error) if !error.is::<Cancelled>() => failed(End::Failed, Problem::of(&error)),
-            // Nobody asked for that.
-            Err(_) if self.is_shut_down.get() => failed(End::CutOff, history::interruption(changed)),
-            Err(_) => Ending {
-                end: End::Stopped,
-                text: match job.as_ref().map(|job| job.live.lock().received) {
-                    // Cleaning up goes on piece by piece.
-                    Some(freed) if changed == Changed::Store && freed > 0 => {
-                        format!("Stopped. {} are free already", words::size(freed))
-                    }
-                    _ => format!("Stopped. {}", changed.sentence().trim_end_matches('.')),
-                },
-                is_bad: changed == Changed::Unknown,
-                problem: None,
-                changed,
-                is_seen: true,
-            },
-        }
+        let of_job = |job: &Job| (job.live.clone(), job.recorder.changed());
+        let (live, changed) = job.as_ref().map_or_else(|| (Live::default(), Changed::Unknown), of_job);
+        let is_shut_down = self.is_shut_down.get();
+        let result = result.map(|notice| (notice.text, notice.bad));
+        let ending = jobs::ending(result, &live, changed, |changed| {
+            is_shut_down.then(|| history::interruption(changed))
+        });
+        let is_seen =
+            ending.is_seen && (ending.end != End::Worked || self.has_window() && !self.quitting.get());
+        Ending { is_seen, ..ending }
     }
 
     /// Shows for a moment that everything is done, if somebody is looking.

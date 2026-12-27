@@ -16,7 +16,6 @@ mod places;
 mod rows;
 mod selected;
 mod start;
-mod subject;
 mod top;
 
 use std::{
@@ -39,21 +38,24 @@ use super::{
     words,
 };
 use crate::engine::{
+    draft::Wish,
     listfile::plain_name,
-    lists::{Form, Home, State},
+    lists::{Home, State},
     pictures,
 };
-use crate::view::programs::{Filter, Key};
+use crate::view::{
+    programs::{Filter, Key},
+    subject::{self, Next, Standing, Subject},
+};
 use acts::Acts;
 use album::Album;
-use facts::{Asking, Facts};
+use facts::{Asking, Facts, Question};
 use file::File;
 use known::Knowledge;
 use listing::Listing;
 use places::Places;
 use selected::Selected;
 use start::Start;
-use subject::{Standing, Subject};
 use top::Top;
 
 /// The programs, and the one that is chosen.
@@ -73,10 +75,7 @@ pub struct Choice {
     /// How to get lists, in place of the chosen program.
     shows_start: bool,
     /// Where the next program goes.
-    category: Option<String>,
-    list: Option<String>,
-    /// How the program with this name would be written down.
-    form: Option<(String, Form)>,
+    next: Next,
     /// Which screenshot of the chosen program. It goes on after the last one.
     picture: isize,
     /// What is open in the details, by its name. It stays so for the next program.
@@ -243,7 +242,7 @@ impl Programs {
             let data = self.app.data.borrow();
             (data.home.clone(), data.is_loaded)
         };
-        let subject = choice.chosen.as_ref().map(|key| Subject::new(&self.app, key, &self.known));
+        let subject = choice.chosen.as_ref().map(|key| subject(&self.app, key, &self.known));
         let has_lists = home.lists().is_some();
         // Without a list, how to get one is what matters until somebody looks at a program.
         let shows_start = is_loaded && !has_lists && (choice.shows_start || subject.is_none());
@@ -266,7 +265,8 @@ impl Programs {
         self.hint.show("Choose a program to see more about it", |place, text| {
             place.append(&label(text, &["dim"]));
         });
-        let facts = self.asking.about(subject.as_ref().map(|subject| subject.question.clone()));
+        let channel = self.app.channel();
+        let facts = self.asking.about(subject.as_ref().map(|subject| Question::about(subject, &channel)));
         match subject {
             Some(subject) => self.show_subject(&subject, &facts, shows_file, is_new),
             None => self.side.set_title("Details"),
@@ -289,6 +289,24 @@ impl Programs {
         };
         self.side.set_title(&list);
         self.file.show(&list, choices.draft.now().changes(lists), &subject.name, is_new);
+    }
+}
+
+/// Everything that is known about a program at once.
+fn subject(app: &App, key: &Key, known: &Knowledge) -> Subject {
+    let (data, choices, slow) = (app.data.borrow(), app.choices.borrow(), app.slow.borrow());
+    let has_index = known.now().index.is_some();
+    let installed = slow.installed.as_deref();
+    let from = subject::Known { data: &data, wanted: choices.draft.now(), installed, has_index };
+    let subject = Subject::new(&from, key, |name| known.about(name));
+    let look = subject.found.as_ref().and_then(|found| known.now().look(found).cloned());
+    Subject { look, ..subject }
+}
+
+impl App {
+    /// Remembers how a program has to stand in a list until it is built. Without a line, it goes.
+    fn wish(self: &Rc<Self>, name: &str, wish: Wish) {
+        self.want(|wanted| wanted.wish(name, wish));
     }
 }
 

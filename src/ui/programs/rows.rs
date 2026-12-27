@@ -135,16 +135,10 @@ impl Line {
         set_class(&self.name, "gone", item.sign == Sign::Leaves);
         set_text(&self.version, &item.version);
         set_text(&self.about, &item.about);
-        let (text, hint) = match &item.sign {
-            Sign::None if item.switch == Switch::Off => ("off".into(), String::new()),
-            Sign::NotBuilt if item.switch == Switch::Off => {
-                ("off".into(), "It is not there after the next rebuild".into())
-            }
-            sign => words(sign),
-        };
-        set_text(&self.sign, &text);
+        let (text, hint) = item.says();
+        set_text(&self.sign, text);
         set_class(&self.sign, "bad", item.sign == Sign::Broken);
-        self.sign.set_tooltip_text((!hint.is_empty()).then_some(&hint));
+        self.sign.set_tooltip_text((!hint.is_empty()).then_some(hint));
 
         let offer = item.offer();
         self.update.set_visible(offer == Some(Offer::Update));
@@ -204,20 +198,4 @@ impl list::Row for Line {
             Row::Program(item) => self.show_program(item),
         }
     }
-}
-
-/// What the row says at its end, and more about that.
-fn words(sign: &Sign) -> (String, String) {
-    let (text, hint) = match sign {
-        // Its button says enough.
-        Sign::None | Sign::News(_) => ("", ""),
-        Sign::NotBuilt => ("not here yet", "It comes with the next system that you build and switch to"),
-        Sign::Leaves => ("goes away", "The next rebuild takes it out of your system"),
-        Sign::Locked => ("locked", "It is installed from one fixed revision, so it never gets an update"),
-        Sign::From(release) => (release.name(), "It comes from another release than the rest of your system"),
-        Sign::Here(place) => (*place, ""),
-        Sign::NotFree => ("not free", "Its licence has to be allowed first"),
-        Sign::Broken => ("broken", "Nix does not build it right now"),
-    };
-    (text.into(), hint.into())
 }

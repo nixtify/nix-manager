@@ -64,6 +64,7 @@ pub mod storage;
 pub mod store;
 pub mod switches;
 pub mod traffic;
+pub mod turn;
 pub mod usage;
 pub mod vitals;
 pub mod weight;
@@ -73,6 +74,8 @@ pub mod weight;
 pub fn pick_up() -> Option<&'static str> {
     static LEFT: OnceLock<Option<String>> = OnceLock::new();
     let left = LEFT.get_or_init(|| {
+        // What somebody else is in the middle of is not left behind.
+        let _turn = turn::Turn::take()?;
         let result = prepare::clean_up();
         history::History::open().settle();
         result.err().map(|error| format!("Files of the configuration could not be put back: {error:#}"))

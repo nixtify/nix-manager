@@ -167,7 +167,7 @@ pub fn room(unpacked: u64) -> Option<Question> {
 }
 
 fn disk_is_full(reason: String) -> Question {
-    let advice = "Free some space on the page Storage, then try again.";
+    let advice = "Delete old generations and clean up, then try again.";
     Question::new(Doubt::Disk, Problem::new("The disk has too little room", advice).because(reason))
 }
 

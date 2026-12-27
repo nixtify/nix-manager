@@ -24,7 +24,7 @@ required-features = ["window"]
 # The same for a terminal, also one without a desktop.
 [[bin]]
 name = "nix-manager-tui"
-path = "src/tui.rs"
+path = "src/tui/main.rs"
 required-features = ["terminal"]
 
 # The only part that runs with administrator rights. It has no interface and knows a handful of words.

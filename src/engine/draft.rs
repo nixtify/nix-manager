@@ -109,6 +109,14 @@ impl Wanted {
         self.switches.len() + self.programs.len()
     }
 
+    /// Remembers how a program has to stand in a list. Without a line, it goes.
+    pub fn wish(&mut self, name: &str, wish: Wish) {
+        // A licence that was agreed to before stays so.
+        let before = self.programs.get(name).and_then(|before| before.allow.clone());
+        let allow = wish.allow.or(before).filter(|_| wish.line.is_some());
+        self.programs.insert(name.into(), Wish { allow, ..wish });
+    }
+
     /// What has to be written into the lists.
     pub fn changes(&self, lists: &Lists) -> Vec<Change> {
         self.programs.iter().flat_map(|(name, wish)| wish.changes(name, lists)).collect()

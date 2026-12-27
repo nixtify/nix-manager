@@ -80,7 +80,7 @@ fn is_own(facts: &Facts, known: &Known) -> bool {
 pub const COMPUTER: &[Rule] = &[
     when(FULL, "The disk is full")
         .because("There is no room left for new files.")
-        .advice("Free some space on the page Storage, then try again.")
+        .advice("Delete old generations and clean up, then try again.")
         .after_change()
         .shows_match(),
     when(&["out of memory", "Cannot allocate memory", "std::bad_alloc"], "The memory is full")
@@ -126,7 +126,7 @@ pub const COMPUTER: &[Rule] = &[
 pub const BUILDS: &[Rule] = &[
     when(FULL, "The disk is full")
         .because("There was no room left while {package} was built.")
-        .advice("Free some space on the page Storage, then try again.")
+        .advice("Delete old generations and clean up, then try again.")
         .after_change(),
     when(
         &[
@@ -766,7 +766,7 @@ pub const SWITCH: &[Rule] = &[
     .after_change(),
     when(FULL, "The disk is full")
         .because("There was no room left while the system was being changed.")
-        .advice("Free some space on the page Storage, then try again.")
+        .advice("Delete old generations and clean up, then try again.")
         .after_change(),
     when(&["Failed to install bootloader"], "The boot menu could not be written")
         .because("So your computer still starts the system that it started before.")

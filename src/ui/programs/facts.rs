@@ -19,10 +19,13 @@ use crate::{
     engine::{
         details::Details,
         explain::Problem,
-        store::{self, Reason},
+        generations,
+        index::Found,
+        store::{self, Reason, split_name},
         weight::Weight,
     },
     util::Cancel,
+    view::subject::{Standing, Subject},
 };
 
 /// Somebody who goes through the list with the keyboard is not asked about.
@@ -80,6 +83,27 @@ pub struct Question {
     /// Nothing for something that is not in the index.
     pub package: Option<Package>,
     pub here: Option<Here>,
+}
+
+impl Question {
+    pub fn about(subject: &Subject, channel: &str) -> Self {
+        let entry = subject.found.as_ref().map(Found::entry);
+        let package = entry.as_ref().map(|entry| Package {
+            channel: channel.into(),
+            attribute: entry.attribute.into(),
+            is_free: entry.is_free,
+        });
+        let here = match (&subject.standing, entry) {
+            (Standing::Mine { entry, .. }, _) => {
+                entry.paths.first().map(|path| Here { root: path.clone(), name: split_name(path).0.into() })
+            }
+            (_, Some(entry)) if subject.version.is_some() => {
+                Some(Here { root: generations::RUNNING.into(), name: entry.name.into() })
+            }
+            _ => None,
+        };
+        Self { package, here }
+    }
 }
 
 /// A package of the index.

@@ -56,7 +56,7 @@ again: AfterChange
 == build-disk-full
 title: The disk is full
 reason: There was no room left while firefox-unwrapped 151.0 was built.
-advice: Free some space on the page Storage, then try again.
+advice: Delete old generations and clean up, then try again.
 again: AfterChange
 | linking
 | sh: write error: No space left on device
@@ -824,7 +824,7 @@ again: Helps
 == more-disk-full
 title: The disk is full
 reason: There is no room left for new files.
-advice: Free some space on the page Storage, then try again.
+advice: Delete old generations and clean up, then try again.
 again: AfterChange
 | writing to file '/nix/store/2a9ndycl5khjjxsbb9dyflq4q9382rsi-mpv-0.42.0/bin/mpv': No space left on device
 @nix {"action":"msg","level":0,"msg":"error: writing to file '/nix/store/2a9ndycl5khjjxsbb9dyflq4q9382rsi-mpv-0.42.0/bin/mpv': No space left on device"}

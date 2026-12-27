@@ -11,9 +11,11 @@ use super::{
     album::Album,
     face::Face,
     facts::Facts,
-    subject::{Standing, Subject},
 };
-use crate::engine::index::Found;
+use crate::{
+    engine::index::Found,
+    view::subject::{Standing, Subject},
+};
 
 /// The side of the icon at 100%.
 const ICON: f32 = 48.0;
