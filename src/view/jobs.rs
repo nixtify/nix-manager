@@ -8,7 +8,9 @@ use super::{data::Data, words};
 use crate::{
     config::{Settings, channel_address},
     engine::{
+        ahead::Question,
         changed::Changed,
+        draft::Wanted,
         explain::{Again, Problem},
         generations,
         history::{End, Subject, Task},
@@ -42,67 +44,100 @@ pub struct Job {
 pub enum Outcome {
     /// A new system waits.
     Prepared(Box<Prepared>),
-    /// Another system is in use, or will be after the next start.
-    Switched { done: Done, now: bool },
+    /// Another system took over, but these services did not start.
+    Switched { takeover: Takeover, failed: Vec<String> },
     /// So much is free again.
     Freed(u64),
     /// There is nothing more to it than this.
     Said(String),
 }
 
+/// How far another system took over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Takeover {
+    Complete,
+    /// It runs, but the kernel or something else that only a restart can replace is still the old one.
+    AlmostComplete,
+    NextStart,
+}
+
+/// Why something cannot begin.
+const NOWHERE: &str = "No configuration was found, so there is nothing to build";
+const GONE: &str = "This system is not there any more. Build it again";
+const NOT_HERE: &str = "This cannot be done again from here";
+
 impl Job {
-    /// Nothing if it does not make sense any more.
-    pub fn of(task: Task, data: &Data, settings: &Settings) -> Option<Self> {
-        match &task {
-            Task::Prepare { .. } => Self::prepare(task, data),
+    /// An error says why it does not make sense any more.
+    pub fn of(task: Task, data: &Data, settings: &Settings) -> Result<Self, &'static str> {
+        Ok(match task.clone() {
+            Task::Prepare { .. } => Self::prepare(task, data).ok_or(NOWHERE)?,
             Task::Activate { system, now } => {
-                let prepared = data.prepared.clone().filter(|prepared| prepared.system == *system);
-                match prepared {
-                    Some(prepared) => Some(Self::activate(prepared, *now)),
-                    // One that did not take over completely is a generation already and does not wait any more.
-                    None => {
-                        let generation = data.generations.iter().find(|one| one.path == *system)?;
-                        Some(Self::go_to(generation.number, *now))
-                    }
+                let prepared = data.prepared.clone().filter(|prepared| prepared.system == system);
+                // One that did not take over completely is a generation already and does not wait any more.
+                let generation = data.generations.iter().find(|one| one.path == system);
+                match (prepared, generation) {
+                    (Some(prepared), _) => Self::activate(prepared, now),
+                    (None, Some(generation)) => Self::go_to(generation.number, now),
+                    (None, None) => return Err(GONE),
                 }
             }
-            Task::GoTo { number, now } => Some(Self::go_to(*number, *now)),
-            Task::Delete { numbers } => Some(Self::delete(numbers.clone())),
+            Task::GoTo { number, now } => Self::go_to(number, now),
+            Task::Delete { numbers } => Self::delete(numbers),
             Task::CleanUp => {
                 let expected = data.usage.free;
-                let work = move |live: &Live, cancel: &Cancel, _: &dyn Fn()| {
+                Self::new("Cleaning up", task, &storage::CLEAN_STEPS, move |live, cancel, _| {
                     storage::collect(expected, live, cancel).map(Outcome::Freed)
-                };
-                Some(Self::new("Cleaning up", task, &storage::CLEAN_STEPS, work))
+                })
             }
-            Task::Pull => Self::pull(data),
+            Task::Optimise => {
+                let title = "Linking files that are the same";
+                Self::new(title, task, &storage::OPTIMISE_STEPS, |live, cancel, _| {
+                    Ok(match storage::optimise(live, cancel)? {
+                        ..1_000_000 => Outcome::Said("Every file is already there only once".into()),
+                        freed => Outcome::Freed(freed),
+                    })
+                })
+            }
+            Task::Pull => Self::pull(data).ok_or(NOWHERE)?,
             Task::AddProgram { attribute, allows_unfree } => {
                 let source = settings.programs.address();
                 let source = source.unwrap_or_else(|| channel_address(&data.channel(None)));
-                let (title, wanted, is_agreed) =
-                    (format!("Installing {attribute}"), attribute.clone(), *allows_unfree);
-                Some(Self::new(title, task, &profiles::STEPS, move |live, cancel, _| {
-                    profiles::add(&source, &wanted, is_agreed, live, cancel)?;
-                    Ok(Outcome::Said(format!("{wanted} is installed")))
-                }))
+                let title = format!("Installing {attribute}");
+                Self::of_programs(title, task, move |live, cancel| {
+                    profiles::add(&source, &attribute, allows_unfree, live, cancel)?;
+                    Ok(format!("{attribute} is installed"))
+                })
             }
             Task::RemoveProgram { name } => {
-                let (title, name) = (format!("Removing {name}"), name.clone());
-                Some(Self::new(title, task, &profiles::STEPS, move |live, cancel, _| {
+                Self::of_programs(format!("Removing {name}"), task, move |live, cancel| {
                     profiles::remove(&name, live, cancel)?;
-                    Ok(Outcome::Said(format!("{name} is gone")))
-                }))
+                    Ok(format!("{name} is gone"))
+                })
             }
             Task::UpdatePrograms { names } => {
                 let title = format!("Updating {}", words::count(names.len(), "program"));
-                let names = names.clone();
-                Some(Self::new(title, task, &profiles::STEPS, move |live, cancel, _| {
+                Self::of_programs(title, task, move |live, cancel| {
                     let updated = profiles::upgrade(&names, live, cancel)?;
-                    Ok(Outcome::Said(profiles::outcome(&names, &updated)))
-                }))
+                    Ok(profiles::outcome(&names, &updated))
+                })
             }
-            _ => None,
-        }
+            Task::RestorePrograms { number } => {
+                Self::of_programs(format!("Going back to version {number}"), task, move |live, cancel| {
+                    profiles::go_back(number, live, cancel)?;
+                    Ok(format!("Your programs are as in version {number} again"))
+                })
+            }
+            Task::SetSplash { name } => {
+                let title = "Changing the boot splash";
+                let work = move |live: &Live, cancel: &Cancel, ready: &dyn Fn()| {
+                    live.step(prepare::PASSWORD, "Waiting for the password");
+                    root::run(&["splash", &name], live, cancel, ready, || Ok(()))?;
+                    Ok(Outcome::Said(format!("The next start shows “{name}”")))
+                };
+                Self::new(title, task, &prepare::SWITCH_STEPS, work).with_password()
+            }
+            Task::Dots(_) | Task::SignIn | Task::Unknown => return Err(NOT_HERE),
+        })
     }
 
     fn new(
@@ -112,6 +147,15 @@ impl Job {
         work: impl FnOnce(&Live, &Cancel, &dyn Fn()) -> Result<Outcome> + Send + 'static,
     ) -> Self {
         Self { subject: Subject::new(title, task), steps, needs_password: false, work: Box::new(work) }
+    }
+
+    /// Something with the programs of one person, and what to say about it.
+    fn of_programs(
+        title: String,
+        task: Task,
+        work: impl FnOnce(&Live, &Cancel) -> Result<String> + Send + 'static,
+    ) -> Self {
+        Self::new(title, task, &profiles::STEPS, |live, cancel, _| work(live, cancel).map(Outcome::Said))
     }
 
     fn with_password(self) -> Self {
@@ -143,7 +187,7 @@ impl Job {
             despite: despite.clone(),
         };
         let job = Self::new(title, task, &prepare::STEPS, move |live, cancel, _| {
-            let ask = |question: &crate::engine::ahead::Question| despite.contains(&question.doubt);
+            let ask = |question: &Question| despite.contains(&question.doubt);
             Ok(Outcome::Prepared(Box::new(prepare::prepare(&order, &ask, live, cancel)?)))
         });
         Some(Self { subject: Subject { sources, ..job.subject }, ..job })
@@ -155,7 +199,7 @@ impl Job {
         let task = Task::Activate { system: prepared.system.clone(), now };
         let sources = prepared.sources();
         let job = Self::new(title, task, &prepare::SWITCH_STEPS, move |live, cancel, ready| {
-            Ok(Outcome::Switched { done: prepared.activate(now, live, cancel, ready)?, now })
+            Ok(Outcome::switched(prepared.activate(now, live, cancel, ready)?, now))
         });
         Self { subject: Subject { sources, ..job.subject }, ..job }.with_password()
     }
@@ -170,9 +214,8 @@ impl Job {
                 ready();
             };
             let action = if now { "switch" } else { "boot" };
-            let done =
-                root::run(&["generation", &number.to_string(), action], live, cancel, ready, || Ok(()))?;
-            Ok(Outcome::Switched { done, now })
+            let words = ["generation", &number.to_string(), action];
+            Ok(Outcome::switched(root::run(&words, live, cancel, ready, || Ok(()))?, now))
         };
         Self::new(title, task, &prepare::SWITCH_STEPS, work).with_password()
     }
@@ -207,11 +250,7 @@ impl Job {
 }
 
 /// The same job for changes that nobody has asked for before.
-pub fn preparing(
-    updates: BTreeMap<String, String>,
-    data: &Data,
-    wanted: &crate::engine::draft::Wanted,
-) -> Task {
+pub fn preparing(updates: BTreeMap<String, String>, data: &Data, wanted: &Wanted) -> Task {
     let programs = data.home.lists().map(|lists| wanted.changes(lists)).unwrap_or_default();
     Task::Prepare { updates, switches: wanted.switches.clone(), programs, despite: Vec::new() }
 }
@@ -258,22 +297,43 @@ impl Way {
     }
 }
 
+impl Takeover {
+    /// `now` is what somebody wanted.
+    fn of(done: &Done, now: bool, needs_restart: bool) -> Self {
+        match () {
+            () if !now || done.needs_restart => Self::NextStart,
+            () if needs_restart => Self::AlmostComplete,
+            () => Self::Complete,
+        }
+    }
+
+    pub fn word(self) -> &'static str {
+        if self == Self::NextStart { "Prepared" } else { "Switched" }
+    }
+}
+
 impl Outcome {
+    fn switched(done: Done, now: bool) -> Self {
+        let needs_restart = generations::needs_restart(generations::RUNNING);
+        Self::Switched { takeover: Takeover::of(&done, now, needs_restart), failed: done.failed }
+    }
+
     /// What to say about it, and whether that is bad.
     pub fn words(&self) -> (String, bool) {
         match self {
             Self::Prepared(prepared) if prepared.is_same => ("Nothing changes".into(), false),
             Self::Prepared(_) => ("The new system is ready".into(), false),
-            Self::Switched { done, .. } if !done.failed.is_empty() => {
-                (format!("Switched, but this did not start: {}", done.failed.join(", ")), true)
+            Self::Switched { failed, .. } if !failed.is_empty() => {
+                (format!("Switched, but this did not start: {}", failed.join(", ")), true)
             }
-            Self::Switched { now: false, .. } => ("Done. The next start brings the new system".into(), false),
-            Self::Switched { done, .. }
-                if done.needs_restart || generations::needs_restart(generations::RUNNING) =>
-            {
-                ("Done. A restart brings the last part".into(), false)
+            Self::Switched { takeover, .. } => {
+                let text = match takeover {
+                    Takeover::Complete => "Your new system is running",
+                    Takeover::AlmostComplete => "Done. A restart brings the last part",
+                    Takeover::NextStart => "Done. The next start brings the new system",
+                };
+                (text.into(), false)
             }
-            Self::Switched { .. } => ("Your new system is running".into(), false),
             Self::Freed(0) => ("There was nothing to clean up".into(), false),
             Self::Freed(bytes) => (format!("Freed {}", words::size(*bytes)), false),
             Self::Said(text) => (text.clone(), false),
@@ -319,5 +379,60 @@ pub fn ending(
                 is_seen: true,
             },
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::{ahead::Doubt, generations::Generation};
+
+    #[test]
+    fn a_switch_can_end_in_three_ways() {
+        let takeover = |starts_later: bool, now: bool, needs_restart: bool| {
+            let done = Done { needs_restart: starts_later, failed: Vec::new() };
+            Takeover::of(&done, now, needs_restart)
+        };
+        assert_eq!(takeover(false, true, false), Takeover::Complete);
+        assert_eq!(takeover(false, true, true), Takeover::AlmostComplete);
+        assert_eq!(takeover(true, true, true), Takeover::NextStart);
+        assert_eq!(takeover(false, false, true), Takeover::NextStart);
+    }
+
+    #[test]
+    fn a_system_that_is_a_generation_already() {
+        let generation = Generation { number: 7, path: "/nix/store/new".into(), ..Generation::default() };
+        let mut waiting = Prepared::default();
+        waiting.system = "/nix/store/next".into();
+        let data = Data { generations: vec![generation], prepared: Some(waiting), ..Data::default() };
+        let task = |system: &str| {
+            let task = Task::Activate { system: system.into(), now: true };
+            Job::of(task, &data, &Settings::default()).map(|job| job.subject.task)
+        };
+        assert_eq!(task("/nix/store/new"), Ok(Task::GoTo { number: 7, now: true }));
+        assert!(matches!(task("/nix/store/next"), Ok(Task::Activate { .. })));
+        assert_eq!(task("/nix/store/old"), Err(GONE));
+    }
+
+    #[test]
+    fn what_helps_comes_first() {
+        let update = |names: &[&str], despite: &[Doubt]| Task::Prepare {
+            updates: names.iter().map(|name| (name.to_string(), "new".into())).collect(),
+            switches: Default::default(),
+            programs: Vec::new(),
+            despite: despite.to_vec(),
+        };
+        let task = update(&["home", "nixpkgs"], &[]);
+        let problem = |again| Problem {
+            source: Some("home".into()),
+            again,
+            ..Problem::new("It does not work", "Wait")
+        };
+        let (again, others) = (Way::Again(task.clone()), Way::Others(update(&["nixpkgs"], &[])));
+        assert_eq!(ways(&task, &problem(Again::AfterChange), None), [others.clone(), again.clone()]);
+        assert_eq!(ways(&task, &problem(Again::Helps), None), [again.clone(), others.clone()]);
+        let anyway = Way::Anyway(update(&["home", "nixpkgs"], &[Doubt::Disk]));
+        assert_eq!(ways(&task, &problem(Again::Despite(Doubt::Disk)), None), [again, anyway, others]);
+        assert_eq!(ways(&Task::Unknown, &problem(Again::Helps), None), []);
     }
 }

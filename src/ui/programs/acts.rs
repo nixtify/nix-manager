@@ -20,7 +20,7 @@ use super::{
     places::Places,
 };
 use crate::{
-    engine::{draft::Wish, index::Found, listfile::plain_name},
+    engine::{draft::Wish, history::Task, index::Found, listfile::plain_name},
     view::{
         programs::Key,
         subject::{Act, Standing, Subject},
@@ -177,7 +177,7 @@ impl Acts {
                 }
             }
             (Act::Remove, _) => app.wish(&subject.name, Wish { line: None, allow: None }),
-            (Act::Update, _) => app.update_programs(vec![subject.name.clone()]),
+            (Act::Update, _) => app.order(Task::UpdatePrograms { names: vec![subject.name.clone()] }),
             (Act::Install | Act::Alone, _) => {
                 let Some(entry) = entry else { return };
                 self.install(entry.attribute, entry.is_free);
@@ -186,7 +186,9 @@ impl Acts {
                 let (removing, name) = (Rc::clone(app), subject.name.clone());
                 let title = format!("Remove {name}?");
                 let text = "It goes at once. Its settings and your files stay.";
-                sheets::confirm(app, &title, text, "Remove", move || removing.remove_program(&name));
+                sheets::confirm(app, &title, text, "Remove", move || {
+                    removing.order(Task::RemoveProgram { name: name.clone() })
+                });
             }
             (Act::SetUp, _) => {
                 app.choices.borrow_mut().programs.shows_start = true;
@@ -202,12 +204,14 @@ impl Acts {
 
     fn install(&self, attribute: &str, is_free: bool) {
         if is_free {
-            self.app.add_program(attribute, false);
+            self.app.order(Task::AddProgram { attribute: attribute.into(), allows_unfree: false });
             return;
         }
         let (adding, name) = (Rc::clone(&self.app), attribute.to_string());
         let text = "It is not free software. Nix only installs it if you agree to that.";
         let title = format!("Install {name}?");
-        sheets::ask(&self.app, &title, text, "Install", move || adding.add_program(&name, true));
+        sheets::ask(&self.app, &title, text, "Install", move || {
+            adding.order(Task::AddProgram { attribute: name.clone(), allows_unfree: true })
+        });
     }
 }

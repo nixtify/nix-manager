@@ -26,6 +26,7 @@ use crate::{
     engine::{
         check::now,
         explain::Problem,
+        history::Task,
         links::{self, Link},
         storage::Disk,
         usage::{Part, SMALL, Usage},
@@ -93,7 +94,7 @@ impl Living for Storage {
         let (data, choices) = (app.data.borrow(), app.choices.borrow());
         let (free, is_known) = (data.usage.free, data.usage.total > 0);
         let cleaning = Rc::clone(app);
-        let clean = Action::new("sparkles", "Clean up", move || cleaning.clean_up())
+        let clean = Action::new("sparkles", "Clean up", move || cleaning.order(Task::CleanUp))
             .hint("Deletes everything that nothing needs, and nothing else")
             .ready(!app.is_working() && (free >= SMALL || !is_known));
         let can_go = format!("{} can go", words::size(free));

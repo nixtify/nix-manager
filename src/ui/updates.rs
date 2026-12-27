@@ -19,7 +19,7 @@ use super::{
     widgets::{button, column, empty},
     words,
 };
-use crate::engine::{nixlog::duration, preview::Preview, switches::Values};
+use crate::engine::{nixlog::duration, preview::Preview};
 use cost::Cost;
 pub use packages::Choice;
 use packages::Packages;
@@ -122,7 +122,7 @@ impl Living for Updates {
                 count if count == news.len() => ("Update all".into(), "Update all"),
                 count => (format!("Update {}", words::count(count, "source")), "Update"),
             };
-            let run = move || working.prepare(working.chosen_updates(), Values::new(), Vec::new());
+            let run = move || working.update(working.chosen_updates());
             Action::new("download", text, run).short(short)
         };
         let build = build.hint("Your system stays as it is until you switch").ready(!app.is_working());

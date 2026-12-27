@@ -28,9 +28,9 @@ use crate::engine::{
     check::{self, State},
     commits,
     explain::Problem,
+    history::Task,
     lock::Input,
     pull::{Commit, Remote},
-    switches::Values,
 };
 
 /// How many commits of a source are shown.
@@ -506,7 +506,7 @@ fn details(app: &Rc<App>, place: &gtk::Box, shown: &Details) {
     if let State::New(newest) = state {
         let (updating, only) = (Rc::clone(app), BTreeMap::from([(input.name.clone(), newest.clone())]));
         let update = button("download", "Update only this", &["small"], move || {
-            updating.prepare(only.clone(), Values::new(), Vec::new());
+            updating.update(only.clone());
         });
         update.set_sensitive(!is_working);
         actions.append(&update);
@@ -606,7 +606,7 @@ fn own_commits(app: &Rc<App>, place: &gtk::Box, remote: &Remote, is_working: boo
     };
     let head = row("branch", &count, &detail);
     let getting = Rc::clone(app);
-    let get = button("download", "Get them", &["small"], move || getting.pull());
+    let get = button("download", "Get them", &["small"], move || getting.order(Task::Pull));
     get.set_valign(Align::Center);
     get.set_sensitive(!remote.is_split() && !is_working);
     head.append(&get);
@@ -624,7 +624,9 @@ fn programs(app: &Rc<App>, place: &gtk::Box, names: &[String], is_working: bool)
     let text = names.iter().take(6).cloned().collect::<Vec<_>>().join(", ");
     let row = row("box", &format!("{} can be updated", words::count(names.len(), "program")), &text);
     let (updating, names) = (Rc::clone(app), names.to_vec());
-    let update = button("download", "Update", &["small"], move || updating.update_programs(names.clone()));
+    let update = button("download", "Update", &["small"], move || {
+        updating.order(Task::UpdatePrograms { names: names.clone() })
+    });
     update.set_valign(Align::Center);
     update.set_sensitive(!is_working);
     row.append(&update);

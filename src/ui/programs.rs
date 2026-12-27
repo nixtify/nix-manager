@@ -39,6 +39,7 @@ use super::{
 };
 use crate::engine::{
     draft::Wish,
+    history::Task,
     listfile::plain_name,
     lists::{Home, State},
     pictures,
@@ -367,8 +368,9 @@ impl Living for Programs {
         if !names.is_empty() {
             let (title, detail) = (words::count(names.len(), "update"), names.join(", "));
             let updating = Rc::clone(app);
-            let update =
-                Action::new("download", "Update all", move || updating.update_programs(names.clone()));
+            let update = Action::new("download", "Update all", move || {
+                updating.order(Task::UpdatePrograms { names: names.clone() })
+            });
             return Bar::new(title, detail).action(update.best().ready(!app.is_working()));
         }
         let (title, detail) = if let Home::Lists(lists) = &data.home {
@@ -390,7 +392,7 @@ impl Living for Programs {
             let (app, before) = (Rc::clone(&going), last.before);
             let text = format!("{what}. Your own programs are then as they were before that.");
             sheets::ask(&going, "Take the last change back?", &text, "Undo", move || {
-                app.restore_programs(before);
+                app.order(Task::RestorePrograms { number: before });
             });
         });
         let undo = undo.quiet().hint("Takes the last change of your own programs back");

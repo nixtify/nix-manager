@@ -19,11 +19,11 @@ use super::{
     stage::Stage,
 };
 use crate::engine::{
+    history::Task,
     nixlog::figure,
     prepare::Prepared,
     store,
     store::{Changes, Kind},
-    switches::Values,
 };
 
 /// Writes below the steps what comes with the new system.
@@ -109,7 +109,7 @@ pub fn answers(app: &Rc<App>, prepared: &Prepared, is_current: bool) -> Bar {
     if !is_current {
         // The new one takes over everything that this one has changed.
         let building = Rc::clone(app);
-        let build = move || building.prepare(BTreeMap::new(), Values::new(), Vec::new());
+        let build = move || building.update(BTreeMap::new());
         return bar.action(Action::new("refresh", "Build again", build).best());
     }
     if prepared.is_same {
@@ -118,8 +118,8 @@ pub fn answers(app: &Rc<App>, prepared: &Prepared, is_current: bool) -> Bar {
         return bar.action(Action::new("check", text, move || keeping.keep()).best());
     }
     let switch = |now: bool| {
-        let (switching, wanted) = (Rc::clone(app), prepared.clone());
-        let run = move || switching.activate(wanted.clone(), now);
+        let (switching, system) = (Rc::clone(app), prepared.system.clone());
+        let run = move || switching.order(Task::Activate { system: system.clone(), now });
         if now {
             Action::new("play", "Switch now", run)
         } else {

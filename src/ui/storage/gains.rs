@@ -21,6 +21,7 @@ use super::{
 };
 use crate::engine::{
     generations::Generation,
+    history::Task,
     links::Link,
     store::split_name,
     usage::{Holder, SMALL, Usage},
@@ -150,7 +151,7 @@ impl Gain {
                 app.changed_on(&[Page::Generations], What::CHOICE);
                 app.go(Page::Generations);
             }
-            Way::Twice => app.optimise(),
+            Way::Twice => app.order(Task::Optimise),
             Way::Running(_) => {}
         }
     }

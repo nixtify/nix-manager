@@ -452,13 +452,19 @@ fn ways(app: &App) -> Vec<Way> {
     }
 }
 
+/// Next to its key, the text of a button begins with a small letter like all others.
+fn small(text: &str) -> String {
+    let mut letters = text.chars();
+    letters.next().into_iter().flat_map(char::to_lowercase).chain(letters).collect()
+}
+
 pub fn hints(app: &App) -> Vec<(&'static str, String)> {
     let hints: &[(&'static str, &str)] = match &app.data.prepared {
         _ if app.job.is_running() && app.job.is_critical() => &[],
         _ if app.job.is_running() => &[("s", "stop")],
         _ if app.job.ended.is_some() => {
             let ways = ways(app);
-            let hints = ["Enter", "2", "3", "4"].into_iter().zip(ways.iter().map(Way::text));
+            let hints = ["Enter", "2", "3", "4"].into_iter().zip(ways.iter().map(|way| small(&way.text())));
             return hints.chain([("Esc", "close".into())]).collect();
         }
         None => &[],

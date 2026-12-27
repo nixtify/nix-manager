@@ -332,13 +332,9 @@ impl App {
         if self.job.is_running() {
             return self.tell("One thing at a time. Wait until this is done", true);
         }
-        let Some(job) = Job::of(task, &self.data, &self.settings) else {
-            let text = if self.data.place.is_none() {
-                "No configuration was found, so there is nothing to build"
-            } else {
-                "That is not possible any more"
-            };
-            return self.tell(text, true);
+        let job = match Job::of(task, &self.data, &self.settings) {
+            Ok(job) => job,
+            Err(why) => return self.tell(why, true),
         };
         if job.needs_password && !root::is_root() {
             self.asks = Some(job);

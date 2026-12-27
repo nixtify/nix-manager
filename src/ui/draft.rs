@@ -14,7 +14,7 @@ use super::{
 };
 use crate::{
     engine::{draft::Wanted, explain::Problem, lists::Lists, prepare},
-    view::system::says,
+    view::{jobs, system::says},
 };
 
 impl App {
@@ -94,13 +94,9 @@ impl App {
 
     /// Builds what the configuration says, together with everything that is chosen here.
     pub(super) fn build_again(self: &Rc<Self>) {
-        let (switches, programs) = {
-            let (data, choices) = (self.data.borrow(), self.choices.borrow());
-            let wanted = choices.draft.now();
-            let programs = data.home.lists().map(|lists| wanted.changes(lists)).unwrap_or_default();
-            (wanted.switches.clone(), programs)
-        };
-        self.prepare(BTreeMap::new(), switches, programs);
+        let updates = BTreeMap::new();
+        let task = jobs::preparing(updates, &self.data.borrow(), self.choices.borrow().draft.now());
+        self.order(task);
     }
 
     /// What the bar says on this page as long as something is not built, or built and not in use.

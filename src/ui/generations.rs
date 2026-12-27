@@ -25,7 +25,10 @@ use super::{
     widgets::{column, empty, icon_button, label, leave, line, set_class, set_text, waiting},
     words,
 };
-use crate::engine::generations::{Generation, older_than};
+use crate::engine::{
+    generations::{Generation, older_than},
+    history::Task,
+};
 pub use compare::{Difference, compare};
 use facts::{Form, Known};
 use moment::Moment;
@@ -146,7 +149,7 @@ impl Generations {
                 let text =
                     "Your files stay as they are. The next build starts from your configuration again.";
                 let action = if now { "Switch" } else { "Use after restart" };
-                sheets::ask(&asking, &title, text, action, move || going.go_to(number, now));
+                sheets::ask(&asking, &title, text, action, move || going.order(Task::GoTo { number, now }));
             });
             action.ready(!self.app.is_working())
         };
@@ -195,7 +198,9 @@ impl Generations {
             let (deleting, numbers) = (Rc::clone(&asking), numbers.clone());
             let title = format!("Remove {}?", words::count(count, "generation"));
             let text = "There is no way back to what is removed. The running system and the next start stay.";
-            sheets::confirm(&asking, &title, text, "Remove", move || deleting.delete(numbers.clone()));
+            sheets::confirm(&asking, &title, text, "Remove", move || {
+                deleting.order(Task::Delete { numbers: numbers.clone() })
+            });
         })
         .short("Remove")
         .ready(count > 0 && !app.is_working());

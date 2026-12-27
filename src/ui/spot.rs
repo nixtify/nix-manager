@@ -99,7 +99,7 @@ impl News {
             return Self { kind: "failed", symbol: "alert", word: Name::of(&finished.task).failed };
         }
         if let Some(landing) = &*app.landing.borrow() {
-            return done(landing.ending.word());
+            return done(landing.takeover.word());
         }
         if let Some(prepared) = &app.data.borrow().prepared {
             return done(if prepared.is_same { "Nothing changes" } else { "Ready to switch" });

@@ -95,7 +95,7 @@ fn action(app: &Rc<App>, way: Way) -> Action {
     };
     let action = Action::new(symbol, text, move || match way.clone() {
         Way::Around(detour) => app.go_around(detour),
-        Way::Others(task) | Way::Anyway(task) | Way::Again(task) => app.again(task),
+        Way::Others(task) | Way::Anyway(task) | Way::Again(task) => app.order(task),
     });
     let action = action.ready(is_ready);
     match hints {

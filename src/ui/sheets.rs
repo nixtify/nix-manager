@@ -8,7 +8,7 @@ use super::{
     App,
     widgets::{background, clear, column, line, paragraph, px, text_button, waiting},
 };
-use crate::engine::splash;
+use crate::engine::{history::Task, splash};
 
 struct Sheet {
     layer: gtk::Overlay,
@@ -155,7 +155,7 @@ pub fn splash(app: &Rc<App>, theme: &str) {
     let (setting, name) = (Rc::clone(app), theme.to_string());
     let using = text_button("Use from the next start", &["primary"], move || {
         setting.close_sheet();
-        setting.set_splash(&name);
+        setting.order(Task::SetSplash { name: name.clone() });
     });
     using.set_sensitive(!app.is_working());
     row.append(&using);
