@@ -118,10 +118,9 @@ pub fn write_atomic(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
 }
 
 /// A folder for one test, which is gone after it.
-#[cfg(test)]
+#[doc(hidden)]
 pub struct Scratch(pub std::path::PathBuf);
 
-#[cfg(test)]
 impl Scratch {
     pub fn new(name: &str) -> Self {
         let folder = std::env::temp_dir().join(format!("nix-manager-{name}-{}", std::process::id()));
@@ -130,7 +129,6 @@ impl Scratch {
     }
 }
 
-#[cfg(test)]
 impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);

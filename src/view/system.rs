@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use super::super::words;
+use super::words;
 use crate::engine::switches::{COMPOSITORS, Catalog, Effect, KERNEL, SESSION, SHELL, SPLASH, Value, Values};
 
 /// How something is chosen.

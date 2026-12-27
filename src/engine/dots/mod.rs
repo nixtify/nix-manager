@@ -34,15 +34,13 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 pub use caution::Caution;
-pub use changes::{Change, Kind};
+pub use changes::{Change, Kind, Source};
 pub use files::{File, Files};
-pub use folders::{Folder, Standing};
+pub use folders::{Folder, Size, Standing};
 pub use git::{Entry, Repo};
 pub use lines::{Piece, Side};
 pub use sync::{Direction, Exchange, Traffic, Winner, others};
 pub use trouble::explain;
-#[cfg(test)]
-pub use {changes::Source, folders::Size};
 
 use super::{explain::Problem, live::Live, place, run};
 use crate::{paths, util::Cancel};

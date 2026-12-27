@@ -13,8 +13,8 @@ use super::{
     },
     album::Album,
     face::Face,
-    item::{Item, Key, Offer, Row, Sign, Switch},
 };
+use crate::view::programs::{Item, Key, Offer, Row, Sign, Switch};
 
 /// Everything has room for these widths. What is longer loses its end.
 const ICON: f32 = 18.0;

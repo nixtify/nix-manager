@@ -18,9 +18,11 @@ use super::{
         },
     },
     choose, chosen,
-    facts::{Group, Item, Kind, Known, turned},
 };
-use crate::engine::switches::Value;
+use crate::{
+    engine::switches::Value,
+    view::system::{Group, Item, Kind, Known, turned},
+};
 
 /// How long the parts of a feature take to come, in milliseconds.
 const OPENING: u32 = 160;

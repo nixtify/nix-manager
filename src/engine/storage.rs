@@ -60,8 +60,8 @@ pub fn collect(expected: u64, live: &Live, cancel: &Cancel) -> Result<u64> {
     // The disk itself only notices much later that something is gone.
     let store = Graph::everything().ok();
     if let Some(store) = &store {
-        live.result(format!("{} parts in the store", nixlog::figure(store.len())));
-        live.line("In the store", format!("{} parts", nixlog::figure(store.len())));
+        live.result(format!("{} parts in the store", nixlog::figure(store.count())));
+        live.line("In the store", format!("{} parts", nixlog::figure(store.count())));
     }
     let mut gone = 0;
     let mut command = run::nix(&["store", "gc", "--log-format", "internal-json"]);

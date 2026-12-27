@@ -1,7 +1,6 @@
 //! The switches of the configuration: the desktop, how the computer starts, and what else is in the system. Nothing is
 //! written before a build, and that takes what is chosen on the page Programs as well.
 
-mod facts;
 mod rows;
 
 use std::rc::Rc;
@@ -22,8 +21,8 @@ use crate::engine::{
     splash,
     switches::{self, Value, Values},
 };
-use facts::Known;
-pub use facts::{needs, says, sentences, title};
+use crate::view::system::Known;
+pub use crate::view::system::{needs, says, sentences, title};
 use rows::Rows;
 
 /// The desktop and the start on the left, everything else beside them. M is there if there is nothing to choose.

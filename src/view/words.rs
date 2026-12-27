@@ -2,8 +2,6 @@
 
 use std::time::Duration;
 
-use gtk::glib;
-
 use crate::engine::{check::now, nixlog::duration};
 
 /// So many letters and digits in a row are a revision. A date or a number of a build is shorter.
@@ -12,8 +10,23 @@ const REVISION: usize = 20;
 const MEBIBYTE: u64 = 1 << 20;
 const GIBIBYTE: u64 = 1 << 30;
 
+const MONTHS: [&str; 12] =
+    ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/// "3.3 GB", "410.0 MB". Disks and downloads are measured in powers of ten.
 pub fn size(bytes: u64) -> String {
-    glib::format_size(bytes).replace('\u{a0}', " ")
+    const UNITS: [(u64, &str); 5] = [
+        (1_000_000_000_000_000, "PB"),
+        (1_000_000_000_000, "TB"),
+        (1_000_000_000, "GB"),
+        (1_000_000, "MB"),
+        (1_000, "kB"),
+    ];
+    match UNITS.iter().find(|(unit, _)| bytes >= *unit) {
+        Some((unit, name)) => format!("{:.1} {name}", bytes as f64 / *unit as f64),
+        None if bytes == 1 => "1 byte".into(),
+        None => format!("{bytes} bytes"),
+    }
 }
 
 /// "3.3 GiB", "410 MiB". Memory is sold in powers of two: with the other units, 32 GB would read as 34.4 GB.
@@ -166,30 +179,53 @@ pub fn age(time: i64) -> String {
     }
 }
 
+/// The parts of a time, where this computer is.
+fn local(time: i64) -> Option<libc::tm> {
+    // SAFETY: Both are only used during the call, and all zeros are a valid `tm`.
+    unsafe {
+        let mut parts: libc::tm = std::mem::zeroed();
+        (!libc::localtime_r(&time, &mut parts).is_null()).then_some(parts)
+    }
+}
+
+/// "16 Dec"
+fn day(parts: &libc::tm) -> String {
+    let month = usize::try_from(parts.tm_mon).ok().and_then(|month| MONTHS.get(month));
+    format!("{} {}", parts.tm_mday, month.unwrap_or(&""))
+}
+
+/// "14:05"
+fn clock(parts: &libc::tm) -> String {
+    format!("{:02}:{:02}", parts.tm_hour, parts.tm_min)
+}
+
 /// "16 Dec 2026, 14:05"
 pub fn date(time: i64) -> String {
-    let format = |time: glib::DateTime| time.format("%-d %b %Y, %H:%M");
-    glib::DateTime::from_unix_local(time).and_then(format).map(|text| text.to_string()).unwrap_or_default()
+    let words = |parts| format!("{} {}, {}", day(&parts), parts.tm_year + 1900, clock(&parts));
+    local(time).map(words).unwrap_or_default()
 }
 
 /// "Today, 14:05", for something that happened a short while ago.
 pub fn moment(time: i64) -> String {
-    let (Ok(then), Ok(today)) = (glib::DateTime::from_unix_local(time), glib::DateTime::now_local()) else {
-        return String::new();
+    let Some(then) = local(time) else { return String::new() };
+    let is_on = |day: Option<libc::tm>| {
+        day.is_some_and(|day| (day.tm_year, day.tm_yday) == (then.tm_year, then.tm_yday))
     };
-    let is_on = |day: Option<glib::DateTime>| day.is_some_and(|day| day.ymd() == then.ymd());
+    let today = local(now());
+    // Noon is always a day apart, also when the clocks change.
+    let yesterday = today.and_then(|today| local(now() - 86_400 + i64::from(12 - today.tm_hour) * 3600));
     let day = match () {
-        () if is_on(Some(today.clone())) => "Today",
-        () if is_on(today.add_days(-1).ok()) => "Yesterday",
-        () => "%-d %b",
+        () if is_on(today) => "Today".into(),
+        () if is_on(yesterday) => "Yesterday".into(),
+        () => day(&then),
     };
-    then.format(&format!("{day}, %H:%M")).map(|text| text.to_string()).unwrap_or_default()
+    format!("{day}, {}", clock(&then))
 }
 
 /// "16 Dec, 14:05", or only "16 Dec", for places with little room.
 pub fn short_date(time: i64, has_time: bool) -> String {
-    let format = |date: glib::DateTime| date.format(if has_time { "%-d %b, %H:%M" } else { "%-d %b" });
-    glib::DateTime::from_unix_local(time).and_then(format).map(|text| text.to_string()).unwrap_or_default()
+    let words = |parts| if has_time { format!("{}, {}", day(&parts), clock(&parts)) } else { day(&parts) };
+    local(time).map(words).unwrap_or_default()
 }
 
 /// The first letters of a revision, which are enough to tell it apart.
@@ -274,7 +310,15 @@ mod tests {
     }
 
     #[test]
+    fn sizes_have_one_digit_after_the_point() {
+        let sizes = [0, 1, 999, 1_500, 410_000_000, 3_250_000_000].map(size);
+        assert_eq!(sizes, ["0 bytes", "1 byte", "999 bytes", "1.5 kB", "410.0 MB", "3.2 GB"]);
+    }
+
+    #[test]
     fn moments_have_a_day() {
+        assert!(moment(now() - 86_400).starts_with("Yesterday, "));
+        assert!(date(1_797_422_400).contains(" Dec 2026, "));
         assert!(moment(now()).starts_with("Today, "));
         assert!(!moment(0).contains("day"));
     }

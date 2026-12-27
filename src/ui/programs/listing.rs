@@ -20,11 +20,13 @@ use super::{
     acts::Acts,
     album::Album,
     choose,
-    item::{self, Filter, Item, Key, Row, Sources},
     known::Knowledge,
     rows::{Line, Start},
 };
-use crate::engine::explain::Problem;
+use crate::{
+    engine::explain::Problem,
+    view::programs::{self, Filter, Item, Key, Row, Sources},
+};
 
 /// How many results are listed. A better word helps more than a longer list.
 const RESULTS: usize = 500;
@@ -179,7 +181,7 @@ impl Listing {
             if is_other {
                 self.list.start();
             }
-            self.list.set(item::rows(items));
+            self.list.set(programs::rows(items));
             if is_other && !is_search {
                 self.list.reveal();
             }

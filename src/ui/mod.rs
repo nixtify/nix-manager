@@ -4,7 +4,6 @@ mod activity;
 mod arrangement;
 mod bar;
 mod columns;
-mod data;
 mod diff;
 mod dots;
 mod draft;
@@ -42,7 +41,6 @@ mod updates;
 mod versions;
 mod widgets;
 mod window;
-mod words;
 
 use std::{
     cell::{Cell, RefCell},
@@ -65,8 +63,11 @@ use crate::{
         draft::Draft, explain::Problem, links::Removed, preview::Preview, status, status::Status, usage::Part,
     },
     theme::{self, Palette, Theme},
+    view::{
+        data::{self, Data, Slow},
+        words,
+    },
 };
-use data::{Data, Slow};
 use messages::Notice;
 use outlook::Ahead;
 use page::{Page, What};

@@ -8,7 +8,6 @@ mod facts;
 mod file;
 mod fold;
 mod gallery;
-mod item;
 mod known;
 mod listing;
 mod picture;
@@ -44,11 +43,11 @@ use crate::engine::{
     lists::{Form, Home, State},
     pictures,
 };
+use crate::view::programs::{Filter, Key};
 use acts::Acts;
 use album::Album;
 use facts::{Asking, Facts};
 use file::File;
-use item::{Filter, Key};
 use known::Knowledge;
 use listing::Listing;
 use places::Places;

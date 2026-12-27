@@ -282,7 +282,7 @@ impl Graph {
         self.place(path).is_some_and(|place| set.has(place))
     }
 
-    pub fn len(&self) -> usize {
+    pub fn count(&self) -> usize {
         self.nodes.len()
     }
 
@@ -664,7 +664,7 @@ mod tests {
         assert_eq!(graph.size(&first.without(&second)), 11);
         let mut both = first.clone();
         both.join(&second);
-        assert_eq!((both.nodes().count(), graph.size(&both)), (graph.len(), graph.total()));
+        assert_eq!((both.nodes().count(), graph.size(&both)), (graph.count(), graph.total()));
     }
 
     #[test]

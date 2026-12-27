@@ -16,12 +16,14 @@ use super::{
     },
     choose,
     facts::Facts,
-    item::Key,
     known::Knowledge,
     places::Places,
     subject::{Standing, Subject},
 };
-use crate::engine::{index::Found, listfile::plain_name};
+use crate::{
+    engine::{index::Found, listfile::plain_name},
+    view::programs::Key,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Act {

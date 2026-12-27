@@ -5,7 +5,6 @@ use std::{collections::BTreeMap, rc::Rc};
 use super::{
     super::App,
     facts::{Facts, Here, Package, Question},
-    item::{self, Key, is_nixpkgs, version},
     known::Knowledge,
 };
 use crate::engine::{
@@ -22,6 +21,7 @@ use crate::engine::{
     store::split_name,
     weight::Weight,
 };
+use crate::view::programs::{self, Key, is_nixpkgs, version};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Standing {
@@ -57,7 +57,7 @@ impl Subject {
     pub fn new(app: &App, key: &Key, known: &Knowledge) -> Self {
         let (data, choices, slow) = (app.data.borrow(), app.choices.borrow(), app.slow.borrow());
         let lists = data.home.lists();
-        let found = item::package(key, &data.programs).and_then(|name| known.about(&name));
+        let found = programs::package(key, &data.programs).and_then(|name| known.about(&name));
         let (name, standing) = match key {
             Key::Package(name) => {
                 (name.clone(), standing(lists, name, choices.draft.now().programs.get(name)))
